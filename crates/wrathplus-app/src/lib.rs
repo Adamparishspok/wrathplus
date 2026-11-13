@@ -399,6 +399,8 @@ fn launch(build: BuildId, extend: Option<Extension<'_>>) -> AppExit {
         ),
     }
 
+    wrathplus_app_world::custom_gltf::register_source(&mut app);
+
     // No `game://` source: the five UI shaders are compiled in by `crate::shaders`
     // (`embedded://<its crate>/shaders/…`), so no build-machine path reaches the binary.
 

@@ -1,0 +1,25 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+  <Frame name="CustomArtSpikeFrame" parent="UIParent" frameStrata="HIGH">
+    <Size><AbsDimension x="360" y="140"/></Size>
+    <Anchors><Anchor point="TOP"><Offset><AbsDimension x="0" y="-80"/></Offset></Anchor></Anchors>
+    <Layers>
+      <Layer level="BACKGROUND">
+        <Texture name="$parentBg" setAllPoints="true">
+          <Color r="0.05" g="0.1" b="0.12" a="0.85"/>
+        </Texture>
+      </Layer>
+      <Layer level="ARTWORK">
+        <Texture name="$parentEmblem" file="Interface\AddOns\CustomArtSpike\emblem">
+          <Size><AbsDimension x="112" y="112"/></Size>
+          <Anchors><Anchor point="LEFT"><Offset><AbsDimension x="14" y="0"/></Offset></Anchor></Anchors>
+        </Texture>
+        <FontString name="$parentTitle" inherits="GameFontNormalLarge" text="Emberfall Vale">
+          <Anchors><Anchor point="TOPLEFT" relativeTo="$parentEmblem" relativePoint="TOPRIGHT"><Offset><AbsDimension x="14" y="-20"/></Offset></Anchor></Anchors>
+        </FontString>
+        <FontString name="$parentBody" inherits="GameFontHighlight">
+          <Anchors><Anchor point="TOPLEFT" relativeTo="$parentTitle" relativePoint="BOTTOMLEFT"><Offset><AbsDimension x="0" y="-10"/></Offset></Anchor></Anchors>
+        </FontString>
+      </Layer>
+    </Layers>
+  </Frame>
+</Ui>

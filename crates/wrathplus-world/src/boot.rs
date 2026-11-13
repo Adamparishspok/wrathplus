@@ -74,6 +74,12 @@ pub fn tuned_default_plugins(primary_window: Window) -> PluginGroupBuilder {
         .disable::<bevy::anti_alias::AntiAliasPlugin>()
         // No gamepad input; 1.12's bindings are keyboard/mouse.
         .disable::<bevy::gilrs::GilrsPlugin>();
+    // Spike: our own glTF art (`wrathplus_app_world::custom_gltf`) brings the loader back.
+    let group = if std::env::var_os("WRATHPLUS_CUSTOM_GLTF").is_some() {
+        group.enable::<bevy::gltf::GltfPlugin>()
+    } else {
+        group
+    };
     // Headless (`WOW_HEADLESS=1`): no winit, so no OS window; frames go to an image on a timer.
     if headless {
         group

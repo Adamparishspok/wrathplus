@@ -1,0 +1,6 @@
+## Interface: 30300
+## Title: Custom Art Spike
+## Notes: Proves our own FrameXML/Lua and our own texture (emblem.tga) load in WrathPlus.
+## Version: 0.1.0
+CustomArtSpike.xml
+CustomArtSpike.lua

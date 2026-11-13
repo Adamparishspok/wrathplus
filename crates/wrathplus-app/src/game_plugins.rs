@@ -132,6 +132,7 @@ impl PluginGroup for GamePlugins {
             // After PlayerPlugin, whose `control` it overrides in the same stage.
             .add(CinematicPlugin)
             .add(CursorPlugin)
+            .add(wrathplus_app_world::custom_gltf::CustomGltfPlugin)
             .add(NetPlugin {
                 connect: self.connect,
             })
