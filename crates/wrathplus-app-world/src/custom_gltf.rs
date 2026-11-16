@@ -8,6 +8,13 @@
 //!
 //! `WRATHPLUS_CUSTOM_GLTF_PLAYER=<file.glb>` (a file beside the first one) dresses players the same
 //! way, so our own avatar wears our art too.
+//!
+//! `WRATHPLUS_CUSTOM_GLTF_DISPLAYS=<id>=<file>,<id>=<file>` dresses more displays, each in its own
+//! file (paths relative to the first file's folder).
+//!
+//! `WRATHPLUS_CUSTOM_PROPS=<layout.json>` places static glTF props while the player is on the
+//! layout's map: `{"map": 451, "props": [{"model", "pos": [wow x, y, z], "yaw", "scale",
+//! "radius"}]}`, models relative to the first file's folder; `radius > 0` adds a solid cylinder.
 
 use std::path::Path;
 
@@ -24,6 +31,8 @@ use crate::app_core::player::Player;
 const ENV: &str = "WRATHPLUS_CUSTOM_GLTF";
 const DISPLAY_ENV: &str = "WRATHPLUS_CUSTOM_GLTF_DISPLAY";
 const PLAYER_ENV: &str = "WRATHPLUS_CUSTOM_GLTF_PLAYER";
+const DISPLAYS_ENV: &str = "WRATHPLUS_CUSTOM_GLTF_DISPLAYS";
+const PROPS_ENV: &str = "WRATHPLUS_CUSTOM_PROPS";
 /// Render scale on a unit, over the unit's own scale (KayKit rigs are ~2.6 units tall).
 const UNIT_SCALE: f32 = 0.75;
 /// Spare weapons and shields the KayKit file carries all at once; one sword and shield stay.
@@ -60,6 +69,21 @@ fn player_source() -> Option<String> {
     Some(format!("custom://{name}"))
 }
 
+/// The `custom://` glTF for a unit display: `DISPLAYS_ENV` entries, then the single `DISPLAY_ENV`.
+fn display_source(display: Option<u32>) -> Option<String> {
+    let display = display?;
+    if let Ok(list) = std::env::var(DISPLAYS_ENV) {
+        for entry in list.split(',') {
+            if let Some((id, file)) = entry.split_once('=') {
+                if id.trim().parse() == Ok(display) {
+                    return Some(format!("custom://{}", file.trim()));
+                }
+            }
+        }
+    }
+    (self::display() == Some(display)).then(source_path)
+}
+
 fn source_path() -> String {
     let path = file().unwrap();
     let name = Path::new(&path).file_name().unwrap().to_string_lossy().into_owned();
@@ -76,12 +100,99 @@ impl Plugin for CustomGltfPlugin {
         if file().is_none() {
             return;
         }
-        if display().is_none() && player_source().is_none() {
-            app.add_systems(Update, spawn_once);
-        } else {
+        let dressing = display().is_some()
+            || player_source().is_some()
+            || std::env::var_os(DISPLAYS_ENV).is_some();
+        if std::env::var_os(PROPS_ENV).is_some() {
+            app.add_systems(Update, place_props);
+        }
+        if dressing {
             app.add_systems(Update, (dress_units, follow_units, drive_clips).chain());
+        } else if std::env::var_os(PROPS_ENV).is_none() {
+            app.add_systems(Update, spawn_once);
         }
     }
+}
+
+#[derive(serde::Deserialize)]
+struct Layout {
+    map: u32,
+    props: Vec<Prop>,
+}
+
+#[derive(serde::Deserialize)]
+struct Prop {
+    model: String,
+    pos: [f32; 3],
+    yaw: f32,
+    scale: f32,
+    radius: f32,
+}
+
+#[derive(Component)]
+struct PlacedProp;
+
+fn read_layout() -> Option<Layout> {
+    let path = std::env::var_os(PROPS_ENV)?;
+    let parsed = std::fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| serde_json::from_slice::<Layout>(&b).map_err(|e| e.to_string()));
+    match parsed {
+        Ok(l) => Some(l),
+        Err(e) => {
+            warn!("custom_gltf: props layout {path:?} unreadable: {e}");
+            None
+        }
+    }
+}
+
+/// Spawn the layout's props on entering its map, despawn them on leaving.
+fn place_props(
+    mut commands: Commands,
+    mut layout: Local<Option<Option<Layout>>>,
+    map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
+    placed: Query<Entity, With<PlacedProp>>,
+    assets: Res<AssetServer>,
+) {
+    let (Some(layout), Some(map)) = (layout.get_or_insert_with(read_layout).as_ref(), map) else {
+        return;
+    };
+    let here = map.0 == layout.map;
+    if here != placed.is_empty() {
+        return;
+    }
+    if !here {
+        for e in &placed {
+            commands.entity(e).despawn();
+        }
+        info!("custom_gltf: left map {}, props removed", layout.map);
+        return;
+    }
+    for p in &layout.props {
+        let at = wrathplus_assets::coords::wow_to_bevy(p.pos);
+        let tf = Transform::from_translation(at)
+            .with_rotation(Quat::from_rotation_y(p.yaw))
+            .with_scale(Vec3::splat(p.scale));
+        let mut e = commands.spawn((
+            PlacedProp,
+            CustomModel,
+            SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", p.model)))),
+            tf,
+        ));
+        e.observe(make_unlit);
+        if p.radius > 0.0 {
+            // A solid trunk or wall the body walks into; terrain still carries the ground.
+            let h = 6.0;
+            e.with_children(|c| {
+                c.spawn((
+                    avian3d::prelude::RigidBody::Static,
+                    avian3d::prelude::Collider::cylinder(p.radius / p.scale, h / p.scale),
+                    Transform::from_translation(Vec3::Y * (h / 2.0 / p.scale)),
+                ));
+            });
+        }
+    }
+    info!("custom_gltf: placed {} props on map {}", layout.props.len(), layout.map);
 }
 
 fn spawn_once(
@@ -134,9 +245,9 @@ fn make_unlit(
     info!("custom_gltf: scene ready, {n} materials set unlit");
 }
 
-/// On a unit: it has a glTF follower.
+/// On a unit: it has a glTF follower, chosen for this display (a GM `.npc set model` changes it).
 #[derive(Component)]
-struct Dressed;
+struct Dressed(Option<u32>);
 
 /// On a follower: the unit it follows, its `AnimationPlayer` once the scene is ready, and the clip
 /// playing.
@@ -160,18 +271,32 @@ fn dress_units(
     mut commands: Commands,
     assets: Res<AssetServer>,
     units: Query<
-        (Entity, &crate::net::NetEntity),
-        (With<crate::entities::VisualAttached>, Without<Dressed>),
+        (Entity, &crate::net::NetEntity, Option<&Dressed>),
+        With<crate::entities::VisualAttached>,
     >,
+    followers: Query<(Entity, &Follower)>,
 ) {
-    let want = display();
     let players = player_source();
-    for (unit, net) in &units {
+    for (unit, net, dressed) in &units {
+        match dressed {
+            Some(d) if d.0 == net.display_id => continue,
+            // Its display changed: drop the old follower and dress it again for the new one.
+            Some(_) => {
+                for (e, f) in &followers {
+                    if f.unit == unit {
+                        commands.entity(e).despawn();
+                    }
+                }
+                commands.entity(unit).remove::<Dressed>();
+            }
+            None => {}
+        }
         // A unit by its display; a player (whose display is its race model) only by PLAYER_ENV.
         let src = match net.kind {
-            wrathplus_protocol::EntityKind::Unit if want.is_some() && net.display_id == want => {
-                source_path()
-            }
+            wrathplus_protocol::EntityKind::Unit => match display_source(net.display_id) {
+                Some(s) => s,
+                None => continue,
+            },
             wrathplus_protocol::EntityKind::Player => match &players {
                 Some(p) => p.clone(),
                 None => continue,
@@ -193,7 +318,7 @@ fn dress_units(
             ))
             .observe(make_unlit)
             .observe(hide_spares_and_find_player);
-        commands.entity(unit).insert(Dressed);
+        commands.entity(unit).insert(Dressed(net.display_id));
     }
 }
 
@@ -202,12 +327,12 @@ fn dress_units(
 fn follow_units(
     mut commands: Commands,
     mut followers: Query<(Entity, &Follower, &mut Transform)>,
-    units: Query<&GlobalTransform>,
+    units: Query<(&GlobalTransform, Option<&crate::entities::HeldAttached>)>,
     children: Query<&Children>,
     mut meshes: Query<&mut Visibility, With<Mesh3d>>,
 ) {
     for (e, f, mut tf) in &mut followers {
-        let Ok(gt) = units.get(f.unit) else {
+        let Ok((gt, held)) = units.get(f.unit) else {
             commands.entity(e).despawn();
             continue;
         };
@@ -216,9 +341,13 @@ fn follow_units(
         *tf = Transform::from_translation(at)
             .with_rotation(rot * Quat::from_rotation_y(std::f32::consts::PI))
             .with_scale(Vec3::splat(scale.x * UNIT_SCALE));
-        for part in children.iter_descendants(f.unit) {
-            if let Ok(mut v) = meshes.get_mut(part) {
-                v.set_if_neq(Visibility::Hidden);
+        // The M2 body, and the held weapons and shields (their own roots, not the unit's children).
+        let items = held.into_iter().flat_map(|h| h.spawned_slots().iter().flatten().copied());
+        for root in std::iter::once(f.unit).chain(items) {
+            for part in std::iter::once(root).chain(children.iter_descendants(root)) {
+                if let Ok(mut v) = meshes.get_mut(part) {
+                    v.set_if_neq(Visibility::Hidden);
+                }
             }
         }
     }
