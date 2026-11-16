@@ -108,6 +108,10 @@ impl Plugin for CustomGltfPlugin {
         }
         if dressing {
             app.add_systems(Update, (dress_units, follow_units, drive_clips).chain());
+            app.add_systems(
+                PostUpdate,
+                hide_dressed_m2.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+            );
         } else if std::env::var_os(PROPS_ENV).is_none() {
             app.add_systems(Update, spawn_once);
         }
@@ -322,17 +326,14 @@ fn dress_units(
     }
 }
 
-/// Track each unit's pose, hide its M2 parts (every frame: the visual can rebuild under us), and
-/// drop followers whose unit left.
+/// Track each unit's pose and drop followers whose unit left.
 fn follow_units(
     mut commands: Commands,
     mut followers: Query<(Entity, &Follower, &mut Transform)>,
-    units: Query<(&GlobalTransform, Option<&crate::entities::HeldAttached>)>,
-    children: Query<&Children>,
-    mut meshes: Query<&mut Visibility, With<Mesh3d>>,
+    units: Query<&GlobalTransform>,
 ) {
     for (e, f, mut tf) in &mut followers {
-        let Ok((gt, held)) = units.get(f.unit) else {
+        let Ok(gt) = units.get(f.unit) else {
             commands.entity(e).despawn();
             continue;
         };
@@ -341,6 +342,20 @@ fn follow_units(
         *tf = Transform::from_translation(at)
             .with_rotation(rot * Quat::from_rotation_y(std::f32::consts::PI))
             .with_scale(Vec3::splat(scale.x * UNIT_SCALE));
+    }
+}
+
+/// Hide a dressed unit's M2 parts every frame. In `PostUpdate`, after every `Update` writer: the
+/// model-visibility authority and the self-model fade both set parts back to `Inherited` each frame,
+/// which showed the player's WoW head and arms through the glTF.
+fn hide_dressed_m2(
+    followers: Query<&Follower>,
+    units: Query<Option<&crate::entities::HeldAttached>>,
+    children: Query<&Children>,
+    mut meshes: Query<&mut Visibility, With<Mesh3d>>,
+) {
+    for f in &followers {
+        let Ok(held) = units.get(f.unit) else { continue };
         // The M2 body, and the held weapons and shields (their own roots, not the unit's children).
         let items = held.into_iter().flat_map(|h| h.spawned_slots().iter().flatten().copied());
         for root in std::iter::once(f.unit).chain(items) {
@@ -436,6 +451,7 @@ fn drive_clips(
         };
         if f.clip.is_none() {
             commands.entity(pe).insert(AnimationGraphHandle(graph.clone()));
+            info!("custom_gltf: {:?} in {} starts {want}", f.unit, f.src);
         }
         player.stop_all();
         let active = player.play(node);
