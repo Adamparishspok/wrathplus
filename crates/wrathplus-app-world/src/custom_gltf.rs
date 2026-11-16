@@ -5,6 +5,9 @@
 //! With `WRATHPLUS_CUSTOM_GLTF_DISPLAY=<display id>` too, the scene instead dresses every creature
 //! of that display: it follows the unit, the unit's M2 is hidden (still the pick geometry), and the
 //! glTF clips follow the M2 animation driver (idle, walk, run, attack, wound, death).
+//!
+//! `WRATHPLUS_CUSTOM_GLTF_PLAYER=<file.glb>` (a file beside the first one) dresses players the same
+//! way, so our own avatar wears our art too.
 
 use std::path::Path;
 
@@ -20,6 +23,7 @@ use crate::app_core::player::Player;
 
 const ENV: &str = "WRATHPLUS_CUSTOM_GLTF";
 const DISPLAY_ENV: &str = "WRATHPLUS_CUSTOM_GLTF_DISPLAY";
+const PLAYER_ENV: &str = "WRATHPLUS_CUSTOM_GLTF_PLAYER";
 /// Render scale on a unit, over the unit's own scale (KayKit rigs are ~2.6 units tall).
 const UNIT_SCALE: f32 = 0.75;
 /// Spare weapons and shields the KayKit file carries all at once; one sword and shield stay.
@@ -49,6 +53,13 @@ fn display() -> Option<u32> {
     std::env::var(DISPLAY_ENV).ok()?.parse().ok()
 }
 
+/// The players' glTF as a `custom://` path (its file name; it shares the first file's folder).
+fn player_source() -> Option<String> {
+    let name = std::env::var_os(PLAYER_ENV)?;
+    let name = Path::new(&name).file_name()?.to_string_lossy().into_owned();
+    Some(format!("custom://{name}"))
+}
+
 fn source_path() -> String {
     let path = file().unwrap();
     let name = Path::new(&path).file_name().unwrap().to_string_lossy().into_owned();
@@ -65,13 +76,10 @@ impl Plugin for CustomGltfPlugin {
         if file().is_none() {
             return;
         }
-        match display() {
-            None => {
-                app.add_systems(Update, spawn_once);
-            }
-            Some(_) => {
-                app.add_systems(Update, (dress_units, follow_units, drive_clips).chain());
-            }
+        if display().is_none() && player_source().is_none() {
+            app.add_systems(Update, spawn_once);
+        } else {
+            app.add_systems(Update, (dress_units, follow_units, drive_clips).chain());
         }
     }
 }
@@ -135,16 +143,17 @@ struct Dressed;
 #[derive(Component)]
 struct Follower {
     unit: Entity,
+    /// The `custom://` glTF it wears.
+    src: String,
     player: Option<Entity>,
     clip: Option<&'static str>,
 }
 
-/// The glTF file and, once it loads, its clips as one graph.
+/// Per glTF file: its handle and, once it loads, its clips as one graph.
+type ClipGraph = (Handle<AnimationGraph>, std::collections::HashMap<String, AnimationNodeIndex>);
+
 #[derive(Default)]
-struct Clips {
-    gltf: Option<Handle<bevy::gltf::Gltf>>,
-    graph: Option<(Handle<AnimationGraph>, std::collections::HashMap<String, AnimationNodeIndex>)>,
-}
+struct Clips(std::collections::HashMap<String, (Handle<bevy::gltf::Gltf>, Option<ClipGraph>)>);
 
 #[allow(clippy::type_complexity)]
 fn dress_units(
@@ -156,21 +165,30 @@ fn dress_units(
     >,
 ) {
     let want = display();
+    let players = player_source();
     for (unit, net) in &units {
-        // Units only: a player's display id is its race model, never ours to replace.
-        if net.kind != wrathplus_protocol::EntityKind::Unit || net.display_id != want {
-            continue;
-        }
-        info!("custom_gltf: dressing unit {unit:?} (display {want:?})");
+        // A unit by its display; a player (whose display is its race model) only by PLAYER_ENV.
+        let src = match net.kind {
+            wrathplus_protocol::EntityKind::Unit if want.is_some() && net.display_id == want => {
+                source_path()
+            }
+            wrathplus_protocol::EntityKind::Player => match &players {
+                Some(p) => p.clone(),
+                None => continue,
+            },
+            _ => continue,
+        };
+        info!("custom_gltf: dressing {:?} {unit:?} (display {:?}) in {src}", net.kind, net.display_id);
         commands
             .spawn((
                 CustomModel,
                 Follower {
                     unit,
+                    src: src.clone(),
                     player: None,
                     clip: None,
                 },
-                SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(source_path()))),
+                SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(src))),
                 Transform::default(),
             ))
             .observe(make_unlit)
@@ -256,25 +274,25 @@ fn drive_clips(
     )>,
     mut players: Query<&mut AnimationPlayer>,
 ) {
-    let gltf = clips
-        .gltf
-        .get_or_insert_with(|| assets.load(source_path()))
-        .clone();
-    if clips.graph.is_none() {
-        let Some(g) = gltfs.get(&gltf) else { return };
-        let (names, handles): (Vec<String>, Vec<_>) = g
-            .named_animations
-            .iter()
-            .map(|(n, h)| (n.to_string(), h.clone()))
-            .unzip();
-        let (graph, nodes) = AnimationGraph::from_clips(handles);
-        info!("custom_gltf: {} clips loaded", names.len());
-        clips.graph = Some((graphs.add(graph), names.into_iter().zip(nodes).collect()));
-    }
-    let Some((graph, nodes)) = clips.graph.as_ref() else {
-        return;
-    };
     for mut f in &mut followers {
+        let (gltf, graph) = clips
+            .0
+            .entry(f.src.clone())
+            .or_insert_with(|| (assets.load(f.src.clone()), None));
+        if graph.is_none() {
+            let Some(g) = gltfs.get(&*gltf) else { continue };
+            let (names, handles): (Vec<String>, Vec<_>) = g
+                .named_animations
+                .iter()
+                .map(|(n, h)| (n.to_string(), h.clone()))
+                .unzip();
+            let (anim, nodes) = AnimationGraph::from_clips(handles);
+            info!("custom_gltf: {} clips loaded from {}", names.len(), f.src);
+            *graph = Some((graphs.add(anim), names.into_iter().zip(nodes).collect()));
+        }
+        let Some((graph, nodes)) = graph.as_ref() else {
+            continue;
+        };
         let (Some(pe), Ok((drv, store))) = (f.player, units.get(f.unit)) else {
             continue;
         };
