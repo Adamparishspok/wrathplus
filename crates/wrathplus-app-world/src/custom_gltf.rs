@@ -239,7 +239,7 @@ fn place_props(
         e.observe(make_unlit);
         if p.radius > 0.0 {
             // A solid trunk or wall the body walks into; terrain still carries the ground.
-            let h = 6.0;
+            let h = (4.0 * p.scale).max(6.0); // tall enough that a jump never clears a scaled-up tree
             e.with_children(|c| {
                 c.spawn((
                     avian3d::prelude::RigidBody::Static,
