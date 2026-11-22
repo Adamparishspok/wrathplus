@@ -63,6 +63,14 @@ pub(crate) fn stock_glue_active() -> bool {
     *ON
 }
 
+/// Whether a launcher supplies its own character select and create screens
+/// (`WRATHPLUS_LAB_SCREENS=1`): the stock `CharacterSelect` is then never shown.
+pub(crate) fn lab_screens() -> bool {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("WRATHPLUS_LAB_SCREENS").as_deref() == Ok("1"));
+    *ON
+}
+
 /// The run condition of a native glue screen's systems: the stock screens are off.
 pub(crate) fn native_glue() -> bool {
     !stock_glue_active()
@@ -248,6 +256,18 @@ pub(crate) fn enter_stock_select(world: &mut World) {
     }
     if !ensure_glue_vm(world) {
         return defer_entry(world, crate::app_core::state::ClientState::CharSelect);
+    }
+    // `WRATHPLUS_LAB_SCREENS=1`: a launcher's own select and create screens host the session (the
+    // lab's camp). Hide every stock glue frame (an unknown screen name hides them all) and drop the
+    // booth's stage; the roster, pick and create wires stay the client's.
+    if lab_screens() {
+        set_glue_screen(world, "lab");
+        if let Some(mut preview) = world.get_resource_mut::<crate::portrait::GluePreview>() {
+            preview.scene = None;
+            preview.look = None;
+        }
+        info!("ui_script: stock glue: CharacterSelect handed to the launcher's own screens");
+        return;
     }
     push_characters(world);
     // The character list arrived over the realm connection: `IsConnectedToServer` answers it
