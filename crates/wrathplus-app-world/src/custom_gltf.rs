@@ -389,19 +389,21 @@ fn hide_spares_and_find_player(
     }
 }
 
-/// The KayKit clip for the M2 animation the unit's driver is playing (AnimationData ids).
-fn clip_for(anim: Option<u16>, dead: bool) -> &'static str {
+/// The clip for the M2 animation the unit's driver is playing (AnimationData ids): the canonical
+/// name our converted models use (`tools/convert.py`: Idle Walk Run Attack1 Hit Death ...), then
+/// the KayKit name for the unconverted ones. An empty canonical name means KayKit only.
+fn clip_for(anim: Option<u16>, dead: bool) -> (&'static str, &'static str) {
     if dead {
-        return "Death_A";
+        return ("Death", "Death_A");
     }
     match anim {
-        Some(1 | 6) => "Death_A",
-        Some(4 | 13) => "Walking_A",
-        Some(5) => "Running_A",
-        Some(16..=19) => "1H_Melee_Attack_Chop",
-        Some(8..=10) => "Hit_A",
-        Some(25..=28) => "2H_Melee_Idle",
-        _ => "Idle",
+        Some(1 | 6) => ("Death", "Death_A"),
+        Some(4 | 13) => ("Walk", "Walking_A"),
+        Some(5) => ("Run", "Running_A"),
+        Some(16..=19) => ("Attack1", "1H_Melee_Attack_Chop"),
+        Some(8..=10) => ("Hit", "Hit_A"),
+        Some(25..=28) => ("", "2H_Melee_Idle"),
+        _ => ("Idle", "Idle"),
     }
 }
 
@@ -442,11 +444,17 @@ fn drive_clips(
         };
         let (base, overlay) = drv.map_or((None, None), |d| d.playing());
         let dead = store.is_some_and(|s| s.0.unit_is_dead());
-        let want = clip_for(overlay.or(base), dead);
+        let (canon, legacy) = clip_for(overlay.or(base), dead);
+        let Some((want, &node)) = [canon, legacy]
+            .into_iter()
+            .find_map(|n| nodes.get(n).map(|node| (n, node)))
+        else {
+            continue;
+        };
         if f.clip == Some(want) {
             continue;
         }
-        let (Ok(mut player), Some(&node)) = (players.get_mut(pe), nodes.get(want)) else {
+        let Ok(mut player) = players.get_mut(pe) else {
             continue;
         };
         if f.clip.is_none() {
@@ -455,7 +463,7 @@ fn drive_clips(
         }
         player.stop_all();
         let active = player.play(node);
-        if want != "Death_A" {
+        if !matches!(want, "Death" | "Death_A") {
             active.repeat();
         }
         f.clip = Some(want);
@@ -468,9 +476,10 @@ mod tests {
 
     #[test]
     fn clips_follow_the_m2_animation() {
-        assert_eq!(clip_for(Some(0), false), "Idle");
-        assert_eq!(clip_for(Some(5), false), "Running_A");
-        assert_eq!(clip_for(Some(17), false), "1H_Melee_Attack_Chop");
-        assert_eq!(clip_for(Some(0), true), "Death_A");
+        assert_eq!(clip_for(Some(0), false), ("Idle", "Idle"));
+        assert_eq!(clip_for(Some(5), false), ("Run", "Running_A"));
+        assert_eq!(clip_for(Some(17), false), ("Attack1", "1H_Melee_Attack_Chop"));
+        assert_eq!(clip_for(Some(0), true), ("Death", "Death_A"));
+        assert_eq!(clip_for(Some(26), false).0, "");
     }
 }
