@@ -8926,6 +8926,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "rtrb",
  "serde",
+ "serde_json",
  "symphonia",
  "toml",
  "winit",
