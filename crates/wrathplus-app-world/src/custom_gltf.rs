@@ -6,7 +6,7 @@
 //! of that display: it follows the unit, the unit's M2 is hidden (still the pick geometry), and the
 //! glTF clips follow the M2 animation driver (idle, walk, run, attack, wound, death).
 //!
-//! `WRATHPLUS_CUSTOM_GLTF_PLAYER=<file.glb>` (a file beside the first one) dresses players the same
+//! `WRATHPLUS_CUSTOM_GLTF_PLAYER=<file.glb>` (a path relative to the first file's folder) dresses players the same
 //! way, so our own avatar wears our art too.
 //!
 //! `WRATHPLUS_CUSTOM_GLTF_DISPLAYS=<id>=<file>,<id>=<file>` dresses more displays, each in its own
@@ -19,6 +19,12 @@
 //! Props and followers are fogged like the terrain: [`sync_fog`] copies `WowLighting`'s fog colour
 //! and span onto the world camera's `DistanceFog` (they are unlit `StandardMaterial`s, which the
 //! WoW shaders' in-shader fog never touches), and [`cull_far_props`] hides props past the fog end.
+//!
+//! `WRATHPLUS_CUSTOM_GEAR=<gear.json>` dresses a dressed player's glTF in gear: for each visible
+//! equipment slot holding a listed entry, rigid parts spawn under the joint named by `bone`
+//! (identity transform: authored in that joint's frame), a skinned part reuses the body's
+//! `SkinnedMesh` on a sibling of the body mesh. Parts go when the slot changes or empties.
+//! Part files are relative to the first file's folder.
 //!
 //! `WRATHPLUS_CUSTOM_PROPS=<layout.json>` places static glTF props while the player is on the
 //! layout's map: `{"map": 451, "props": [{"model", "pos": [wow x, y, z], "yaw", "scale",
@@ -42,6 +48,7 @@ const DISPLAY_ENV: &str = "WRATHPLUS_CUSTOM_GLTF_DISPLAY";
 const PLAYER_ENV: &str = "WRATHPLUS_CUSTOM_GLTF_PLAYER";
 const DISPLAYS_ENV: &str = "WRATHPLUS_CUSTOM_GLTF_DISPLAYS";
 const PROPS_ENV: &str = "WRATHPLUS_CUSTOM_PROPS";
+const GEAR_ENV: &str = "WRATHPLUS_CUSTOM_GEAR";
 /// Render scale on a unit, over the unit's own scale (KayKit rigs are ~2.6 units tall).
 const UNIT_SCALE: f32 = 0.75;
 /// Spare weapons and shields the KayKit file carries all at once; one sword and shield stay.
@@ -73,9 +80,8 @@ fn display() -> Option<u32> {
 
 /// The players' glTF as a `custom://` path (its file name; it shares the first file's folder).
 fn player_source() -> Option<String> {
-    let name = std::env::var_os(PLAYER_ENV)?;
-    let name = Path::new(&name).file_name()?.to_string_lossy().into_owned();
-    Some(format!("custom://{name}"))
+    let name = std::env::var(PLAYER_ENV).ok()?;
+    Some(format!("custom://{name}")) // relative to the first file's folder, subfolders allowed
 }
 
 /// A `DISPLAYS_ENV` entry `<id>=<file>[@<scale>]` as (display, file, scale override).
@@ -128,6 +134,9 @@ impl Plugin for CustomGltfPlugin {
         }
         if dressing {
             app.add_systems(Update, (dress_units, follow_units, drive_clips).chain());
+            if std::env::var_os(GEAR_ENV).is_some() {
+                app.add_systems(Update, sync_gear.after(drive_clips));
+            }
             app.add_systems(
                 PostUpdate,
                 hide_dressed_m2.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
@@ -574,6 +583,166 @@ fn drive_clips(
             active.repeat();
         }
         f.clip = Some(want);
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct GearItem {
+    slot: u8,
+    #[serde(default)]
+    parts: Vec<GearPart>,
+}
+
+#[derive(serde::Deserialize)]
+struct GearPart {
+    file: String,
+    /// Joint name for a rigid part; absent for a skinned one.
+    bone: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct GearFile {
+    items: std::collections::HashMap<u32, GearItem>,
+}
+
+/// On a follower: the gear entry it wears per slot, as last spawned.
+#[derive(Component, Default)]
+struct Worn(std::collections::HashMap<u8, u32>);
+
+/// A spawned gear part (rigid root, or the skinned mesh), so its slot can be cleared.
+#[derive(Component)]
+struct GearPartOf {
+    follower: Entity,
+    slot: u8,
+}
+
+/// On the temporary scene of a skinned part: where its mesh goes once loaded.
+#[derive(Component)]
+struct PendingSkin {
+    follower: Entity,
+    slot: u8,
+    entry: u32,
+}
+
+fn read_gear() -> Option<GearFile> {
+    let path = std::env::var_os(GEAR_ENV)?;
+    let parsed = std::fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| serde_json::from_slice::<GearFile>(&b).map_err(|e| e.to_string()));
+    parsed.map_err(|e| warn!("custom_gltf: gear file {path:?} unreadable: {e}")).ok()
+}
+
+/// Keep each dressed player's gear in step with its visible equipment slots.
+#[allow(clippy::type_complexity)]
+fn sync_gear(
+    mut commands: Commands,
+    mut gear: Local<Option<Option<GearFile>>>,
+    assets: Res<AssetServer>,
+    mut followers: Query<(Entity, &Follower, Option<&mut Worn>)>,
+    units: Query<(&crate::net::NetEntity, Option<&crate::app_core::session::ObjectStore>)>,
+    parts: Query<(Entity, &GearPartOf)>,
+    children: Query<&Children>,
+    names: Query<&Name>,
+) {
+    let Some(gear) = gear.get_or_insert_with(read_gear).as_ref() else { return };
+    for (fe, f, worn) in &mut followers {
+        let (Some(_), Ok((net, Some(store)))) = (f.player, units.get(f.unit)) else { continue };
+        if net.kind != wrathplus_protocol::EntityKind::Player {
+            continue;
+        }
+        let Some(mut worn) = worn else {
+            commands.entity(fe).insert(Worn::default());
+            continue;
+        };
+        let slots: std::collections::BTreeSet<u8> =
+            gear.items.values().map(|i| i.slot).collect();
+        for slot in slots {
+            let now = store
+                .0
+                .player_visible_item_entry(slot)
+                .filter(|e| gear.items.get(e).is_some_and(|i| i.slot == slot));
+            if worn.0.get(&slot).copied() == now {
+                continue;
+            }
+            for (pe, p) in &parts {
+                if p.follower == fe && p.slot == slot {
+                    commands.entity(pe).despawn();
+                }
+            }
+            worn.0.remove(&slot);
+            let Some(entry) = now else { continue };
+            worn.0.insert(slot, entry);
+            for part in &gear.items[&entry].parts {
+                let scene = SceneRoot(assets.load(
+                    GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", part.file)),
+                ));
+                let of = GearPartOf { follower: fe, slot };
+                match &part.bone {
+                    Some(bone) => {
+                        let joint = children
+                            .iter_descendants(fe)
+                            .find(|&e| names.get(e).is_ok_and(|n| n.as_str() == bone));
+                        let Some(joint) = joint else {
+                            warn!("custom_gltf: gear {entry}: no joint {bone}");
+                            continue;
+                        };
+                        commands
+                            .spawn((CustomModel, of, scene, Transform::IDENTITY, ChildOf(joint)))
+                            .observe(make_unlit);
+                    }
+                    None => {
+                        commands
+                            .spawn((CustomModel, PendingSkin { follower: fe, slot, entry }, scene))
+                            .observe(make_unlit)
+                            .observe(adopt_skinned_mesh);
+                    }
+                }
+            }
+            info!("custom_gltf: {:?} wears {entry} in slot {slot}", f.unit);
+        }
+        // A slot that no longer matches (entry removed from the file set) is already handled above.
+    }
+}
+
+/// The skinned part's scene is only a carrier: copy its mesh and material onto a sibling of the
+/// body mesh wearing the body's `SkinnedMesh` (same joints and inverse binds), then drop it.
+#[allow(clippy::type_complexity)]
+fn adopt_skinned_mesh(
+    ready: On<SceneInstanceReady>,
+    mut commands: Commands,
+    pending: Query<&PendingSkin>,
+    children: Query<&Children>,
+    carried: Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
+    bodies: Query<(&bevy::mesh::skinning::SkinnedMesh, &Transform, Option<&ChildOf>), With<Mesh3d>>,
+    worn: Query<&Worn>,
+) {
+    let root = ready.entity;
+    commands.entity(root).despawn();
+    let Ok(p) = pending.get(root) else { return };
+    // The slot changed while the file loaded: the new entry has its own request.
+    if worn.get(p.follower).ok().and_then(|w| w.0.get(&p.slot)) != Some(&p.entry) {
+        return;
+    }
+    let Some((skin, tf, parent)) = children
+        .iter_descendants(p.follower)
+        .find_map(|e| bodies.get(e).ok())
+    else {
+        warn!("custom_gltf: skinned gear {}: no body mesh", p.entry);
+        return;
+    };
+    for e in children.iter_descendants(root) {
+        let Ok((mesh, mat)) = carried.get(e) else { continue };
+        let mut c = commands.spawn((
+            CustomModel,
+            GearPartOf { follower: p.follower, slot: p.slot },
+            mesh.clone(),
+            mat.clone(),
+            skin.clone(),
+            *tf,
+        ));
+        if let Some(parent) = parent {
+            c.insert(ChildOf(parent.parent()));
+        }
     }
 }
 
