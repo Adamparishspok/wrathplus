@@ -121,6 +121,7 @@ impl Plugin for CustomGltfPlugin {
         let dressing = display().is_some()
             || player_source().is_some()
             || std::env::var_os(DISPLAYS_ENV).is_some();
+        app.init_resource::<Brightened>();
         app.add_systems(Update, sync_fog);
         if std::env::var_os(PROPS_ENV).is_some() {
             app.add_systems(Update, (place_props, cull_far_props).chain());
@@ -141,7 +142,19 @@ impl Plugin for CustomGltfPlugin {
 struct Layout {
     map: u32,
     props: Vec<Prop>,
+    /// Model path -> brightness multiplier on its (unlit) base colour; dark Tripo textures read
+    /// near black in daylight. Absent models are 1.
+    #[serde(default)]
+    gain: std::collections::HashMap<String, f32>,
 }
+
+/// Materials already brightened: instances share handles, so brighten each once, not per instance.
+#[derive(Resource, Default)]
+struct Brightened(std::collections::HashSet<AssetId<StandardMaterial>>);
+
+/// On a placed prop: its model's brightness gain, read once by [`make_unlit`].
+#[derive(Component)]
+struct PropGain(f32);
 
 #[derive(serde::Deserialize)]
 struct Prop {
@@ -202,6 +215,9 @@ fn place_props(
             SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", p.model)))),
             tf,
         ));
+        if let Some(g) = layout.gain.get(&p.model) {
+            e.insert(PropGain(*g));
+        }
         e.observe(make_unlit);
         if p.radius > 0.0 {
             // A solid trunk or wall the body walks into; terrain still carries the ground.
@@ -305,13 +321,20 @@ fn make_unlit(
     ready: On<SceneInstanceReady>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
+    gains: Query<&PropGain>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut brightened: ResMut<Brightened>,
 ) {
+    let gain = gains.get(ready.entity).map_or(1.0, |g| g.0);
     let mut n = 0;
     for e in children.iter_descendants(ready.entity) {
         if let Ok(h) = handles.get(e) {
             if let Some(m) = materials.get_mut(&h.0) {
                 m.unlit = true;
+                if gain != 1.0 && brightened.0.insert(h.0.id()) {
+                    let c = m.base_color.to_linear();
+                    m.base_color = Color::linear_rgba(c.red * gain, c.green * gain, c.blue * gain, c.alpha);
+                }
                 n += 1;
             }
         }

@@ -48,7 +48,7 @@ pub struct WowLighting {
     pub(crate) wmo_fog_start: f32,
     pub(crate) wmo_fog_end: f32,
     /// The five sky-dome stops, zenith to horizon (`Atmosphere.sky`, IntBand rows 2-6).
-    pub(crate) sky: [[f32; 3]; 5],
+    pub sky: [[f32; 3]; 5],
     /// Per-kind water tint `[shallow, deep]`: IntBand rows 16/17 (river, lake) and 14/15 (ocean),
     /// raw and area-blended like every band (`0x6d30e0` merges all 18 colour rows per light).
     pub(crate) water_river: [[f32; 3]; 2],
