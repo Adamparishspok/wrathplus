@@ -37,6 +37,7 @@ use bevy::gltf::GltfAssetLabel;
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::prelude::*;
 use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::render::render_resource::TextureFormat;
 use bevy::scene::SceneInstanceReady;
 
 use wrathplus_world::view::WorldCamera;
@@ -264,7 +265,8 @@ fn sync_fog(
         }
         let [r, g, b] = l.fog_color;
         commands.entity(cam).insert(DistanceFog {
-            color: Color::srgb(r, g, b),
+            // Gamma-space bytes, like the props' texels (see `make_unlit`): pass them through raw.
+            color: Color::linear_rgb(r, g, b),
             directional_light_color: Color::NONE,
             directional_light_exponent: 8.0,
             falloff: FogFalloff::Linear { start: l.fog_start, end: l.fog_end },
@@ -326,12 +328,17 @@ fn spawn_once(
 /// The world lights through its own shaders, and the shadow sun has zero illuminance, so a lit
 /// `StandardMaterial` would render black. shortcut: unlit base colour only; light it properly when
 /// custom models become real content.
+///
+/// The world renders in gamma space: BLPs load as `Unorm` and the FFXGlow combine does the frame's
+/// one gamma decode. glTF base colour textures load as `Srgb` and would be decoded twice (too dark,
+/// too saturated), so they are switched to the `Unorm` view of the same bytes here.
 fn make_unlit(
     ready: On<SceneInstanceReady>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
     gains: Query<&PropGain>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     mut brightened: ResMut<Brightened>,
 ) {
     let gain = gains.get(ready.entity).map_or(1.0, |g| g.0);
@@ -340,6 +347,12 @@ fn make_unlit(
         if let Ok(h) = handles.get(e) {
             if let Some(m) = materials.get_mut(&h.0) {
                 m.unlit = true;
+                if let Some(img) = m.base_color_texture.as_ref().and_then(|t| images.get_mut(t)) {
+                    let f = &mut img.texture_descriptor.format;
+                    if *f == TextureFormat::Rgba8UnormSrgb {
+                        *f = TextureFormat::Rgba8Unorm;
+                    }
+                }
                 if gain != 1.0 && brightened.0.insert(h.0.id()) {
                     let c = m.base_color.to_linear();
                     m.base_color = Color::linear_rgba(c.red * gain, c.green * gain, c.blue * gain, c.alpha);
