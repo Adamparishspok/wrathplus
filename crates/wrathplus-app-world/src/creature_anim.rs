@@ -22,7 +22,7 @@ pub use select::{
 use select::{Mode, Special};
 
 /// The strafe body counter-twist, composed onto SpineLow and Head after animation.
-mod twist;
+pub(crate) mod twist;
 #[cfg(test)]
 pub(crate) use twist::wrap_pi;
 

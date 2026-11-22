@@ -137,7 +137,12 @@ impl Plugin for CustomGltfPlugin {
             app.add_systems(Update, (place_props, cull_far_props).chain());
         }
         if dressing {
-            app.add_systems(Update, (dress_units, follow_units, drive_clips).chain());
+            app.add_systems(Update, (dress_units, drive_clips).chain());
+            app.add_systems(
+                PostUpdate,
+                (follow_units, twist_followers.after(bevy::app::AnimationSystems))
+                    .before(bevy::transform::TransformSystems::Propagate),
+            );
             if std::env::var_os(GEAR_ENV).is_some() {
                 app.add_systems(Update, (sync_gear, paint_skins).chain().after(drive_clips));
             }
@@ -392,6 +397,8 @@ struct Follower {
     swing: bool,
     /// The scene's joints, split at the spine: the overlay's mask leaves the lower ones to the base.
     lower: Vec<AnimationTargetId>,
+    /// The joints the strafe counter-twist turns back toward the aim (the M2's SpineLow and Head).
+    twist: Option<(Entity, Entity)>,
 }
 
 /// A glTF file's clips as one graph: each clip twice, a full-body node for the driver's base and
@@ -469,6 +476,7 @@ fn dress_units(
                     fades: Vec::new(),
                     swing: false,
                     lower: Vec::new(),
+                    twist: None,
                 },
                 SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(src))),
                 Transform::default(),
@@ -479,22 +487,69 @@ fn dress_units(
     }
 }
 
-/// Track each unit's pose and drop followers whose unit left.
+/// Track each unit's pose and drop followers whose unit left. In `PostUpdate` before propagation,
+/// from a root unit's own `Transform`: its `GlobalTransform` is last frame's until then, which left
+/// the body a frame behind every turn.
+#[allow(clippy::type_complexity)]
 fn follow_units(
     mut commands: Commands,
     mut followers: Query<(Entity, &Follower, &mut Transform)>,
-    units: Query<&GlobalTransform>,
+    units: Query<(&Transform, &GlobalTransform, Has<ChildOf>), Without<Follower>>,
 ) {
     for (e, f, mut tf) in &mut followers {
-        let Ok(gt) = units.get(f.unit) else {
+        let Ok((local, gt, parented)) = units.get(f.unit) else {
             commands.entity(e).despawn();
             continue;
         };
-        let (scale, rot, at) = gt.to_scale_rotation_translation();
+        let (scale, rot, at) = if parented {
+            gt.to_scale_rotation_translation() // shortcut: a seated unit lags a frame
+        } else {
+            (local.scale, local.rotation, local.translation)
+        };
         // M2s face Bevy -Z after `wow_to_bevy`; glTF models face +Z.
         *tf = Transform::from_translation(at)
             .with_rotation(rot * Quat::from_rotation_y(std::f32::consts::PI))
             .with_scale(Vec3::splat(scale.x * f.k));
+    }
+}
+
+/// The strafe counter-twist on the glTF (the M2's is [`crate::creature_anim::twist`]): a strafe
+/// turns the body toward the slide, and the spine turns back half the gap and the head the rest, so
+/// the face stays on the aim. After the clips are applied, so it composes on this frame's pose:
+/// `local' = local · Quat(g⁻¹·Y, θ)`, `g` the joint's rotation in the follower's frame.
+fn twist_followers(
+    followers: Query<(Entity, &Follower)>,
+    units: Query<(
+        Option<&crate::app_core::anim::BodyTwist>,
+        Option<&crate::app_core::session::ObjectStore>,
+    )>,
+    mut joints: Query<(&mut Transform, Option<&ChildOf>), Without<Follower>>,
+) {
+    for (root, f) in &followers {
+        let (Some((spine, head)), Ok((Some(t), store))) = (f.twist, units.get(f.unit)) else { continue };
+        if t.yaw_gap == 0.0 {
+            continue;
+        }
+        let mounted = store.is_some_and(|s| s.0.unit_mount_display_id() != 0);
+        let (a_spine, a_head) = crate::creature_anim::twist::armed_shares(t.yaw_gap, mounted);
+        for (joint, angle) in [(spine, a_spine), (head, a_head)] {
+            if angle == 0.0 {
+                continue;
+            }
+            // The joint's rotation up to the follower (after the spine's own twist, for the head).
+            let mut g = Quat::IDENTITY;
+            let mut e = joint;
+            while e != root {
+                let Ok((tf, parent)) = joints.get(e) else { break };
+                g = tf.rotation * g;
+                let Some(p) = parent else { break };
+                e = p.parent();
+            }
+            if let Ok((mut tf, _)) = joints.get_mut(joint) {
+                let axis = (g.inverse() * Vec3::Y).normalize();
+                tf.rotation *= Quat::from_axis_angle(axis, angle);
+            }
+        }
     }
 }
 
@@ -542,8 +597,15 @@ fn hide_spares_and_find_player(
             stack.extend(kids.iter().map(|k| (k, upper)));
         }
     }
+    let joint = |n: &str| {
+        children
+            .iter_descendants(ready.entity)
+            .find(|&e| targets.get(e).ok().and_then(|t| t.1).is_some_and(|m| m.as_str() == n))
+    };
+    let twist = joint("mixamorig:Spine").zip(joint("mixamorig:Head"));
     if let Ok(mut f) = followers.get_mut(ready.entity) {
         f.lower = lower;
+        f.twist = twist;
     }
     for e in children.iter_descendants(ready.entity) {
         if let Ok((name, mut v)) = names.get_mut(e) {
@@ -591,6 +653,16 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
         Some(72 | 96 | 97) => &[("Sit", false), ("Idle", true)],
         Some(34 | 35 | 60..=71 | 73 | 74 | 76..=84) => &[("Emote", false), ("Idle", true)],
         _ => &[("Idle", true)],
+    }
+}
+
+/// A gait clip's ground speed at scale 1 (model units/s), printed as `STRIDE` by
+/// `tools/mixamo_clips.py`; the client scales its rate to the unit's speed.
+fn stride(clip: &str) -> Option<f32> {
+    match clip {
+        "Walk" => Some(2.429),
+        "Run" => Some(5.663),
+        _ => None,
     }
 }
 
@@ -653,15 +725,16 @@ fn drive_clips(
     assets: Res<AssetServer>,
     gltfs: Res<Assets<bevy::gltf::Gltf>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut followers: Query<&mut Follower>,
+    mut followers: Query<(&mut Follower, &Transform)>,
     units: Query<(
         Option<&crate::creature_anim::AnimDriver>,
         Option<&crate::app_core::session::ObjectStore>,
+        Option<&crate::creature_anim::MovementState>,
     )>,
     mut players: Query<&mut AnimationPlayer>,
 ) {
     let dt = time.delta_secs();
-    for mut f in &mut followers {
+    for (mut f, ftf) in &mut followers {
         let f = &mut *f;
         let (gltf, graph) = clips
             .0
@@ -691,7 +764,7 @@ fn drive_clips(
                 cg.masked = true;
             }
         }
-        let (Some(pe), Ok((drv, store))) = (f.player, units.get(f.unit)) else {
+        let (Some(pe), Ok((drv, store, motion))) = (f.player, units.get(f.unit)) else {
             continue;
         };
         let Ok(mut player) = players.get_mut(pe) else {
@@ -754,6 +827,15 @@ fn drive_clips(
                 fade_to(&mut player, &mut f.fades, node, OVER_WEIGHT, OVER_FADE_IN);
             }
             f.over = want.map(|w| w.0);
+        }
+
+        // Gait rate: walk and run play at the unit's ground speed over the clip's own stride, as
+        // the M2 driver's `playback_rate`, so the feet keep pace with the ground.
+        if let (Some(name), Some(mv)) = (f.base, motion) {
+            if let (Some(stride), Some(&node)) = (stride(name), cg.full.get(name)) {
+                let rate = (mv.speed / (stride * ftf.scale.x.max(0.01))).clamp(0.3, 3.0);
+                player.animation_mut(node).map(|a| a.set_speed(rate));
+            }
         }
 
         // Step the fades; a clip faded out stops.

@@ -25,7 +25,7 @@ fn twist_shares(gap: f32) -> (f32, f32) {
 /// and Head always, so a rider's head keeps its share and stops short of the aim. A mounted spine
 /// share is zero, not skipped: the zero write restores the animated base, the reference's disarm
 /// (`0x711f10(4, 0, 0x80)`), where skipping would freeze the last twist.
-fn armed_shares(gap: f32, mounted: bool) -> (f32, f32) {
+pub(crate) fn armed_shares(gap: f32, mounted: bool) -> (f32, f32) {
     let (spine, head) = twist_shares(gap);
     (if mounted { 0.0 } else { spine }, head)
 }
