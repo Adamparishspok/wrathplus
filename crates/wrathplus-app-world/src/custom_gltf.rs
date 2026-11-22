@@ -240,12 +240,22 @@ fn place_props(
         if p.radius > 0.0 {
             // A solid trunk or wall the body walks into; terrain still carries the ground.
             let h = (4.0 * p.scale).max(6.0); // tall enough that a jump never clears a scaled-up tree
+            // The root flare: trees (scaled up past 2) splay roots well past the trunk; a wider, low
+            // drum keeps the body off them, too tall to step up (the mover steps ~1 yd).
+            let roots = (p.scale > 2.0).then(|| (p.radius * 1.7, 2.5_f32));
             e.with_children(|c| {
                 c.spawn((
                     avian3d::prelude::RigidBody::Static,
                     avian3d::prelude::Collider::cylinder(p.radius / p.scale, h / p.scale),
                     Transform::from_translation(Vec3::Y * (h / 2.0 / p.scale)),
                 ));
+                if let Some((r, rh)) = roots {
+                    c.spawn((
+                        avian3d::prelude::RigidBody::Static,
+                        avian3d::prelude::Collider::cylinder(r / p.scale, rh / p.scale),
+                        Transform::from_translation(Vec3::Y * (rh / 2.0 / p.scale)),
+                    ));
+                }
             });
         }
     }
@@ -261,10 +271,15 @@ fn sync_fog(
     mut commands: Commands,
     lighting: Option<Res<wrathplus_world::lighting::WowLighting>>,
     cameras: Query<(Entity, Has<DistanceFog>), With<WorldCamera>>,
+    me: Query<&crate::app_core::session::ObjectStore, With<crate::app_core::session::Embodied>>,
+    mut was_ghost: Local<bool>,
 ) {
     let Some(l) = lighting else { return };
+    let ghost = me.iter().next().is_some_and(|s| s.0.player_is_ghost());
+    let flipped = ghost != *was_ghost;
+    *was_ghost = ghost;
     for (cam, has) in &cameras {
-        if has && !l.is_changed() {
+        if has && !l.is_changed() && !flipped {
             continue;
         }
         // Before the first light resolve the resource is all zeros: no fog yet.
@@ -272,12 +287,18 @@ fn sync_fog(
             continue;
         }
         let [r, g, b] = l.fog_color;
+        // A ghost walks a dim, cold, close world (WoW's death light), not the zone's day fog.
+        let (color, start, end) = if ghost {
+            (Color::linear_rgb(0.10, 0.12, 0.18), 4.0, l.fog_end.min(70.0))
+        } else {
+            (Color::linear_rgb(r, g, b), l.fog_start, l.fog_end)
+        };
         commands.entity(cam).insert(DistanceFog {
             // Gamma-space bytes, like the props' texels (see `make_unlit`): pass them through raw.
-            color: Color::linear_rgb(r, g, b),
+            color,
             directional_light_color: Color::NONE,
             directional_light_exponent: 8.0,
-            falloff: FogFalloff::Linear { start: l.fog_start, end: l.fog_end },
+            falloff: FogFalloff::Linear { start, end },
         });
     }
 }
@@ -494,24 +515,65 @@ fn dress_units(
 fn follow_units(
     mut commands: Commands,
     mut followers: Query<(Entity, &Follower, &mut Transform)>,
-    units: Query<(&Transform, &GlobalTransform, Has<ChildOf>), Without<Follower>>,
+    units: Query<
+        (
+            &Transform,
+            &GlobalTransform,
+            Option<&ChildOf>,
+            Option<&crate::app_core::session::ObjectStore>,
+            Has<crate::entities::mount::MountBody>,
+            Option<&crate::app_core::state::CollisionHeight>,
+        ),
+        Without<Follower>,
+    >,
 ) {
     for (e, f, mut tf) in &mut followers {
-        let Ok((local, gt, parented)) = units.get(f.unit) else {
+        let Ok((local, gt, parent, store, is_mount, height)) = units.get(f.unit) else {
             commands.entity(e).despawn();
             continue;
         };
-        let (scale, rot, at) = if parented {
-            gt.to_scale_rotation_translation() // shortcut: a seated unit lags a frame
-        } else {
-            (local.scale, local.rotation, local.translation)
+        // A root unit from its own Transform; a child (a mount under its rider) composed onto its
+        // root parent's, so it is this frame's too.
+        let world = match parent.map(|p| units.get(p.parent())) {
+            None => *local,
+            Some(Ok((pl, _, None, ..))) => pl.mul_transform(*local),
+            Some(_) => gt.compute_transform(), // shortcut: deeper nesting lags a frame
         };
+        let (scale, rot, mut at) = (world.scale, world.rotation, world.translation);
+        let mut k = f.k;
+        if is_mount {
+            k *= MOUNT_K;
+        } else if store.is_some_and(|s| s.0.unit_mount_display_id() != 0) {
+            // The rider sits on the mount's back: hips at the saddle, not on the ground.
+            at.y += (WOLF_BACK * MOUNT_K - HERO_HIPS * UNIT_SCALE) * scale.x;
+        } else if let Some((hips, under)) = match f.base {
+            Some("Swim") => Some((SWIM_HIPS, 0.1)),        // crawl: the back at the surface
+            Some("SwimIdle") => Some((SWIM_IDLE_HIPS, 0.35)), // treading: the shoulders out
+            _ => None,
+        } {
+            // A surface swimmer's unit sits SWIM_SEAT x its collision height under the water
+            // (measured: y 17.32 under a 19.0 surface at h 2.03); lift the clip's hips to `under`.
+            let h = height.map_or(2.0, |h| h.0);
+            at.y += SWIM_SEAT * h - (hips * UNIT_SCALE + under) * scale.x;
+        }
         // M2s face Bevy -Z after `wow_to_bevy`; glTF models face +Z.
         *tf = Transform::from_translation(at)
             .with_rotation(rot * Quat::from_rotation_y(std::f32::consts::PI))
-            .with_scale(Vec3::splat(scale.x * f.k));
+            .with_scale(Vec3::splat(scale.x * k));
     }
 }
+
+/// A mount's glTF over its creature size (riding wolves are bigger than wild ones), and the seat:
+/// the wolf's back and the hero's standing hips in model units (`bramble_wolf.glb`, `hero_base.glb`).
+/// shortcut: one saddle height for every mount, fine while the wolf is the only one; per display later.
+const MOUNT_K: f32 = 1.25;
+const WOLF_BACK: f32 = 1.42;
+const HERO_HIPS: f32 = 1.336;
+/// The swim clips' mean hips height (model units, `hero_base.glb` Swim / SwimIdle), and the depth
+/// of a surface swimmer's unit under the water as a share of its collision height.
+const SWIM_HIPS: f32 = 0.96;
+const SWIM_IDLE_HIPS: f32 = 1.23;
+const SWIM_SEAT: f32 = 0.83;
 
 /// The strafe counter-twist on the glTF (the M2's is [`crate::creature_anim::twist`]): a strafe
 /// turns the body toward the slide, and the spine turns back half the gap and the head the rest, so
@@ -638,6 +700,10 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
     }
     match anim {
         Some(1 | 6) => DEATH,
+        Some(91) => &[("Mount", true), ("Idle", true)],
+        Some(41) => &[("SwimIdle", true), ("Idle", true)],
+        Some(42..=45) => &[("Swim", true), ("Run", true)],
+        Some(187) => &[("Run", true), ("Running_A", true)], // JumpLandRun
         Some(4 | 11 | 12 | 13) => &[("Walk", true), ("Walking_A", true)],
         Some(5 | 92 | 93) => &[("Run", true), ("Running_A", true)],
         Some(16..=19 | 46 | 49 | 57..=59 | 85..=88 | 95) if alt => ATTACK_ALT,
@@ -654,6 +720,12 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
         Some(34 | 35 | 60..=71 | 73 | 74 | 76..=84) => &[("Emote", false), ("Idle", true)],
         _ => &[("Idle", true)],
     }
+}
+
+/// `WRATHPLUS_CLIP_LOG=1` logs every base clip change and replay (headless animation checks).
+fn clip_log() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("WRATHPLUS_CLIP_LOG").is_some())
 }
 
 /// A gait clip's ground speed at scale 1 (model units/s), printed as `STRIDE` by
@@ -730,6 +802,7 @@ fn drive_clips(
         Option<&crate::creature_anim::AnimDriver>,
         Option<&crate::app_core::session::ObjectStore>,
         Option<&crate::creature_anim::MovementState>,
+        Option<&crate::entities::mount::MountBody>,
     )>,
     mut players: Query<&mut AnimationPlayer>,
 ) {
@@ -764,13 +837,28 @@ fn drive_clips(
                 cg.masked = true;
             }
         }
-        let (Some(pe), Ok((drv, store, motion))) = (f.player, units.get(f.unit)) else {
+        let (Some(pe), Ok((drv, store, mut motion, mount))) = (f.player, units.get(f.unit)) else {
             continue;
         };
         let Ok(mut player) = players.get_mut(pe) else {
             continue;
         };
-        let (base, overlay) = drv.map_or((None, None), |d| d.playing());
+        let (mut base, overlay) = drv.map_or((None, None), |d| d.playing());
+        // A mount child has no movement of its own: it gaits on its rider's speed.
+        if let Some(m) = mount {
+            motion = units.get(m.host).ok().and_then(|u| u.2);
+            if !matches!(base, Some(4 | 5 | 11..=13 | 92 | 93)) {
+                base = match motion.map_or(0.0, |m| m.speed) {
+                    s if s > 4.0 => Some(5),
+                    s if s > 0.5 => Some(4),
+                    _ => base,
+                };
+            }
+        }
+        // Landing on the move runs on: the JumpEnd one-shot would slide the feet (WoW's JumpLandRun).
+        if base == Some(39) && motion.is_some_and(|m| m.speed > 1.0) {
+            base = Some(187);
+        }
         let started = drv.is_some_and(|d| d.started_anim());
         let dead = store.is_some_and(|s| s.0.unit_is_dead());
 
@@ -796,6 +884,9 @@ fn drive_clips(
                     f.base = Some(name);
                 }
                 Some(old) if old != name || replay => {
+                    if clip_log() {
+                        info!("custom_gltf: clip {:?} {old} -> {name}{}", f.unit, if replay { " (replay)" } else { "" });
+                    }
                     let secs = if name.starts_with("Attack") { SWING_FADE } else { BASE_FADE };
                     if old != name {
                         if old.starts_with("Attack") && !name.starts_with("Attack") {
@@ -831,9 +922,11 @@ fn drive_clips(
 
         // Gait rate: walk and run play at the unit's ground speed over the clip's own stride, as
         // the M2 driver's `playback_rate`, so the feet keep pace with the ground.
-        if let (Some(name), Some(mv)) = (f.base, motion) {
+        // Capped at 1.3x: the hero's stride is short for WoW's 7 yd/s, and full speed-matching ran
+        // the legs at 1.65x, which read as frantic; a little slide reads better than that.
+        if let (Some(name), Some(mv), true) = (f.base, motion, f.src.ends_with("hero/hero_base.glb")) {
             if let (Some(stride), Some(&node)) = (stride(name), cg.full.get(name)) {
-                let rate = (mv.speed / (stride * ftf.scale.x.max(0.01))).clamp(0.3, 3.0);
+                let rate = (mv.speed / (stride * ftf.scale.x.max(0.01))).clamp(0.5, 1.3);
                 player.animation_mut(node).map(|a| a.set_speed(rate));
             }
         }
