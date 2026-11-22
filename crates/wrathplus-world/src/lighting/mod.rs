@@ -38,8 +38,8 @@ pub struct WowLighting {
     pub fog_color: [f32; 3],
     /// The pushed fog pair from [`resolve::scene_fog`]: `end = min(band end, farclip)` and
     /// `start = frac × end` unclamped (`0x6cee61`), negative under storm: the near veil in rain.
-    pub(crate) fog_start: f32,
-    pub(crate) fog_end: f32,
+    pub fog_start: f32,
+    pub fog_end: f32,
     /// The interior fog triple (`DNState+0x80/84/88`): the scene fog lerped toward the claimed
     /// WMO's MFOG by the 4 s [`WmoCrossfade`]. Only content tagged as in a room on the camera's
     /// portal chain reads it: the group's surfaces (`0x6b5190`) and liquid (`0x6b62e0`) and the M2s

@@ -10,7 +10,15 @@
 //! way, so our own avatar wears our art too.
 //!
 //! `WRATHPLUS_CUSTOM_GLTF_DISPLAYS=<id>=<file>,<id>=<file>` dresses more displays, each in its own
-//! file (paths relative to the first file's folder).
+//! file (paths relative to the first file's folder). `<id>=<file>@<k>` overrides the render scale:
+//! the follower is `unit scale x k` (default [`UNIT_SCALE`], tuned for the 2.6 yd KayKit rigs; use
+//! `@1` for a file modelled at real size, such as a wolf: the unit's scale already carries the
+//! display's `creatureModelScale`, wolf 903 is 0.7). Units are dressed as soon as their display is
+//! known, not when their M2 has loaded, so an M2 that fails to load still gets its glTF.
+//!
+//! Props and followers are fogged like the terrain: [`sync_fog`] copies `WowLighting`'s fog colour
+//! and span onto the world camera's `DistanceFog` (they are unlit `StandardMaterial`s, which the
+//! WoW shaders' in-shader fog never touches), and [`cull_far_props`] hides props past the fog end.
 //!
 //! `WRATHPLUS_CUSTOM_PROPS=<layout.json>` places static glTF props while the player is on the
 //! layout's map: `{"map": 451, "props": [{"model", "pos": [wow x, y, z], "yaw", "scale",
@@ -22,6 +30,7 @@ use bevy::asset::io::AssetSourceBuilder;
 use bevy::gltf::GltfAssetLabel;
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::prelude::*;
+use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::scene::SceneInstanceReady;
 
 use wrathplus_world::view::WorldCamera;
@@ -69,19 +78,28 @@ fn player_source() -> Option<String> {
     Some(format!("custom://{name}"))
 }
 
-/// The `custom://` glTF for a unit display: `DISPLAYS_ENV` entries, then the single `DISPLAY_ENV`.
-fn display_source(display: Option<u32>) -> Option<String> {
+/// A `DISPLAYS_ENV` entry `<id>=<file>[@<scale>]` as (display, file, scale override).
+fn parse_entry(entry: &str) -> Option<(u32, &str, Option<f32>)> {
+    let (id, rest) = entry.split_once('=')?;
+    let (file, k) = match rest.split_once('@') {
+        Some((f, k)) => (f, Some(k.trim().parse().ok()?)),
+        None => (rest, None),
+    };
+    Some((id.trim().parse().ok()?, file.trim(), k))
+}
+
+/// The `custom://` glTF and render-scale factor for a unit display: `DISPLAYS_ENV` entries, then
+/// the single `DISPLAY_ENV`.
+fn display_source(display: Option<u32>) -> Option<(String, f32)> {
     let display = display?;
     if let Ok(list) = std::env::var(DISPLAYS_ENV) {
-        for entry in list.split(',') {
-            if let Some((id, file)) = entry.split_once('=') {
-                if id.trim().parse() == Ok(display) {
-                    return Some(format!("custom://{}", file.trim()));
-                }
+        for (id, file, k) in list.split(',').filter_map(parse_entry) {
+            if id == display {
+                return Some((format!("custom://{file}"), k.unwrap_or(UNIT_SCALE)));
             }
         }
     }
-    (self::display() == Some(display)).then(source_path)
+    (self::display() == Some(display)).then(|| (source_path(), UNIT_SCALE))
 }
 
 fn source_path() -> String {
@@ -103,8 +121,9 @@ impl Plugin for CustomGltfPlugin {
         let dressing = display().is_some()
             || player_source().is_some()
             || std::env::var_os(DISPLAYS_ENV).is_some();
+        app.add_systems(Update, sync_fog);
         if std::env::var_os(PROPS_ENV).is_some() {
-            app.add_systems(Update, place_props);
+            app.add_systems(Update, (place_props, cull_far_props).chain());
         }
         if dressing {
             app.add_systems(Update, (dress_units, follow_units, drive_clips).chain());
@@ -199,6 +218,57 @@ fn place_props(
     info!("custom_gltf: placed {} props on map {}", layout.props.len(), layout.map);
 }
 
+/// The terrain's fog on the camera: WoW fogs `colour -> sky` linearly between `fog_start` and
+/// `fog_end` in the shaders, which our unlit `StandardMaterial`s bypass, so trees on the far hills
+/// stood crisp above the fogged horizon. Bevy's linear `DistanceFog` is radial and blends in linear
+/// light where WoW blends in gamma: the ends match exactly (clean at `fog_end`, fully the fog
+/// colour there), mid-fog is a touch brighter. shortcut: no height fog, no WMO interior fog.
+fn sync_fog(
+    mut commands: Commands,
+    lighting: Option<Res<wrathplus_world::lighting::WowLighting>>,
+    cameras: Query<(Entity, Has<DistanceFog>), With<WorldCamera>>,
+) {
+    let Some(l) = lighting else { return };
+    for (cam, has) in &cameras {
+        if has && !l.is_changed() {
+            continue;
+        }
+        // Before the first light resolve the resource is all zeros: no fog yet.
+        if l.fog_end <= 1.0 {
+            continue;
+        }
+        let [r, g, b] = l.fog_color;
+        commands.entity(cam).insert(DistanceFog {
+            color: Color::srgb(r, g, b),
+            directional_light_color: Color::NONE,
+            directional_light_exponent: 8.0,
+            falloff: FogFalloff::Linear { start: l.fog_start, end: l.fog_end },
+        });
+    }
+}
+
+/// Hide props past the fog end: the terrain there is the flat fog colour (then discarded at the far
+/// clip), so a fully fogged tree on the rim would only be a flat cut-out against the sky.
+fn cull_far_props(
+    lighting: Option<Res<wrathplus_world::lighting::WowLighting>>,
+    camera: Query<&GlobalTransform, With<WorldCamera>>,
+    mut props: Query<(&Transform, &mut Visibility), With<PlacedProp>>,
+) {
+    let (Some(l), Ok(cam)) = (lighting, camera.single()) else { return };
+    if l.fog_end <= 1.0 {
+        return;
+    }
+    let (eye, end2) = (cam.translation(), l.fog_end * l.fog_end);
+    for (tf, mut v) in &mut props {
+        let want = if tf.translation.distance_squared(eye) > end2 {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        v.set_if_neq(want);
+    }
+}
+
 fn spawn_once(
     mut commands: Commands,
     mut done: Local<bool>,
@@ -260,6 +330,8 @@ struct Follower {
     unit: Entity,
     /// The `custom://` glTF it wears.
     src: String,
+    /// Render scale over the unit's own scale ([`UNIT_SCALE`] unless the entry says `@k`).
+    k: f32,
     player: Option<Entity>,
     clip: Option<&'static str>,
 }
@@ -274,14 +346,17 @@ struct Clips(std::collections::HashMap<String, (Handle<bevy::gltf::Gltf>, Option
 fn dress_units(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    units: Query<
-        (Entity, &crate::net::NetEntity, Option<&Dressed>),
-        With<crate::entities::VisualAttached>,
-    >,
+    units: Query<(
+        Entity,
+        &crate::net::NetEntity,
+        Option<&Dressed>,
+        &GlobalTransform,
+        Has<crate::entities::VisualAttached>,
+    )>,
     followers: Query<(Entity, &Follower)>,
 ) {
     let players = player_source();
-    for (unit, net, dressed) in &units {
+    for (unit, net, dressed, gt, attached) in &units {
         match dressed {
             Some(d) if d.0 == net.display_id => continue,
             // Its display changed: drop the old follower and dress it again for the new one.
@@ -296,24 +371,33 @@ fn dress_units(
             None => {}
         }
         // A unit by its display; a player (whose display is its race model) only by PLAYER_ENV.
-        let src = match net.kind {
+        let (src, k) = match net.kind {
+            // A unit needs its M2 loaded no more than a position: the glTF does not depend on it,
+            // and an M2 that never loads must not leave the unit invisible. Wait for the first
+            // transform propagation so the follower is not born at the world origin.
             wrathplus_protocol::EntityKind::Unit => match display_source(net.display_id) {
-                Some(s) => s,
-                None => continue,
+                Some(s) if gt.translation() != Vec3::ZERO => s,
+                _ => continue,
             },
-            wrathplus_protocol::EntityKind::Player => match &players {
-                Some(p) => p.clone(),
+            wrathplus_protocol::EntityKind::Player if attached => match &players {
+                Some(p) => (p.clone(), UNIT_SCALE),
                 None => continue,
             },
             _ => continue,
         };
-        info!("custom_gltf: dressing {:?} {unit:?} (display {:?}) in {src}", net.kind, net.display_id);
+        info!(
+            "custom_gltf: dressing {:?} {unit:?} (display {:?}, m2 attached {attached}, unit scale {:.2}) in {src} at x{k}",
+            net.kind,
+            net.display_id,
+            gt.to_scale_rotation_translation().0.x
+        );
         commands
             .spawn((
                 CustomModel,
                 Follower {
                     unit,
                     src: src.clone(),
+                    k,
                     player: None,
                     clip: None,
                 },
@@ -341,7 +425,7 @@ fn follow_units(
         // M2s face Bevy -Z after `wow_to_bevy`; glTF models face +Z.
         *tf = Transform::from_translation(at)
             .with_rotation(rot * Quat::from_rotation_y(std::f32::consts::PI))
-            .with_scale(Vec3::splat(scale.x * UNIT_SCALE));
+            .with_scale(Vec3::splat(scale.x * f.k));
     }
 }
 
@@ -472,7 +556,15 @@ fn drive_clips(
 
 #[cfg(test)]
 mod tests {
-    use super::clip_for;
+    use super::{clip_for, parse_entry};
+
+    #[test]
+    fn display_entries_take_an_optional_scale() {
+        assert_eq!(parse_entry("903=wolf.glb@1"), Some((903, "wolf.glb", Some(1.0))));
+        assert_eq!(parse_entry(" 1428 = skeletons/Skeleton_Warrior.glb "), Some((1428, "skeletons/Skeleton_Warrior.glb", None)));
+        assert_eq!(parse_entry("903=wolf.glb@x"), None);
+        assert_eq!(parse_entry("nonsense"), None);
+    }
 
     #[test]
     fn clips_follow_the_m2_animation() {
