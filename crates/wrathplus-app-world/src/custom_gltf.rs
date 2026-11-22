@@ -4,7 +4,9 @@
 //!
 //! With `WRATHPLUS_CUSTOM_GLTF_DISPLAY=<display id>` too, the scene instead dresses every creature
 //! of that display: it follows the unit, the unit's M2 is hidden (still the pick geometry), and the
-//! glTF clips follow the M2 animation driver (idle, walk, run, attack, wound, death).
+//! glTF clips follow the M2 animation driver (idle, walk, run, attack, wound, death, jump, cast,
+//! loot): full-body clips cross-fade on the driver's base id, and its masked overlay (a swing or
+//! cast while moving) plays on the upper body over the legs.
 //!
 //! `WRATHPLUS_CUSTOM_GLTF_PLAYER=<file.glb>` (a path relative to the first file's folder) dresses players the same
 //! way, so our own avatar wears our art too.
@@ -35,6 +37,7 @@ use std::path::Path;
 use bevy::asset::io::AssetSourceBuilder;
 use bevy::gltf::GltfAssetLabel;
 use bevy::animation::graph::AnimationNodeIndex;
+use bevy::animation::AnimationTargetId;
 use bevy::prelude::*;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::render::render_resource::TextureFormat;
@@ -136,7 +139,7 @@ impl Plugin for CustomGltfPlugin {
         if dressing {
             app.add_systems(Update, (dress_units, follow_units, drive_clips).chain());
             if std::env::var_os(GEAR_ENV).is_some() {
-                app.add_systems(Update, sync_gear.after(drive_clips));
+                app.add_systems(Update, (sync_gear, paint_skins).chain().after(drive_clips));
             }
             app.add_systems(
                 PostUpdate,
@@ -378,12 +381,29 @@ struct Follower {
     /// Render scale over the unit's own scale ([`UNIT_SCALE`] unless the entry says `@k`).
     k: f32,
     player: Option<Entity>,
-    clip: Option<&'static str>,
+    /// The full-body clip playing, from the driver's base id.
+    base: Option<&'static str>,
+    /// The upper-body clip over it, from the driver's masked overlay id (a swing or cast while
+    /// moving).
+    over: Option<&'static str>,
+    /// Clip weights fading in or out: node, weight, target, rate per second.
+    fades: Vec<(AnimationNodeIndex, f32, f32, f32)>,
+    /// Alternates Attack1 and Attack2 from one swing to the next.
+    swing: bool,
+    /// The scene's joints, split at the spine: the overlay's mask leaves the lower ones to the base.
+    lower: Vec<AnimationTargetId>,
 }
 
-/// Per glTF file: its handle and, once it loads, its clips as one graph.
-type ClipGraph = (Handle<AnimationGraph>, std::collections::HashMap<String, AnimationNodeIndex>);
+/// A glTF file's clips as one graph: each clip twice, a full-body node for the driver's base and
+/// an upper-body node (masked off [`LOWER`]) for its overlay; `masked` once that group is filled.
+struct ClipGraph {
+    graph: Handle<AnimationGraph>,
+    full: std::collections::HashMap<String, AnimationNodeIndex>,
+    upper: std::collections::HashMap<String, AnimationNodeIndex>,
+    masked: bool,
+}
 
+/// Per glTF file: its handle and, once it loads, its [`ClipGraph`].
 #[derive(Default)]
 struct Clips(std::collections::HashMap<String, (Handle<bevy::gltf::Gltf>, Option<ClipGraph>)>);
 
@@ -444,7 +464,11 @@ fn dress_units(
                     src: src.clone(),
                     k,
                     player: None,
-                    clip: None,
+                    base: None,
+                    over: None,
+                    fades: Vec::new(),
+                    swing: false,
+                    lower: Vec::new(),
                 },
                 SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(src))),
                 Transform::default(),
@@ -502,8 +526,25 @@ fn hide_spares_and_find_player(
     children: Query<&Children>,
     mut names: Query<(&Name, &mut Visibility)>,
     players: Query<(), With<AnimationPlayer>>,
+    targets: Query<(&AnimationTargetId, Option<&Name>)>,
     mut followers: Query<&mut Follower>,
 ) {
+    // Joints below the spine (root, hips, legs) stay with the base clip under an overlay.
+    let mut lower = Vec::new();
+    let mut stack = vec![(ready.entity, false)];
+    while let Some((e, above)) = stack.pop() {
+        let t = targets.get(e).ok();
+        let upper = above || t.and_then(|t| t.1).is_some_and(|n| n.as_str().contains("Spine"));
+        if let (Some((&id, _)), false) = (t, upper) {
+            lower.push(id);
+        }
+        if let Ok(kids) = children.get(e) {
+            stack.extend(kids.iter().map(|k| (k, upper)));
+        }
+    }
+    if let Ok(mut f) = followers.get_mut(ready.entity) {
+        f.lower = lower;
+    }
     for e in children.iter_descendants(ready.entity) {
         if let Ok((name, mut v)) = names.get_mut(e) {
             if SPARE_MESHES.contains(&name.as_str()) {
@@ -518,27 +559,97 @@ fn hide_spares_and_find_player(
     }
 }
 
-/// The clip for the M2 animation the unit's driver is playing (AnimationData ids): the canonical
-/// name our converted models use (`tools/convert.py`: Idle Walk Run Attack1 Hit Death ...), then
-/// the KayKit name for the unconverted ones. An empty canonical name means KayKit only.
-fn clip_for(anim: Option<u16>, dead: bool) -> (&'static str, &'static str) {
+/// A clip choice for one M2 animation id: candidate clip names in order (ours from
+/// `tools/convert.py`, then KayKit's), each with whether it loops. The first the file has wins.
+type Pick = &'static [(&'static str, bool)];
+
+const ATTACK: Pick = &[("Attack1", false), ("1H_Melee_Attack_Chop", false)];
+const ATTACK_ALT: Pick = &[("Attack2", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)];
+const DEATH: Pick = &[("Death", false), ("Death_A", false)];
+
+/// The clips for the M2 animation the unit's driver is playing (AnimationData ids). `alt` picks the
+/// second attack clip, alternated per swing. Ids with no clip of their own fall back to the closest
+/// one a file has (Ready to Idle, a jump's air to the one Jump clip, Loot to Idle).
+fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
     if dead {
-        return ("Death", "Death_A");
+        return DEATH;
     }
     match anim {
-        Some(1 | 6) => ("Death", "Death_A"),
-        Some(4 | 13) => ("Walk", "Walking_A"),
-        Some(5) => ("Run", "Running_A"),
-        Some(16..=19) => ("Attack1", "1H_Melee_Attack_Chop"),
-        Some(8..=10) => ("Hit", "Hit_A"),
-        Some(25..=28) => ("", "2H_Melee_Idle"),
-        _ => ("Idle", "Idle"),
+        Some(1 | 6) => DEATH,
+        Some(4 | 11 | 12 | 13) => &[("Walk", true), ("Walking_A", true)],
+        Some(5 | 92 | 93) => &[("Run", true), ("Running_A", true)],
+        Some(16..=19 | 46 | 49 | 57..=59 | 85..=88 | 95) if alt => ATTACK_ALT,
+        Some(16..=19 | 46 | 49 | 57..=59 | 85..=88 | 95) => ATTACK,
+        Some(25..=29 | 48 | 56) => &[("Ready", true), ("2H_Melee_Idle", true), ("Idle", true)],
+        Some(31 | 51 | 52) => &[("CastLoop", true), ("Cast", true), ("Idle", true)],
+        Some(2 | 32 | 33 | 53..=55) => &[("Cast", false), ("Idle", true)],
+        Some(8..=10 | 14) => &[("Hit", false), ("Hit_A", false)],
+        Some(37) => &[("JumpStart", false), ("Jump", false)],
+        Some(38 | 40) => &[("Fall", true), ("JumpLoop", true), ("Jump", false)],
+        Some(39) => &[("JumpEnd", false), ("Land", false), ("Idle", true)],
+        Some(50 | 75) => &[("Loot", false), ("Kneel", false), ("Idle", true)],
+        Some(72 | 96 | 97) => &[("Sit", false), ("Idle", true)],
+        Some(34 | 35 | 60..=71 | 73 | 74 | 76..=84) => &[("Emote", false), ("Idle", true)],
+        _ => &[("Idle", true)],
+    }
+}
+
+/// Seconds a full-body clip takes to cross-fade into the next (into a swing: [`SWING_FADE`]).
+const BASE_FADE: f32 = 0.2;
+const SWING_FADE: f32 = 0.1;
+/// An upper-body overlay fades in this fast, and out over [`BASE_FADE`].
+const OVER_FADE_IN: f32 = 0.1;
+/// The overlay's weight against the base's 1 on the upper body: about 90 % of the pose.
+const OVER_WEIGHT: f32 = 9.0;
+/// The mask group of the joints below the spine (root, hips, legs): the overlay leaves them to the base.
+const LOWER: u32 = 0;
+
+/// A one-shot replays when the driver starts a new animation on the same id, once this far in.
+const REPLAY_AFTER: f32 = 0.25;
+
+/// The first of `pick` the file has: its name, whether it loops, its node.
+fn resolve(
+    pick: Pick,
+    nodes: &std::collections::HashMap<String, AnimationNodeIndex>,
+) -> Option<(&'static str, bool, AnimationNodeIndex)> {
+    pick.iter().find_map(|&(n, looped)| nodes.get(n).map(|&node| (n, looped, node)))
+}
+
+/// Fades `node`'s weight to `target` over `secs`, from where it is now.
+fn fade_to(
+    player: &mut AnimationPlayer,
+    fades: &mut Vec<(AnimationNodeIndex, f32, f32, f32)>,
+    node: AnimationNodeIndex,
+    target: f32,
+    secs: f32,
+) {
+    let from = player.animation(node).map_or(0.0, |a| a.weight());
+    fades.retain(|f| f.0 != node);
+    fades.push((node, from, target, (target - from).abs().max(1.0) / secs.max(0.01)));
+}
+
+/// Plays `node` from the start (or keeps it running when it loops and already plays), weight
+/// unchanged for a running one and 0 for a fresh one; the caller fades it in.
+fn arm(player: &mut AnimationPlayer, node: AnimationNodeIndex, looped: bool, replay: bool) {
+    let fresh = player.animation(node).is_none();
+    let a = player.play(node);
+    if fresh {
+        a.set_weight(0.0);
+    }
+    if fresh || replay || (!looped && a.is_finished()) {
+        a.replay();
+    }
+    if looped {
+        a.repeat();
+    } else {
+        a.set_repeat(bevy::animation::RepeatAnimation::Never);
     }
 }
 
 fn drive_clips(
     mut commands: Commands,
     mut clips: Local<Clips>,
+    time: Res<Time>,
     assets: Res<AssetServer>,
     gltfs: Res<Assets<bevy::gltf::Gltf>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
@@ -549,59 +660,126 @@ fn drive_clips(
     )>,
     mut players: Query<&mut AnimationPlayer>,
 ) {
+    let dt = time.delta_secs();
     for mut f in &mut followers {
+        let f = &mut *f;
         let (gltf, graph) = clips
             .0
             .entry(f.src.clone())
             .or_insert_with(|| (assets.load(f.src.clone()), None));
         if graph.is_none() {
             let Some(g) = gltfs.get(&*gltf) else { continue };
-            let (names, handles): (Vec<String>, Vec<_>) = g
-                .named_animations
-                .iter()
-                .map(|(n, h)| (n.to_string(), h.clone()))
-                .unzip();
-            let (anim, nodes) = AnimationGraph::from_clips(handles);
-            info!("custom_gltf: {} clips loaded from {}", names.len(), f.src);
-            *graph = Some((graphs.add(anim), names.into_iter().zip(nodes).collect()));
+            // Each clip twice: full body for the base, upper body (masked off LOWER) for the overlay.
+            let mut anim = AnimationGraph::new();
+            let root = anim.root;
+            let mut full = std::collections::HashMap::new();
+            let mut upper = std::collections::HashMap::new();
+            for (n, h) in &g.named_animations {
+                full.insert(n.to_string(), anim.add_clip(h.clone(), 1.0, root));
+                upper.insert(n.to_string(), anim.add_clip_with_mask(h.clone(), 1 << LOWER, 1.0, root));
+            }
+            info!("custom_gltf: {} clips loaded from {}", full.len(), f.src);
+            *graph = Some(ClipGraph { graph: graphs.add(anim), full, upper, masked: false });
         }
-        let Some((graph, nodes)) = graph.as_ref() else {
-            continue;
-        };
+        let Some(cg) = graph.as_mut() else { continue };
+        // The mask group needs the scene's joints, known once one follower of this file is ready.
+        if !cg.masked && !f.lower.is_empty() {
+            if let Some(g) = graphs.get_mut(&cg.graph) {
+                for &t in &f.lower {
+                    g.add_target_to_mask_group(t, LOWER);
+                }
+                cg.masked = true;
+            }
+        }
         let (Some(pe), Ok((drv, store))) = (f.player, units.get(f.unit)) else {
             continue;
         };
-        let (base, overlay) = drv.map_or((None, None), |d| d.playing());
-        let dead = store.is_some_and(|s| s.0.unit_is_dead());
-        let (canon, legacy) = clip_for(overlay.or(base), dead);
-        let Some((want, &node)) = [canon, legacy]
-            .into_iter()
-            .find_map(|n| nodes.get(n).map(|node| (n, node)))
-        else {
-            continue;
-        };
-        if f.clip == Some(want) {
-            continue;
-        }
         let Ok(mut player) = players.get_mut(pe) else {
             continue;
         };
-        if f.clip.is_none() {
-            commands.entity(pe).insert(AnimationGraphHandle(graph.clone()));
-            info!("custom_gltf: {:?} in {} starts {want}", f.unit, f.src);
+        let (base, overlay) = drv.map_or((None, None), |d| d.playing());
+        let started = drv.is_some_and(|d| d.started_anim());
+        let dead = store.is_some_and(|s| s.0.unit_is_dead());
+
+        // Base: full body, cross-faded; a one-shot the driver starts again replays (a new swing
+        // flips to the other attack clip).
+        if let Some((mut name, mut looped, mut node)) = resolve(clip_for(base, dead, f.swing), &cg.full) {
+            let again = |p: &AnimationPlayer, node| {
+                p.animation(node).is_some_and(|a| a.is_finished() || a.elapsed() > REPLAY_AFTER)
+            };
+            let replay = started && !looped && f.base == Some(name) && !name.starts_with("Death") && again(&player, node);
+            if replay && name.starts_with("Attack") {
+                f.swing = !f.swing;
+                if let Some(r) = resolve(clip_for(base, dead, f.swing), &cg.full) {
+                    (name, looped, node) = r;
+                }
+            }
+            match f.base {
+                None => {
+                    commands.entity(pe).insert(AnimationGraphHandle(cg.graph.clone()));
+                    info!("custom_gltf: {:?} in {} starts {name}", f.unit, f.src);
+                    arm(&mut player, node, looped, true);
+                    player.animation_mut(node).map(|a| a.set_weight(1.0));
+                    f.base = Some(name);
+                }
+                Some(old) if old != name || replay => {
+                    let secs = if name.starts_with("Attack") { SWING_FADE } else { BASE_FADE };
+                    if old != name {
+                        if old.starts_with("Attack") && !name.starts_with("Attack") {
+                            f.swing = !f.swing;
+                        }
+                        if let Some(&o) = cg.full.get(old) {
+                            fade_to(&mut player, &mut f.fades, o, 0.0, secs);
+                        }
+                    }
+                    arm(&mut player, node, looped, replay || (old != name && !looped));
+                    fade_to(&mut player, &mut f.fades, node, 1.0, secs);
+                    f.base = Some(name);
+                }
+                _ => {}
+            }
         }
-        player.stop_all();
-        let active = player.play(node);
-        if !matches!(want, "Death" | "Death_A") {
-            active.repeat();
+
+        // Overlay: upper body over the base while moving (the driver's masked swing or cast).
+        let want = overlay.and_then(|id| resolve(clip_for(Some(id), false, f.swing), &cg.upper));
+        let replay = matches!((want, f.over), (Some((n, l, node)), Some(o)) if n == o && !l && started && player.animation(node).is_some_and(|a| a.is_finished() || a.elapsed() > REPLAY_AFTER));
+        if want.map(|w| w.0) != f.over || replay {
+            if let Some(o) = f.over.and_then(|o| cg.upper.get(o)).copied() {
+                if want.map(|w| w.2) != Some(o) {
+                    fade_to(&mut player, &mut f.fades, o, 0.0, BASE_FADE);
+                }
+            }
+            if let Some((_, looped, node)) = want {
+                arm(&mut player, node, looped, true);
+                fade_to(&mut player, &mut f.fades, node, OVER_WEIGHT, OVER_FADE_IN);
+            }
+            f.over = want.map(|w| w.0);
         }
-        f.clip = Some(want);
+
+        // Step the fades; a clip faded out stops.
+        f.fades.retain_mut(|(node, w, target, rate)| {
+            let step = *rate * dt;
+            *w = if *w < *target { (*w + step).min(*target) } else { (*w - step).max(*target) };
+            let Some(a) = player.animation_mut(*node) else { return false };
+            a.set_weight(*w);
+            if *w == *target {
+                if *target <= 0.0 {
+                    player.stop(*node);
+                }
+                return false;
+            }
+            true
+        });
     }
 }
 
 #[derive(serde::Deserialize)]
 struct GearItem {
     slot: u8,
+    /// `"skin"`: the parts are RGBA images in the body texture's UV space, alpha-over the body's
+    /// base colour (WoW's chest and leg textures) instead of meshes.
+    #[serde(default)]
+    kind: Option<String>,
     #[serde(default)]
     parts: Vec<GearPart>,
 }
@@ -621,6 +799,16 @@ struct GearFile {
 /// On a follower: the gear entry it wears per slot, as last spawned.
 #[derive(Component, Default)]
 struct Worn(std::collections::HashMap<u8, u32>);
+
+/// On a follower: its skin layers (slot to image in the body's UV space), the body's own texture
+/// and the follower's own body material once painted (other players in the same file keep theirs).
+#[derive(Component, Default)]
+struct Skins {
+    layers: std::collections::BTreeMap<u8, Handle<Image>>,
+    dirty: bool,
+    base: Option<Handle<Image>>,
+    mat: Option<Handle<StandardMaterial>>,
+}
 
 /// A spawned gear part (rigid root, or the skinned mesh), so its slot can be cleared.
 #[derive(Component)]
@@ -651,20 +839,20 @@ fn sync_gear(
     mut commands: Commands,
     mut gear: Local<Option<Option<GearFile>>>,
     assets: Res<AssetServer>,
-    mut followers: Query<(Entity, &Follower, Option<&mut Worn>)>,
+    mut followers: Query<(Entity, &Follower, Option<&mut Worn>, Option<&mut Skins>)>,
     units: Query<(&crate::net::NetEntity, Option<&crate::app_core::session::ObjectStore>)>,
     parts: Query<(Entity, &GearPartOf)>,
     children: Query<&Children>,
     names: Query<&Name>,
 ) {
     let Some(gear) = gear.get_or_insert_with(read_gear).as_ref() else { return };
-    for (fe, f, worn) in &mut followers {
+    for (fe, f, worn, mut skins) in &mut followers {
         let (Some(_), Ok((net, Some(store)))) = (f.player, units.get(f.unit)) else { continue };
         if net.kind != wrathplus_protocol::EntityKind::Player {
             continue;
         }
         let Some(mut worn) = worn else {
-            commands.entity(fe).insert(Worn::default());
+            commands.entity(fe).insert((Worn::default(), Skins::default()));
             continue;
         };
         let slots: std::collections::BTreeSet<u8> =
@@ -683,9 +871,23 @@ fn sync_gear(
                 }
             }
             worn.0.remove(&slot);
+            if let Some(s) = skins.as_mut() {
+                if s.layers.remove(&slot).is_some() {
+                    s.dirty = true;
+                }
+            }
             let Some(entry) = now else { continue };
             worn.0.insert(slot, entry);
-            for part in &gear.items[&entry].parts {
+            let item = &gear.items[&entry];
+            if item.kind.as_deref() == Some("skin") {
+                if let (Some(s), Some(part)) = (skins.as_mut(), item.parts.first()) {
+                    s.layers.insert(slot, assets.load(format!("custom://{}", part.file)));
+                    s.dirty = true;
+                }
+                info!("custom_gltf: {:?} wears skin {entry} in slot {slot}", f.unit);
+                continue;
+            }
+            for part in &item.parts {
                 let scene = SceneRoot(assets.load(
                     GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", part.file)),
                 ));
@@ -715,6 +917,93 @@ fn sync_gear(
         }
         // A slot that no longer matches (entry removed from the file set) is already handled above.
     }
+}
+
+/// Repaint a follower's body when its skin layers change: base texture, then each layer by slot,
+/// alpha-over, into the follower's own material.
+#[allow(clippy::type_complexity)]
+fn paint_skins(
+    mut followers: Query<(Entity, &Follower, &mut Skins)>,
+    children: Query<&Children>,
+    mut bodies: Query<
+        &mut MeshMaterial3d<StandardMaterial>,
+        (With<bevy::mesh::skinning::SkinnedMesh>, Without<GearPartOf>),
+    >,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    for (fe, f, mut s) in &mut followers {
+        if !s.dirty || f.player.is_none() || s.layers.values().any(|h| images.get(h).is_none()) {
+            continue;
+        }
+        let body: Vec<Entity> = children.iter_descendants(fe).filter(|&e| bodies.contains(e)).collect();
+        let Some(&first) = body.first() else { continue };
+        if s.mat.is_none() {
+            let orig = bodies.get(first).map(|m| m.0.clone()).ok();
+            let Some(m) = orig.as_ref().and_then(|h| materials.get(h)).cloned() else { continue };
+            s.base = m.base_color_texture.clone();
+            let own = materials.add(m);
+            for &e in &body {
+                if let Ok(mut mm) = bodies.get_mut(e) {
+                    if Some(&mm.0) == orig.as_ref() {
+                        mm.0 = own.clone();
+                    }
+                }
+            }
+            s.mat = Some(own);
+        }
+        s.dirty = false;
+        let Some(base) = s.base.clone() else { continue };
+        let tex = if s.layers.is_empty() {
+            Some(base)
+        } else {
+            composite(&mut images, &base, s.layers.values())
+        };
+        if let (Some(tex), Some(m)) = (tex, s.mat.as_ref().and_then(|h| materials.get_mut(h))) {
+            m.base_color_texture = Some(tex);
+            info!("custom_gltf: {:?} body painted with {} skin layer(s)", f.unit, s.layers.len());
+        }
+    }
+}
+
+/// `base` with each layer alpha-over on top (gamma-space bytes, nearest sample when sizes differ).
+fn composite<'a>(
+    images: &mut Assets<Image>,
+    base: &Handle<Image>,
+    layers: impl Iterator<Item = &'a Handle<Image>>,
+) -> Option<Handle<Image>> {
+    let mut out = images.get(base)?.clone();
+    let (w, h) = (out.width() as usize, out.height() as usize);
+    let px = out.data.as_mut()?;
+    if px.len() != w * h * 4 {
+        warn!("custom_gltf: body texture is not RGBA8 ({} bytes for {w}x{h})", px.len());
+        return None;
+    }
+    for l in layers {
+        let Some(li) = images.get(l) else { continue };
+        let (lw, lh) = (li.width() as usize, li.height() as usize);
+        let Some(ld) = li.data.as_ref().filter(|d| d.len() == lw * lh * 4) else {
+            warn!("custom_gltf: skin layer is not RGBA8");
+            continue;
+        };
+        for y in 0..h {
+            let row = (y * lh / h) * lw;
+            for x in 0..w {
+                let s = (row + x * lw / w) * 4;
+                let a = ld[s + 3] as u32;
+                if a == 0 {
+                    continue;
+                }
+                let d = (y * w + x) * 4;
+                for c in 0..3 {
+                    px[d + c] = ((ld[s + c] as u32 * a + px[d + c] as u32 * (255 - a) + 127) / 255) as u8;
+                }
+            }
+        }
+    }
+    // The world is gamma-space (see `make_unlit`).
+    out.texture_descriptor.format = TextureFormat::Rgba8Unorm;
+    Some(images.add(out))
 }
 
 /// The skinned part's scene is only a carrier: copy its mesh and material onto a sibling of the
@@ -773,10 +1062,14 @@ mod tests {
 
     #[test]
     fn clips_follow_the_m2_animation() {
-        assert_eq!(clip_for(Some(0), false), ("Idle", "Idle"));
-        assert_eq!(clip_for(Some(5), false), ("Run", "Running_A"));
-        assert_eq!(clip_for(Some(17), false), ("Attack1", "1H_Melee_Attack_Chop"));
-        assert_eq!(clip_for(Some(0), true), ("Death", "Death_A"));
-        assert_eq!(clip_for(Some(26), false).0, "");
+        assert_eq!(clip_for(Some(0), false, false)[0], ("Idle", true));
+        assert_eq!(clip_for(Some(5), false, false)[0], ("Run", true));
+        assert_eq!(clip_for(Some(17), false, false)[0], ("Attack1", false));
+        assert_eq!(clip_for(Some(17), false, true)[0], ("Attack2", false));
+        assert_eq!(clip_for(Some(0), true, false)[0], ("Death", false));
+        // No Ready clip: Idle. A jump's air holds the one Jump clip (same name, no restart).
+        assert_eq!(clip_for(Some(26), false, false).last(), Some(&("Idle", true)));
+        assert_eq!(clip_for(Some(38), false, false).last(), Some(&("Jump", false)));
+        assert_eq!(clip_for(Some(50), false, false)[0], ("Loot", false));
     }
 }
