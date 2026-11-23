@@ -163,7 +163,7 @@ impl Plugin for CustomGltfPlugin {
             if std::env::var_os(GEAR_ENV).is_some() {
                 app.add_systems(
                     Update,
-                    (sync_gear.before(sync_looks), stow_gear.after(sync_gear), sync_custom_glows.after(sync_gear), paint_skins.after(crate::hero_look::LookSet)).chain().after(drive_clips),
+                    (sync_gear.before(sync_looks), stow_gear.after(sync_gear), show_ranged.after(sync_gear), sync_custom_glows.after(sync_gear), paint_skins.after(crate::hero_look::LookSet)).chain().after(drive_clips),
                 );
             }
             app.add_systems(
@@ -1389,6 +1389,10 @@ fn sync_gear(
                                 root: None,
                             });
                         }
+                        // The ranged slot (17) has no sheath point: shown only drawn (sheath state 2), detached when stowed.
+                        if slot == RANGED_SLOT {
+                            part.insert((RangedPart, Visibility::Hidden));
+                        }
                         // Weapons and shields (the main and off hand slots) have a sheath point.
                         let bone_of = |name: &str| {
                             children
@@ -1518,6 +1522,35 @@ struct Stowable {
     /// The sheath joint it currently rides on, while stowed.
     at: Option<Entity>,
     stowed: bool,
+}
+
+/// `EQUIPMENT_SLOT_RANGED`: a bow rides the left hand, a gun or thrown weapon the right (the part's
+/// `bone` in gear.json), and only in sheath state 2 (`entities::equipment::resolve::placement`).
+const RANGED_SLOT: u8 = 17;
+
+/// A ranged weapon part (slot 17): see [`show_ranged`].
+#[derive(Component)]
+struct RangedPart;
+
+/// Whether the ranged weapon shows: the unit's ranged sheath is drawn.
+fn ranged_shown(sheath_state: Option<u8>) -> bool {
+    sheath_state == Some(2)
+}
+
+/// Show each [`RangedPart`] only while its unit has the ranged sheath drawn.
+fn show_ranged(
+    mut parts: Query<(&GearPartOf, &mut Visibility), With<RangedPart>>,
+    followers: Query<&Follower>,
+    units: Query<Option<&crate::creature_anim::AnimDriver>>,
+) {
+    for (of, mut vis) in &mut parts {
+        let Ok(f) = followers.get(of.follower) else { continue };
+        let drawn = units.get(f.unit).ok().flatten().is_some_and(|d| ranged_shown(d.sheath_state()));
+        let want = if drawn { Visibility::Inherited } else { Visibility::Hidden };
+        if *vis != want {
+            *vis = want;
+        }
+    }
 }
 
 /// Reparent each [`Stowable`] to its sheath point or the hand by its unit's sheath state and mount.
@@ -1801,6 +1834,13 @@ fn adopt_skinned_mesh(
 #[cfg(test)]
 mod tests {
     use super::{clamp_scale, clip_for, is_hero, parse_entry};
+
+    #[test]
+    fn ranged_weapon_shows_only_in_sheath_state_2() {
+        use super::ranged_shown;
+        assert!(ranged_shown(Some(2)));
+        assert!(!ranged_shown(Some(0)) && !ranged_shown(Some(1)) && !ranged_shown(None));
+    }
 
     #[test]
     fn sprint_plays_run_so_a_charge_runs() {
