@@ -15,6 +15,7 @@ pub mod combat_text;
 pub mod creature_anim;
 pub mod cursor;
 pub mod custom_gltf;
+pub mod hero_look;
 pub mod death;
 pub mod doodad_events;
 pub mod entities;

@@ -79,6 +79,11 @@ fn file() -> Option<std::path::PathBuf> {
     std::env::var_os(ENV).map(Into::into)
 }
 
+/// The `custom://` folder (the first file's).
+pub(crate) fn custom_root() -> Option<std::path::PathBuf> {
+    file().and_then(|f| f.parent().map(Path::to_path_buf))
+}
+
 fn display() -> Option<u32> {
     std::env::var(DISPLAY_ENV).ok()?.parse().ok()
 }
@@ -133,20 +138,25 @@ impl Plugin for CustomGltfPlugin {
             || player_source().is_some()
             || std::env::var_os(DISPLAYS_ENV).is_some();
         app.init_resource::<Brightened>();
+        // `WRATHPLUS_CUSTOM_APPEARANCE`: the hero catalog and `HeroLook` (also the lab's camp heroes).
+        app.add_plugins(crate::hero_look::HeroLookPlugin);
         app.add_systems(Update, sync_fog);
         if std::env::var_os(PROPS_ENV).is_some() {
             app.add_systems(Update, (place_props, cull_far_props).chain());
         }
         if dressing {
             app.add_systems(Update, (dress_units, drive_clips).chain());
-            app.add_systems(Update, hair_look.after(drive_clips));
+            app.add_systems(Update, (hair_look, sync_looks.before(crate::hero_look::LookSet)).after(drive_clips));
             app.add_systems(
                 PostUpdate,
                 (follow_units, twist_followers.after(bevy::app::AnimationSystems))
                     .before(bevy::transform::TransformSystems::Propagate),
             );
             if std::env::var_os(GEAR_ENV).is_some() {
-                app.add_systems(Update, (sync_gear, paint_skins).chain().after(drive_clips));
+                app.add_systems(
+                    Update,
+                    (sync_gear.before(sync_looks), paint_skins.after(crate::hero_look::LookSet)).chain().after(drive_clips),
+                );
             }
             app.add_systems(
                 PostUpdate,
@@ -170,11 +180,11 @@ struct Layout {
 
 /// Materials already brightened: instances share handles, so brighten each once, not per instance.
 #[derive(Resource, Default)]
-struct Brightened(std::collections::HashSet<AssetId<StandardMaterial>>);
+pub(crate) struct Brightened(std::collections::HashSet<AssetId<StandardMaterial>>);
 
 /// On a placed prop: its model's brightness gain, read once by [`make_unlit`].
 #[derive(Component)]
-struct PropGain(f32);
+pub(crate) struct PropGain(f32);
 
 #[derive(serde::Deserialize)]
 struct Prop {
@@ -388,7 +398,7 @@ fn spawn_once(
 /// The world renders in gamma space: BLPs load as `Unorm` and the FFXGlow combine does the frame's
 /// one gamma decode. glTF base colour textures load as `Srgb` and would be decoded twice (too dark,
 /// too saturated), so they are switched to the `Unorm` view of the same bytes here.
-fn make_unlit(
+pub(crate) fn make_unlit(
     ready: On<SceneInstanceReady>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
@@ -474,6 +484,8 @@ fn dress_units(
         Has<crate::entities::VisualAttached>,
     )>,
     followers: Query<(Entity, &Follower)>,
+    stores: Query<&crate::app_core::session::ObjectStore>,
+    catalog: Option<Res<crate::hero_look::HeroCatalog>>,
 ) {
     let players = player_source();
     for (unit, net, dressed, gt, attached) in &units {
@@ -499,9 +511,11 @@ fn dress_units(
                 Some(s) if gt.translation() != Vec3::ZERO => s,
                 _ => continue,
             },
-            wrathplus_protocol::EntityKind::Player if attached => match &players {
-                Some(p) => (p.clone(), UNIT_SCALE),
-                None => continue,
+            // The catalog's base for the player's race and gender, else PLAYER_ENV.
+            wrathplus_protocol::EntityKind::Player if attached => match (catalog_base(&catalog, stores.get(unit).ok()), &players) {
+                (Some(b), _) => (b, UNIT_SCALE),
+                (None, Some(p)) => (p.clone(), UNIT_SCALE),
+                (None, None) => continue,
             },
             _ => continue,
         };
@@ -1150,7 +1164,7 @@ const HELM_SLOT: u8 = 0;
 fn hair_look(
     mut commands: Commands,
     unculled: Query<(), With<bevy::camera::visibility::NoFrustumCulling>>,
-    followers: Query<(Entity, Option<&Worn>), With<Follower>>,
+    followers: Query<(Entity, Option<&Worn>), (With<Follower>, Without<crate::hero_look::HeroLook>)>,
     children: Query<&Children>,
     mut nodes: Query<(&Name, &mut Visibility)>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
@@ -1188,6 +1202,49 @@ fn hair_look(
 /// The hair node's name in the hero glTF.
 const HAIR: &str = "Hair";
 
+/// A player's race and gender body in the appearance catalog, as its `custom://` base.
+fn catalog_base(
+    catalog: &Option<Res<crate::hero_look::HeroCatalog>>,
+    store: Option<&crate::app_core::session::ObjectStore>,
+) -> Option<String> {
+    let (cat, store) = (catalog.as_ref()?.0.as_ref()?, store?);
+    let body = cat.body(store.0.unit_race()?, store.0.unit_gender()?)?;
+    Some(format!("custom://{}", body.base.as_ref()?))
+}
+
+/// A player follower wearing its race and gender's catalog base takes its look from the server:
+/// `PLAYER_BYTES` / `PLAYER_BYTES_2` (the bytes chosen at create), a worn helm, and the F10 hair
+/// tint as an override only when it is set away from white. Others keep [`hair_look`].
+#[allow(clippy::type_complexity)]
+fn sync_looks(
+    mut commands: Commands,
+    catalog: Option<Res<crate::hero_look::HeroCatalog>>,
+    followers: Query<(Entity, &Follower, Option<&Worn>, Option<&crate::hero_look::HeroLook>)>,
+    units: Query<(&crate::net::NetEntity, Option<&crate::app_core::session::ObjectStore>)>,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
+) {
+    let tint = crate::tuning::WorldTuning::get(&tuning).anim.hair_tint;
+    let hair_tint = (tint != [1.0; 3]).then_some(tint);
+    for (fe, f, worn, had) in &followers {
+        let Ok((net, store)) = units.get(f.unit) else { continue };
+        if net.kind != wrathplus_protocol::EntityKind::Player || catalog_base(&catalog, store).as_ref() != Some(&f.src) {
+            continue;
+        }
+        let Some(s) = store.map(|s| &s.0) else { continue };
+        let (Some(race), Some(gender), Some(pb)) = (s.unit_race(), s.unit_gender(), s.player_bytes()) else { continue };
+        let look = crate::hero_look::HeroLook {
+            race,
+            gender,
+            bytes: crate::hero_look::Bytes::from_player_bytes(pb, s.player_bytes_2().unwrap_or(0)),
+            helm: worn.is_some_and(|w| w.0.contains_key(&HELM_SLOT)),
+            hair_tint,
+        };
+        if had != Some(&look) {
+            commands.entity(fe).insert(look);
+        }
+    }
+}
+
 /// Repaint a follower's body when its skin layers change: base texture, then each layer by slot,
 /// alpha-over, into the follower's own material.
 #[allow(clippy::type_complexity)]
@@ -1196,12 +1253,13 @@ fn paint_skins(
     children: Query<&Children>,
     mut bodies: Query<
         &mut MeshMaterial3d<StandardMaterial>,
-        (With<bevy::mesh::skinning::SkinnedMesh>, Without<GearPartOf>),
+        (With<bevy::mesh::skinning::SkinnedMesh>, Without<GearPartOf>, Without<crate::hero_look::LookPart>),
     >,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     parents: Query<&ChildOf>,
     names: Query<&Name>,
+    mut private: ResMut<crate::hero_look::PrivateMats>,
 ) {
     // The hair mesh has its own material; skins paint the body's.
     let in_hair = |e: Entity| parents.get(e).is_ok_and(|p| names.get(p.parent()).is_ok_and(|n| n.as_str() == HAIR));
@@ -1217,6 +1275,7 @@ fn paint_skins(
             let Some(m) = orig.as_ref().and_then(|h| materials.get(h)).cloned() else { continue };
             s.base = m.base_color_texture.clone();
             let own = materials.add(m);
+            private.0.insert(own.id());
             for &e in &body {
                 if let Ok(mut mm) = bodies.get_mut(e) {
                     if Some(&mm.0) == orig.as_ref() {
@@ -1241,7 +1300,7 @@ fn paint_skins(
 }
 
 /// `base` with each layer alpha-over on top (gamma-space bytes, nearest sample when sizes differ).
-fn composite<'a>(
+pub(crate) fn composite<'a>(
     images: &mut Assets<Image>,
     base: &Handle<Image>,
     layers: impl Iterator<Item = &'a Handle<Image>>,
@@ -1289,7 +1348,10 @@ fn adopt_skinned_mesh(
     pending: Query<&PendingSkin>,
     children: Query<&Children>,
     carried: Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
-    bodies: Query<(&bevy::mesh::skinning::SkinnedMesh, &Transform, Option<&ChildOf>), With<Mesh3d>>,
+    bodies: Query<
+        (&bevy::mesh::skinning::SkinnedMesh, &Transform, Option<&ChildOf>),
+        (With<Mesh3d>, Without<crate::hero_look::LookPart>),
+    >,
     worn: Query<&Worn>,
     names: Query<&Name>,
 ) {
