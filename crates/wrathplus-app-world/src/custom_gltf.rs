@@ -163,7 +163,7 @@ impl Plugin for CustomGltfPlugin {
             if std::env::var_os(GEAR_ENV).is_some() {
                 app.add_systems(
                     Update,
-                    (sync_gear.before(sync_looks), stow_gear.after(sync_gear), paint_skins.after(crate::hero_look::LookSet)).chain().after(drive_clips),
+                    (sync_gear.before(sync_looks), stow_gear.after(sync_gear), sync_custom_glows.after(sync_gear), paint_skins.after(crate::hero_look::LookSet)).chain().after(drive_clips),
                 );
             }
             app.add_systems(
@@ -941,6 +941,17 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
         Some(187) => &[("Run", true), ("Running_A", true)], // JumpLandRun
         Some(4 | 11 | 12 | 13) => &[("Walk", true), ("Walking_A", true)],
         Some(5 | 92 | 93 | 143) => &[("Run", true), ("Running_A", true)], // 143 Sprint: 11 yd/s and up (Charge)
+        // Ranged ids (AnimationData.dbc): Ready 29/48/108, Load 105/106/112, Hold 109/110/111, Attack 46/49/107.
+        Some(29) => &[("BowHold", true), ("Ready", true), ("Idle", true)],
+        Some(105) => &[("BowDraw", false), ("BowHold", true), ("Ready", true), ("Idle", true)],
+        Some(109) => &[("BowHold", true), ("Ready", true), ("Idle", true)],
+        Some(46) => &[("BowShoot", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)],
+        Some(48) => &[("RifleHold", true), ("Ready", true), ("Idle", true)],
+        Some(106) => &[("RifleAim", false), ("RifleHold", true), ("Ready", true), ("Idle", true)],
+        Some(110) => &[("RifleHold", true), ("Ready", true), ("Idle", true)],
+        Some(49) => &[("RifleShoot", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)],
+        Some(108 | 111 | 112) => &[("ThrowReady", true), ("Ready", true), ("Idle", true)],
+        Some(107) => &[("ThrowAttack", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)],
         Some(18 | 19) if alt => ATTACK_2H_ALT, // Attack2H / Attack2HL: the greatsword's own swings
         Some(18 | 19) => ATTACK_2H,
         Some(16..=19 | 46 | 49 | 57..=59 | 85..=88 | 95) if alt => ATTACK_ALT,
@@ -1230,6 +1241,13 @@ struct GearItem {
     /// Weapon type for the back stow: `"2h"` (also staves), `"1h"` (also daggers, maces) or `"shield"`.
     #[serde(default)]
     stow: Option<String>,
+    /// Enchant-glow attachment points in the part's frame, index = M2 attachment id 0..4 (`null` =
+    /// the weapon authors none there), laid out like a stock weapon's by `tools/fit_attach.py`.
+    #[serde(default)]
+    attach: Vec<Option<[f32; 3]>>,
+    /// The blade or shaft direction in the part's frame, which orients the glow models.
+    #[serde(default)]
+    attach_axis: Option<[f32; 3]>,
     #[serde(default)]
     parts: Vec<GearPart>,
 }
@@ -1258,6 +1276,15 @@ struct Skins {
     dirty: bool,
     base: Option<Handle<Image>>,
     mat: Option<Handle<StandardMaterial>>,
+}
+
+/// On a weapon part with glow points: the glow root currently hung on it and the visual it shows.
+#[derive(Component)]
+struct GearGlow {
+    points: Vec<Option<[f32; 3]>>,
+    axis: Option<[f32; 3]>,
+    shown: i32,
+    root: Option<Entity>,
 }
 
 /// A spawned gear part (rigid root, or the skinned mesh), so its slot can be cleared.
@@ -1354,6 +1381,14 @@ fn sync_gear(
                         let mut part = commands
                             .spawn((CustomModel, of, scene, Transform::IDENTITY, ChildOf(joint)));
                         part.observe(make_unlit);
+                        if item.attach.iter().any(Option::is_some) {
+                            part.insert(GearGlow {
+                                points: item.attach.clone(),
+                                axis: item.attach_axis,
+                                shown: 0,
+                                root: None,
+                            });
+                        }
                         // Weapons and shields (the main and off hand slots) have a sheath point.
                         let bone_of = |name: &str| {
                             children
@@ -1385,6 +1420,39 @@ fn sync_gear(
             info!("custom_gltf: {:?} wears {entry} in slot {slot}", f.unit);
         }
         // A slot that no longer matches (entry removed from the file set) is already handled above.
+    }
+}
+
+/// Hang the enchant glow the unit's stock held model resolved (`ItemGlow`, from the display's visual
+/// else the enchants, `item_glow::effective_visual`) on the custom weapon's own attachment points,
+/// so it follows the part drawn or sheathed and goes when the enchant does.
+fn sync_custom_glows(
+    mut commands: Commands,
+    mut parts: Query<(Entity, &GearPartOf, &mut GearGlow)>,
+    followers: Query<&Follower>,
+    units: Query<Option<&crate::entities::HeldAttached>>,
+    glows: Query<&crate::entities::item_glow::ItemGlow>,
+) {
+    for (part, of, mut g) in &mut parts {
+        let Ok(f) = followers.get(of.follower) else { continue };
+        let want = units
+            .get(f.unit)
+            .ok()
+            .flatten()
+            .and_then(|h| h.spawned_slots().iter().flatten().find_map(|r| glows.get(*r).ok()))
+            .map_or(0, |i| i.visual());
+        if want == g.shown {
+            continue;
+        }
+        if let Some(root) = g.root.take() {
+            commands.entity(root).despawn();
+        }
+        g.shown = want;
+        if want != 0 {
+            let points = crate::entities::item_glow::CustomGlowPoints::from_gear(&g.points, g.axis);
+            let bundle = crate::entities::item_glow::custom_glow_root(f.unit, want, points);
+            g.root = Some(commands.spawn((bundle, ChildOf(part))).id());
+        }
     }
 }
 
@@ -1737,6 +1805,17 @@ mod tests {
     #[test]
     fn sprint_plays_run_so_a_charge_runs() {
         assert_eq!(clip_for(Some(143), false, false)[0].0, "Run");
+    }
+
+    #[test]
+    fn ranged_weapons_draw_hold_and_shoot_with_their_own_clips() {
+        for (id, first, looped) in [(29, "BowHold", true), (105, "BowDraw", false), (109, "BowHold", true), (46, "BowShoot", false),
+            (48, "RifleHold", true), (106, "RifleAim", false), (110, "RifleHold", true), (49, "RifleShoot", false),
+            (108, "ThrowReady", true), (111, "ThrowReady", true), (112, "ThrowReady", true), (107, "ThrowAttack", false)] {
+            assert_eq!(clip_for(Some(id), false, false)[0], (first, looped), "anim {id}");
+        }
+        assert!(clip_for(Some(46), false, false).iter().any(|c| c.0 == "Attack1")); // 1H fallback
+        assert_eq!(clip_for(Some(105), false, false).last(), Some(&("Idle", true)));
     }
 
     #[test]
