@@ -325,6 +325,17 @@ fn zone_audio(
             }
         }
 
+        info!(
+            "zone audio: area {:?} {:?} -> zone music row {music_row}, ambience row {}, intro {}, {}",
+            area,
+            resolved.as_ref().map(|r| r.area_name),
+            resolved
+                .as_ref()
+                .and_then(|r| r.ambience.map(|a| a.id))
+                .unwrap_or(0),
+            intro.map(|i| i.id).unwrap_or(0),
+            if phase == 0 { "day" } else { "night" },
+        );
         if music_row != zone.zone_music {
             zone.zone_music = music_row;
             // The fade finishes on the audio thread after the handle drops.
@@ -575,11 +586,30 @@ fn start_music_stream(
     if zone.lua_slot_live() {
         return false;
     }
-    let Some(mixer_ref) = out.mixer.as_mut() else {
-        return false;
-    };
     let Some((path, kit_vol)) = kits.pick_stream(kit_id) else {
         return false;
+    };
+    let Some(mixer_ref) = out.mixer.as_mut() else {
+        // No device (headless, `$WOW_NOSOUND`): resolve the track and prove it opens and decodes, so the
+        // log shows what would play; the slot stays empty and the schedule is spent, as for a track that played.
+        let opened = {
+            let chain = assets.chain.lock_recover();
+            chain.read(&path).and_then(mixer::stream_from_bytes)
+        };
+        return match opened {
+            Ok(_) => {
+                info!("zone music (no device): {path}");
+                zone.music_kit = kit_id;
+                zone.music_kit_vol = kit_vol;
+                true
+            }
+            Err(e) => {
+                if first_unplayable(zone, &path) {
+                    warn!("zone music: {path} — {e:#}");
+                }
+                false
+            }
+        };
     };
     let bytes = {
         let chain = assets.chain.lock_recover();
@@ -738,6 +768,12 @@ fn swap_ambience(
     }
     zone.ambience_kit = kit_id;
     zone.ambience_opening = None;
+    if kit_id != 0 && out.mixer.is_none() {
+        // No device: nothing opens, but log the bed the selector chose and the crossfade it would run.
+        if let Some((path, _)) = kits.pick_stream(kit_id) {
+            info!("ambience (no device): {path} (crossfade {fade_ms} ms)");
+        }
+    }
     let pick = if kit_id != 0 && out.mixer.is_some() {
         kits.pick_stream(kit_id)
     } else {
@@ -870,7 +906,7 @@ fn start_bed(
     };
     match stream.and_then(|data| play(data.volume(mixer::amp_to_db(start_amp)))) {
         Ok(h) => {
-            info!("ambience: {path}");
+            info!("ambience: {path} (crossfade {fade_ms} ms)");
             zone.ambience = Some(h);
             zone.ambience_kit_vol = kit_vol;
             if fade_ms > 0 {
