@@ -622,18 +622,23 @@ fn hide_dressed_m2(
     followers: Query<&Follower>,
     units: Query<Option<&crate::entities::HeldAttached>>,
     children: Query<&Children>,
+    seats: Query<(), With<crate::quest_markers::MarkerSeat>>,
     mut meshes: Query<&mut Visibility, With<Mesh3d>>,
 ) {
     for f in &followers {
         let Ok(held) = units.get(f.unit) else { continue };
         // The M2 body, and the held weapons and shields (their own roots, not the unit's children).
         let items = held.into_iter().flat_map(|h| h.spawned_slots().iter().flatten().copied());
-        for root in std::iter::once(f.unit).chain(items) {
-            for part in std::iter::once(root).chain(children.iter_descendants(root)) {
-                if let Ok(mut v) = meshes.get_mut(part) {
-                    v.set_if_neq(Visibility::Hidden);
-                }
+        let mut stack: Vec<Entity> = std::iter::once(f.unit).chain(items).collect();
+        while let Some(part) = stack.pop() {
+            // The quest marker's seat hangs under the M2's overhead joint: keep it visible.
+            if seats.contains(part) {
+                continue;
             }
+            if let Ok(mut v) = meshes.get_mut(part) {
+                v.set_if_neq(Visibility::Hidden);
+            }
+            stack.extend(children.get(part).into_iter().flatten().copied());
         }
     }
 }
@@ -733,7 +738,7 @@ fn clip_log() -> bool {
 fn stride(clip: &str) -> Option<f32> {
     match clip {
         "Walk" => Some(2.429),
-        "Run" => Some(5.663),
+        "Run" => Some(8.051),
         _ => None,
     }
 }

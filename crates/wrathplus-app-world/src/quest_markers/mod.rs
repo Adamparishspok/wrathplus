@@ -97,7 +97,7 @@ struct QuestMarkerRoot {
 /// The attach seat under the unit's overhead joint, at the attachment offset. It carries the
 /// marker's joints and plain meshes, and [`bake_seat_scale`] bakes the `1/L` into its transform.
 #[derive(Component)]
-struct MarkerSeat {
+pub(crate) struct MarkerSeat {
     /// Latched once baked: the reference computes the scale once, at attach.
     scaled: bool,
 }
