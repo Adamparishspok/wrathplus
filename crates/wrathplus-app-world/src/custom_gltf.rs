@@ -1190,6 +1190,9 @@ struct GearItem {
     /// base colour (WoW's chest and leg textures) instead of meshes.
     #[serde(default)]
     kind: Option<String>,
+    /// Weapon type for the back stow: `"2h"` (also staves), `"1h"` (also daggers, maces) or `"shield"`.
+    #[serde(default)]
+    stow: Option<String>,
     #[serde(default)]
     parts: Vec<GearPart>,
 }
@@ -1317,7 +1320,7 @@ fn sync_gear(
                         let back = children
                             .iter_descendants(fe)
                             .find(|&e| names.get(e).is_ok_and(|n| n.as_str() == STOW_BONE));
-                        if let (Some(fit), Some(back)) = (stow_fit(entry), back) {
+                        if let (Some(fit), Some(back)) = (stow_fit(entry, item.stow.as_deref()), back) {
                             part.insert(Stowable { hand: joint, back, fit, stowed: false });
                         }
                     }
@@ -1350,12 +1353,13 @@ const fn stow(translation: Vec3, q: [f32; 4]) -> Transform {
     Transform { translation, rotation: Quat::from_xyzw(q[0], q[1], q[2], q[3]), scale: Vec3::ONE }
 }
 
-/// The sheathed fit of a gear entry (990110 greatsword, 990100 sword, 990101 shield), if it has one.
-fn stow_fit(entry: u32) -> Option<Transform> {
-    match entry {
-        990110 => Some(STOW_2H),
-        990100 => Some(STOW_1H),
-        990101 => Some(STOW_SHIELD),
+/// The sheathed fit of a gear entry: by the item's `stow` weapon type in gear.json, else by the
+/// first three entries (990110 greatsword, 990100 sword, 990101 shield).
+fn stow_fit(entry: u32, kind: Option<&str>) -> Option<Transform> {
+    match (kind, entry) {
+        (Some("2h"), _) | (None, 990110) => Some(STOW_2H),
+        (Some("1h"), _) | (None, 990100) => Some(STOW_1H),
+        (Some("shield"), _) | (None, 990101) => Some(STOW_SHIELD),
         _ => None,
     }
 }
@@ -1682,7 +1686,19 @@ mod tests {
 
 #[cfg(test)]
 mod stow_tests {
-    use super::sheathed;
+    use super::{sheathed, stow_fit, STOW_1H, STOW_2H, STOW_SHIELD};
+
+    #[test]
+    fn stow_follows_weapon_type_and_keeps_the_first_three_entries() {
+        assert_eq!(stow_fit(990200, Some("2h")), Some(STOW_2H));
+        assert_eq!(stow_fit(990200, Some("1h")), Some(STOW_1H));
+        assert_eq!(stow_fit(990200, Some("shield")), Some(STOW_SHIELD));
+        assert_eq!(stow_fit(990110, None), Some(STOW_2H));
+        assert_eq!(stow_fit(990100, None), Some(STOW_1H));
+        assert_eq!(stow_fit(990101, None), Some(STOW_SHIELD));
+        assert_eq!(stow_fit(990102, None), None);
+        assert_eq!(stow_fit(990102, Some("bogus")), None);
+    }
 
     #[test]
     fn sheathed_when_stowed_or_mounted() {
