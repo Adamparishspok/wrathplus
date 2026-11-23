@@ -35,6 +35,8 @@
 
 use std::path::Path;
 
+mod spells;
+
 use bevy::asset::io::AssetSourceBuilder;
 use bevy::gltf::GltfAssetLabel;
 use bevy::animation::graph::AnimationNodeIndex;
@@ -582,6 +584,8 @@ struct Follower {
     saddle: Option<(Entity, Quat)>,
     /// The hips joint a rider seats on a saddle.
     hips: Option<Entity>,
+    /// The draw/stow ceremony playing: its clip and the swap timer ([`spells::Ceremony`]).
+    cer: Option<spells::Ceremony>,
 }
 
 /// A glTF file's clips as one graph: each clip twice, a full-body node for the driver's base and
@@ -666,6 +670,7 @@ fn dress_units(
                     twist: None,
                     saddle: None,
                     hips: None,
+                    cer: None,
                 },
                 SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(src))),
                 Transform::default(),
@@ -916,6 +921,8 @@ type Pick = &'static [(&'static str, bool)];
 
 const ATTACK: Pick = &[("Attack1", false), ("1H_Melee_Attack_Chop", false)];
 const ATTACK_ALT: Pick = &[("Attack2", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)];
+const ATTACK_2H: Pick = &[("Attack2H", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)];
+const ATTACK_2H_ALT: Pick = &[("Attack2H_B", false), ("Attack2H", false), ("Attack2", false), ("Attack1", false)];
 const DEATH: Pick = &[("Death", false), ("Death_A", false)];
 
 /// The clips for the M2 animation the unit's driver is playing (AnimationData ids). `alt` picks the
@@ -927,14 +934,18 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
     }
     match anim {
         Some(1 | 6) => DEATH,
+        Some(id @ 506..=599) => spells::spell_pick(id).unwrap_or(&[("Cast", false), ("Idle", true)]), // lab spell types (tools/spell_anims.py)
         Some(91) => &[("Mount", true), ("Idle", true)],
         Some(41) => &[("SwimIdle", true), ("Idle", true)],
         Some(42..=45) => &[("Swim", true), ("Run", true)],
         Some(187) => &[("Run", true), ("Running_A", true)], // JumpLandRun
         Some(4 | 11 | 12 | 13) => &[("Walk", true), ("Walking_A", true)],
         Some(5 | 92 | 93 | 143) => &[("Run", true), ("Running_A", true)], // 143 Sprint: 11 yd/s and up (Charge)
+        Some(18 | 19) if alt => ATTACK_2H_ALT, // Attack2H / Attack2HL: the greatsword's own swings
+        Some(18 | 19) => ATTACK_2H,
         Some(16..=19 | 46 | 49 | 57..=59 | 85..=88 | 95) if alt => ATTACK_ALT,
         Some(16..=19 | 46 | 49 | 57..=59 | 85..=88 | 95) => ATTACK,
+        Some(27 | 28) => &[("Ready2H", true), ("Ready", true), ("2H_Melee_Idle", true), ("Idle", true)],
         Some(25..=29 | 48 | 56) => &[("Ready", true), ("2H_Melee_Idle", true), ("Idle", true)],
         Some(31 | 51 | 52) => &[("CastLoop", true), ("Cast", true), ("Idle", true)],
         Some(2 | 32 | 33 | 53..=55) => &[("Cast", false), ("Idle", true)],
@@ -1148,6 +1159,29 @@ fn drive_clips(
                 info!("custom_gltf: overlay {:?} -> {:?} (anim {overlay:?})", f.unit, want.map(|w| w.0));
             }
             f.over = want.map(|w| w.0);
+        }
+
+        // Draw/stow ceremony: the driver's leg (Sheath 89 / HipSheath 90) plays as its Mixamo clip on the upper body.
+        match (drv.and_then(|d| d.sheath_leg()), f.cer.as_mut()) {
+            (Some((id, drawing)), None) => {
+                let c = spells::Ceremony::new(id, drawing);
+                if let Some(&node) = cg.upper.get(c.clip) {
+                    arm(&mut player, node, false, true);
+                    fade_to(&mut player, &mut f.fades, node, OVER_WEIGHT, anim.over_fade_in);
+                }
+                if clip_log() {
+                    info!("custom_gltf: ceremony {:?} {} (sheath anim {id})", f.unit, c.clip);
+                }
+                f.cer = Some(c);
+            }
+            (Some(_), Some(c)) => c.advance(dt),
+            (None, Some(c)) => {
+                if let Some(&node) = cg.upper.get(c.clip) {
+                    fade_to(&mut player, &mut f.fades, node, 0.0, anim.base_fade);
+                }
+                f.cer = None;
+            }
+            (None, None) => {}
         }
 
         // Gait rate: walk and run play at the unit's ground speed over the clip's own stride, as
@@ -1364,6 +1398,8 @@ const HIP_BONE: &str = "mixamorig:Hips";
 /// `tools/fit_stow.py` in the lab). Two-hander and staff lie diagonally across the back, hilt over
 /// the right shoulder; the shield sits flat on the back; the one-hander hangs at the left hip.
 const STOW_2H: Transform = stow(Vec3::new(-0.1416, 0.1352, 0.0319), [0.6824, 0.3138, 0.4538, 0.4795]);
+/// Head-heavy two-hander or staff (gear.json stow "2h_head"): head over the right shoulder, tilted.
+const STOW_2H_HEAD: Transform = stow(Vec3::new(-0.1521, -0.3486, -0.2033), [-0.4059, 0.4886, -0.2486, 0.7312]);
 const STOW_HIP: Transform = stow(Vec3::new(0.009, -0.1094, -0.1137), [0.1316, -0.2255, 0.5171, 0.8151]);
 const STOW_SHIELD: Transform = stow(Vec3::new(-0.1447, 0.0135, 0.0573), [0.8113, 0.0881, -0.4106, -0.4067]);
 
@@ -1378,6 +1414,7 @@ const fn stow(translation: Vec3, q: [f32; 4]) -> Transform {
 /// answer is cached, gear.json's `stow` ("2h", "1h", "shield") and the first three entries stand in.
 fn stow_fit(entry: u32, kind: Option<&str>, sheath: Option<u8>) -> Option<(bool, Transform)> {
     let by_sheath = |s| match s {
+        1 | 2 if kind == Some("2h_head") => Some((false, STOW_2H_HEAD)),
         1 | 2 => Some((false, STOW_2H)),
         3 => Some((true, STOW_HIP)),
         4 => Some((false, STOW_SHIELD)),
@@ -1386,7 +1423,7 @@ fn stow_fit(entry: u32, kind: Option<&str>, sheath: Option<u8>) -> Option<(bool,
     match sheath {
         Some(s) => by_sheath(s),
         None => match (kind, entry) {
-            (Some("2h"), _) | (None, 990110) => by_sheath(1),
+            (Some("2h" | "2h_head"), _) | (None, 990110) => by_sheath(1),
             (Some("1h"), _) | (None, 990100) => by_sheath(3),
             (Some("shield"), _) | (None, 990101) => by_sheath(4),
             _ => None,
@@ -1428,7 +1465,10 @@ fn stow_gear(
         let sheath = items.template_cached(st.entry).map(|i| i.sheath as u8);
         let slot = stow_fit(st.entry, st.kind.as_deref(), sheath)
             .map(|(hip, fit)| (if hip { st.hip } else { st.back }, fit));
-        let want = sheathed(state, mounted) && slot.is_some();
+        let stowed = sheathed(state, mounted);
+        // Mid-ceremony the weapon changes hands at the clip's swap time, not when the state commits; mounting is instant.
+        let stowed = if mounted { stowed } else { f.cer.as_ref().map_or(stowed, |c| c.stowed_now(stowed)) };
+        let want = stowed && slot.is_some();
         if want == st.stowed && (!want || st.at == slot.map(|s| s.0)) {
             continue;
         }
@@ -1697,6 +1737,18 @@ mod tests {
     }
 
     #[test]
+    fn two_handers_swing_and_ready_with_their_own_clips() {
+        assert_eq!(clip_for(Some(18), false, false)[0].0, "Attack2H");
+        assert_eq!(clip_for(Some(18), false, true)[0].0, "Attack2H_B");
+        assert_eq!(clip_for(Some(27), false, false)[0], ("Ready2H", true));
+        // A body without the 2H clips falls back to the one-hander's.
+        assert!(clip_for(Some(18), false, false).iter().any(|c| c.0 == "Attack1"));
+        assert!(clip_for(Some(27), false, false).iter().any(|c| c.0 == "Ready"));
+        assert_eq!(clip_for(Some(17), false, false)[0].0, "Attack1");
+        assert_eq!(clip_for(Some(26), false, false)[0].0, "Ready");
+    }
+
+    #[test]
     fn model_light_peaks_at_white_like_the_wow_clamp() {
         assert_eq!(clamp_scale([0.3; 3], [0.5; 3], 1.0, 1.0), 1.0);
         let k = clamp_scale([0.5, 0.4, 0.4], [0.8, 0.7, 0.6], 1.5, 1.0);
@@ -1735,7 +1787,7 @@ mod tests {
 
 #[cfg(test)]
 mod stow_tests {
-    use super::{sheathed, stow_fit, STOW_2H, STOW_HIP, STOW_SHIELD};
+    use super::{sheathed, stow_fit, STOW_2H, STOW_2H_HEAD, STOW_HIP, STOW_SHIELD};
 
     #[test]
     fn stow_follows_the_item_sheath_type_like_wow() {
@@ -1745,6 +1797,8 @@ mod stow_tests {
         assert_eq!(stow_fit(990200, None, Some(4)), Some((false, STOW_SHIELD)));
         assert_eq!(stow_fit(990200, Some("2h"), Some(0)), None); // the template wins over gear.json
         assert_eq!(stow_fit(990110, None, Some(3)), Some((true, STOW_HIP)));
+        assert_eq!(stow_fit(990200, Some("2h_head"), Some(2)), Some((false, STOW_2H_HEAD))); // head-heavy: head up
+        assert_eq!(stow_fit(990200, Some("2h_head"), Some(3)), Some((true, STOW_HIP)));
     }
 
     #[test]
