@@ -414,6 +414,7 @@ pub(super) fn setup_liquid(
                     kind == LiquidKind::Ocean,
                     path,
                     scroll,
+                    false,
                     world_assets.shared_light.clone(),
                 ),
             });
@@ -449,6 +450,19 @@ pub(super) fn setup_liquid(
 }
 
 /// One liquid material's lanes over its frame array.
+/// The depth byte per yard the lab zone generator writes (`tools/gen_zone.py` `WATER_DEPTH_SCALE`),
+/// read back through the linear depth table (LiquidType word 41 = 1) by the stylized arm.
+const STYLIZED_DEPTH_BYTES_PER_YD: f32 = 35.0;
+
+/// Water from one of our own packs (`XTextures\...`) draws with the stylized arm: depth colour,
+/// shore fade and foam, normal-mapped ripples, sky fresnel and sun glint. Stock paths keep the
+/// reference combine.
+pub(super) fn is_stylized_texture(pattern: &str) -> bool {
+    pattern
+        .get(..10)
+        .is_some_and(|p| p.eq_ignore_ascii_case("xtextures\\"))
+}
+
 pub(super) fn liquid_ext(
     frames: Handle<Image>,
     frame_count: u32,
@@ -456,6 +470,7 @@ pub(super) fn liquid_ext(
     ocean: bool,
     path: LiquidPath,
     scroll: bool,
+    stylized: bool,
     light_buf: bevy::render::render_resource::Buffer,
 ) -> LiquidExt {
     LiquidExt {
@@ -469,7 +484,14 @@ pub(super) fn liquid_ext(
             WATER_SHININESS,
         ),
         // Which of the reference's three liquid renderers `liquid.wgsl` runs.
-        path: Vec4::new(path.shader_id(), 0.0, 0.0, 0.0),
+        // y = the stylized water arm (our own packs' water, `liquid.wgsl::stylized_water`); z = its
+        // depth bytes per yard, the zone generator's `WATER_DEPTH_SCALE`.
+        path: Vec4::new(
+            path.shader_id(),
+            if stylized { 1.0 } else { 0.0 },
+            STYLIZED_DEPTH_BYTES_PER_YD,
+            0.0,
+        ),
         // x reserved; y = frame count; z = scroll; w = clock enable (0 on a
         // deterministic run: frame 0, scroll 0).
         anim: Vec4::new(

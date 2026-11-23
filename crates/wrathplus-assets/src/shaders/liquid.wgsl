@@ -35,7 +35,8 @@
 struct LiquidParams {
     // x = fullbright (magma/slime); y = ocean swatch; z = interior fog; w = sun-sheen shininess.
     kind: vec4<f32>,
-    // x = renderer (`LiquidPath`): 0 = ADT MCLQ, 1 = WMO exterior, 2 = WMO interior; yzw reserved.
+    // x = renderer (`LiquidPath`): 0 = ADT MCLQ, 1 = WMO exterior, 2 = WMO interior; y = stylized
+    // arm (own packs' water); z = its depth bytes per yard; w reserved.
     path: vec4<f32>,
     // y = frame count; z = scroll flag (WMO magma/slime only, liquid nibbles 6/7); w = clock
     // enable (0 on a deterministic run).
@@ -194,6 +195,101 @@ fn swatch_at(shallow: vec4<f32>, deep: vec4<f32>, v: f32, ocean: bool) -> vec4<f
     );
 }
 
+
+// ── Stylized water (our own packs: `path.y` = 1) ─────────────────────────────────────────────
+//
+// Not a reference arm: the lab zone's water, in the spirit of modern WoW water. The frame array
+// holds a tileable animated normal map instead of the ripple sheet (RG = tangent normal xy, 0.5 =
+// flat; B = foam noise; `tools/gen_world.py` writes it). Inputs: V in `in.depth` is the depth byte
+// / 255 (LiquidType word 41 = 1), so yards of water over the vertex = V * 255 / path.z.
+//   colour   shallow turquoise to deep blue by depth, lit by the zone light
+//   shore    opacity ramps to 0 at the waterline (no hard cut on the sand), foam rides the shallows
+//   ripples  two scrolling normal layers at different scales and directions
+//   fresnel  sky reflection (fog colour at the horizon, bluer overhead) weighted by view angle
+//   glint    sun specular off the rippled normal
+fn nmap(uv: vec2<f32>, rate: f32, layer_off: f32) -> vec3<f32> {
+    let n = max(w.anim.y, 1.0);
+    let f = anim_time() * rate;
+    let base = floor(f);
+    let a = i32((base + layer_off) % n);
+    let b = i32((base + layer_off + 1.0) % n);
+    let s0 = textureSampleBias(frames, frames_samp, uv, a, view.mip_bias).rgb;
+    let s1 = textureSampleBias(frames, frames_samp, uv, b, view.mip_bias).rgb;
+    return mix(s0, s1, f - base);
+}
+
+fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
+    let t = anim_time();
+    let world_pos = in.world_position.xyz;
+
+    // Yards of water: the 0.12 yd lift hides the vertex-interpolation error at the waterline.
+    let d = max(in.depth * 255.0 / max(w.path.z, 1.0) - 0.12, 0.0);
+
+    // Rippled normal: broad slow swell plus finer chop, scrolling apart.
+    let m1 = nmap(in.uv * 0.42 + vec2<f32>(0.011, 0.005) * t, 4.0, 0.0);
+    let m2 = nmap(in.uv * 1.7 + vec2<f32>(-0.019, 0.012) * t, 6.0, 11.0);
+    let s_big = (m1.xy - 0.5) * 0.9;
+    let s_fine = (m2.xy - 0.5) * 1.1;
+    // Sky reflection reads the swell with a little chop (smooth bands); the glint the full ripple.
+    let slope_sky = s_big * 1.1 + s_fine * 0.45;
+    let n_sky = normalize(vec3<f32>(slope_sky.x, 1.0, slope_sky.y));
+    let slope = s_big + s_fine;
+    let n = normalize(vec3<f32>(slope.x * 1.8, 1.0, slope.y * 1.8));
+
+    let v = normalize(view.world_position.xyz - world_pos);
+    let ndv = clamp(dot(n_sky, v), 0.0, 1.0);
+    let to_light = -normalize(wow_light.light_sun.xyz);
+
+    // Body colour by depth, lit.
+    let k = 1.0 - exp(-d / 1.3);
+    let shallow_c = vec3<f32>(0.22, 0.66, 0.62);
+    let deep_c = vec3<f32>(0.025, 0.16, 0.34);
+    let lit = clamp(
+        wow_light.light_ambient.rgb + wow_light.light_diffuse.rgb * 0.55,
+        vec3<f32>(0.1),
+        vec3<f32>(1.0),
+    );
+    // Ripple modelling: slopes facing the sun brighten, those facing away darken, so the surface
+    // reads as moving water even where it reflects a flat sky.
+    let wave_shade = clamp(1.0 + 1.5 * dot(s_fine, to_light.xz) + 0.5 * dot(s_big, to_light.xz), 0.78, 1.28);
+    var body = mix(shallow_c, deep_c, k) * lit * wave_shade;
+
+    // Sky reflection.
+    let r = reflect(-v, n_sky);
+    let horizon = wow_light.fog_color.rgb;
+    let zenith = clamp(horizon * vec3<f32>(0.62, 0.82, 1.22), vec3<f32>(0.0), vec3<f32>(1.0));
+    let sky = mix(horizon, zenith, 0.35 + 0.65 * smoothstep(0.05, 0.8, abs(r.y)));
+    let fres = clamp(0.04 + 0.8 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
+    var rgb = mix(body, sky, fres);
+
+    // Sun glint: a tight Blinn lobe plus a broad soft one, off the rippled normal.
+    let h = normalize(to_light + v);
+    let nh = max(dot(n, h), 0.0);
+    let sun_up = smoothstep(0.0, 0.2, to_light.y);
+    let sun_col = mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.5);
+    rgb += sun_col * (pow(nh, 160.0) * 2.4 + pow(nh, 30.0) * 0.1) * sun_up;
+
+    // Opacity: clear shallows, solid depths, more mirror-like at grazing angles.
+    var alpha = mix(0.3, 0.9, k);
+    alpha = alpha + (1.0 - alpha) * fres * 0.7;
+
+    // Shore foam: a ragged band in the shallows that breathes in and out.
+    let fn1 = nmap(in.uv * 1.1 + vec2<f32>(0.006, -0.004) * t, 3.0, 5.0).b;
+    let fn2 = nmap(in.uv * 3.1 + vec2<f32>(-0.01, 0.008) * t, 5.0, 17.0).b;
+    let breathe = 0.5 + 0.5 * sin(t * 1.1 + fn1 * 6.2832);
+    let reach = 0.16 + 0.17 * breathe;
+    let band = 1.0 - smoothstep(0.0, reach, d);
+    let foam = smoothstep(0.45, 0.62, band * 0.95 + (fn1 * 0.5 + fn2 * 0.5 - 0.5) * 1.1);
+    rgb = mix(rgb, vec3<f32>(0.92, 0.97, 0.97) * mix(0.55, 1.0, lit.g), foam);
+    alpha = max(alpha, foam * 0.92);
+
+    // Soft waterline: fade to nothing as the surface meets the ground.
+    alpha = alpha * smoothstep(0.0, 0.10, d + foam * 0.06);
+
+    rgb = apply_fog(rgb, world_pos, in.room_fog);
+    return vec4<f32>(rgb, clamp(alpha, 0.0, 1.0));
+}
+
 @fragment
 fn fragment(in: LiquidVsOut) -> @location(0) vec4<f32> {
     // The far-clip wall, as terrain and models: discard beyond `fog_params.w` (0 disables it).
@@ -202,6 +298,10 @@ fn fragment(in: LiquidVsOut) -> @location(0) vec4<f32> {
         if (clip_z > wow_light.fog_params.w) {
             discard;
         }
+    }
+
+    if (w.path.y > 0.5 && w.path.x < 0.5 && w.kind.x < 0.5) {
+        return stylized_water(in);
     }
 
     // The animated frame; `view.mip_bias` is the render-scale LOD compensation, 0 at native.

@@ -29,7 +29,7 @@ use bevy::prelude::*;
 
 use super::query::{FoamPatch, LiquidSource, WaterChunkInfo};
 use super::surface::{
-    liquid_ext, load_frame_array, trimesh_collider, LiquidPath, LiquidSoundSource, LiquidSurface,
+    is_stylized_texture, liquid_ext, load_frame_array, trimesh_collider, LiquidPath, LiquidSoundSource, LiquidSurface,
 };
 use super::wrath_inputs::{depth_lut, mesh_inputs, texture_filenames, WrathMeshInputs};
 use crate::collision::liquid_layers;
@@ -148,8 +148,10 @@ pub(super) fn build_wrath_lanes(
             .or_insert_with(|| {
                 let fullbright = policy.render == WrathRender::Fullbright;
                 let paths = texture_filenames(&policy.texture).ok()?;
+                let stylized = !fullbright && is_stylized_texture(&policy.texture);
+                // Stylized frames are normal maps: the DC pass would shift their channels.
                 let Some((frames, count)) =
-                    load_frame_array(world_assets, images, &paths, !fullbright)
+                    load_frame_array(world_assets, images, &paths, !fullbright && !stylized)
                 else {
                     warn!(
                         "liquid: no frames for {} — its Wrath types will not render",
@@ -183,6 +185,7 @@ pub(super) fn build_wrath_lanes(
                         ocean,
                         LiquidPath::Adt,
                         false,
+                        stylized,
                         world_assets.shared_light.clone(),
                     ),
                 }))
