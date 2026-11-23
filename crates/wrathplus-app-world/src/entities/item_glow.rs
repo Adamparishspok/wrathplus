@@ -96,7 +96,7 @@ pub(in crate::entities) fn ensure_glow_models(
 /// A held-item root that should carry a glow, written by `super::equipment`'s attach and consumed
 /// once by [`attach_item_glows`].
 #[derive(Component)]
-pub(in crate::entities) struct ItemGlow {
+pub(crate) struct ItemGlow {
     pub(in crate::entities) display: u32,
     pub(in crate::entities) kind: ItemModelKind,
     pub(in crate::entities) visual: i32,
@@ -109,6 +109,60 @@ pub(in crate::entities) struct ItemGlow {
     pub(in crate::entities) attach: u16,
 }
 
+impl ItemGlow {
+    /// The ItemVisuals id this item glows with.
+    pub(crate) fn visual(&self) -> i32 {
+        self.visual
+    }
+}
+
+/// Attachment points of a custom (glTF) weapon, standing in for the M2's attachment table: a root
+/// carrying this hangs effect i at `points[i]` in its own frame (the part's frame, authored by
+/// `tools/fit_attach.py` after the stock weapons' layout) and skips the portrait mirrors.
+#[derive(Component)]
+pub(crate) struct CustomGlowPoints {
+    points: [Option<Vec3>; ITEM_VISUAL_SLOTS],
+    rotation: Quat,
+}
+
+impl CustomGlowPoints {
+    /// From gear.json's `attach` list (index = attachment id, `None` or past the end = the weapon
+    /// authors no such point, as a dagger's missing 0 and 1) and `attach_axis`, the blade or shaft
+    /// direction. A stock model lays the blade along WoW +X, which is Bevy -Z, and the effect
+    /// models are authored in that frame, so the rotation takes -Z to the axis.
+    pub(crate) fn from_gear(attach: &[Option<[f32; 3]>], axis: Option<[f32; 3]>) -> Self {
+        CustomGlowPoints {
+            points: std::array::from_fn(|i| attach.get(i).copied().flatten().map(Vec3::from)),
+            rotation: axis
+                .map(|a| Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::from(a).normalize_or(Vec3::NEG_Z)))
+                .unwrap_or(Quat::IDENTITY),
+        }
+    }
+}
+
+/// A glow root for a custom weapon part: the same [`ItemGlow`] the stock held root carries, with
+/// the weapon's own attachment points. `wearer` chains its fade (`0x712f70`).
+pub(crate) fn custom_glow_root(
+    wearer: Entity,
+    visual: i32,
+    points: CustomGlowPoints,
+) -> impl Bundle {
+    (
+        ItemGlow {
+            display: 0,
+            kind: ItemModelKind::Weapon,
+            visual,
+            bone: 0,
+            offset: Vec3::ZERO,
+            attach: 0,
+        },
+        points,
+        Transform::default(),
+        Visibility::default(),
+        wrathplus_world::model_fade::ParentModel(wearer),
+    )
+}
+
 /// The item's glow instances are spawned, or there were none. As children of the root they go
 /// with a gear change and move, live particles and all, with a sheath swap.
 #[derive(Component)]
@@ -118,7 +172,7 @@ pub(crate) struct ItemGlowAttached;
 /// on the item model; all or nothing, so the set waits while any of its models loads.
 pub(super) fn attach_item_glows(
     mut commands: Commands,
-    pending: Query<(Entity, &ItemGlow), Without<ItemGlowAttached>>,
+    pending: Query<(Entity, &ItemGlow, Option<&CustomGlowPoints>), Without<ItemGlowAttached>>,
     glows: Option<Res<ItemGlows>>,
     items: Option<Res<ItemDisplays>>,
     time: Res<Time>,
@@ -135,14 +189,16 @@ pub(super) fn attach_item_glows(
         return;
     };
     let now = time.elapsed_secs();
-    for (root, glow) in &pending {
+    for (root, glow, custom) in &pending {
         let Some(paths) = glows.effects(glow.visual) else {
             commands.entity(root).insert(ItemGlowAttached); // nothing to hang
             continue;
         };
-        let Some(item) = items.models.get(&(glow.display, glow.kind)) else {
+        // A custom weapon brings its own points; a stock one reads its M2's.
+        let item = items.models.get(&(glow.display, glow.kind));
+        if item.is_none() && custom.is_none() {
             continue; // the item's display entry was evicted: retry
-        };
+        }
         // Ready: every model has built its parts; an emitter-only model's empty list is `Some`.
         let ready = paths
             .iter()
@@ -163,9 +219,16 @@ pub(super) fn attach_item_glows(
             // A model without this slot's attachment hangs nothing there, as in the reference:
             // `0x712f70` stores `0x710310`'s miss as `0xffff`, whose child `0x7140aa`, `0x718668`
             // and `0x719266` skip. Common: Ironfoe's hammer authors only ids 2 to 4.
-            let Some(at) =
-                crate::portrait::attachment_point(&item.skeleton, &item.attachments, slot as u16)
-            else {
+            let at = match (custom, item) {
+                (Some(c), _) => c.points[slot],
+                (None, Some(item)) => crate::portrait::attachment_point(
+                    &item.skeleton,
+                    &item.attachments,
+                    slot as u16,
+                ),
+                (None, None) => None,
+            };
+            let Some(at) = at else {
                 debug!(
                     "item glow: display {} has no attachment {slot} for {path}",
                     glow.display
@@ -173,14 +236,22 @@ pub(super) fn attach_item_glows(
                 continue;
             };
             let instance = commands
-                .spawn((Transform::from_translation(at), Visibility::default()))
+                .spawn((
+                    Transform {
+                        translation: at,
+                        rotation: custom.map_or(Quat::IDENTITY, |c| c.rotation),
+                        ..default()
+                    },
+                    Visibility::default(),
+                ))
                 .id();
             commands.entity(root).add_child(instance);
             // The portrait mirrors, at the item's seat plus this slot's point. The shared spell-fx
             // lane stamps none, as a spell's effect must never reach a portrait, so the glow's
             // come from here; 32 of the 35 shipped glow models are pure emitters.
             let seat = glow.offset + at;
-            for p in dm.parts.iter().flatten() {
+            let mirrors = custom.is_none(); // a custom weapon has no portrait twin
+            for p in dm.parts.iter().filter(|_| mirrors).flatten() {
                 match &p.billboard {
                     Some(info) => {
                         commands.entity(instance).with_child((
@@ -211,7 +282,7 @@ pub(super) fn attach_item_glows(
                     }
                 }
             }
-            if !dm.emitters.is_empty() {
+            if mirrors && !dm.emitters.is_empty() {
                 commands
                     .entity(instance)
                     .insert(crate::portrait::PortraitEffects {
@@ -300,6 +371,22 @@ mod tests {
         // The shipped `-1` base is not a row: it neither glows nor suppresses the enchant.
         assert_eq!(effective_visual(&glows, ench, -1, [1]), 61);
         assert_eq!(effective_visual(&glows, ench, -1, []), 0);
+    }
+
+    #[test]
+    fn custom_points_follow_the_gear_list_and_axis() {
+        // A dagger-style list: ids 0 and 1 absent, 2..4 along +Y.
+        let list = [None, None, Some([0.0, 0.2, 0.0]), Some([0.0, 0.3, 0.0]), Some([0.0, 0.4, 0.0])];
+        let c = CustomGlowPoints::from_gear(&list, Some([0.0, 1.0, 0.0]));
+        assert_eq!(c.points[0], None);
+        assert_eq!(c.points[1], None);
+        assert_eq!(c.points[4], Some(Vec3::new(0.0, 0.4, 0.0)));
+        // The stock blade axis (-Z) lands on the authored axis.
+        assert!((c.rotation * Vec3::NEG_Z - Vec3::Y).length() < 1e-5);
+        // A short list leaves the rest unauthored; no axis keeps the stock frame.
+        let c = CustomGlowPoints::from_gear(&list[..3], None);
+        assert_eq!(c.points[3], None);
+        assert_eq!(c.rotation, Quat::IDENTITY);
     }
 
     #[test]
