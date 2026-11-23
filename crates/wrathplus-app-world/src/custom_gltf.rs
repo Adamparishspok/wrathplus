@@ -153,7 +153,9 @@ impl Plugin for CustomGltfPlugin {
             app.add_systems(Update, (hair_look, sync_looks.before(crate::hero_look::LookSet)).after(drive_clips));
             app.add_systems(
                 PostUpdate,
-                (follow_units, twist_followers.after(bevy::app::AnimationSystems))
+                // After the clips: a rider seats on its mount's Saddle joint as this frame poses it.
+                (follow_units, twist_followers)
+                    .after(bevy::app::AnimationSystems)
                     .before(bevy::transform::TransformSystems::Propagate),
             );
             if std::env::var_os(GEAR_ENV).is_some() {
@@ -467,6 +469,15 @@ const SUN_UNITS: f32 = 2.0 / 0.85;
 /// against the sunlit side), so lift it to the WoW shader's `ambient * tex`.
 const AMBIENT_UNITS: f32 = 2.5;
 
+/// The WoW model shader clamps `ambient + diffuse * N.L` at 1; Bevy does not, so a sunlit face
+/// would go past white. Scale sun and ambient together so their brightest channel peaks at 1.
+fn clamp_scale(ambient: [f32; 3], diffuse: [f32; 3], ambient_gain: f32, sun_gain: f32) -> f32 {
+    let peak = (0..3)
+        .map(|i| ambient[i] * ambient_gain.max(0.0) + diffuse[i] * sun_gain.max(0.0))
+        .fold(0.0_f32, f32::max);
+    1.0 / peak.max(1.0)
+}
+
 /// Light our models with the world sun: the sun's direction and colours follow `WowLighting`
 /// (time of day), the ambient colour feeds `GlobalAmbientLight`. A live-tuned `lit` flips every
 /// model material between lit and unlit.
@@ -505,7 +516,8 @@ fn sync_model_light(
         return;
     };
     let color = |c: [f32; 3], k: f32| Color::linear_rgb(c[0] * k, c[1] * k, c[2] * k);
-    let lux = SUN_UNITS * std::f32::consts::PI * LUX_PER_UNIT * t.sun_gain.max(0.0);
+    let k = clamp_scale(l.ambient, l.diffuse, t.ambient_gain, t.sun_gain);
+    let lux = SUN_UNITS * std::f32::consts::PI * LUX_PER_UNIT * t.sun_gain.max(0.0) * k;
     let mut shadow_sun = false;
     for mut sun in &mut shadow_suns {
         if sun.shadows_enabled {
@@ -532,7 +544,7 @@ fn sync_model_light(
         ));
     }
     let want = color(l.ambient, 1.0);
-    let brightness = LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0);
+    let brightness = LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0) * k;
     if ambient.color != want || ambient.brightness != brightness {
         ambient.color = want;
         ambient.brightness = brightness;
@@ -566,6 +578,10 @@ struct Follower {
     lower: Vec<AnimationTargetId>,
     /// The joints the strafe counter-twist turns back toward the aim (the M2's SpineLow and Head).
     twist: Option<(Entity, Entity)>,
+    /// A mount's `Saddle` joint and its rotation in the follower's frame at rest ([`crate::mount_seat`]).
+    saddle: Option<(Entity, Quat)>,
+    /// The hips joint a rider seats on a saddle.
+    hips: Option<Entity>,
 }
 
 /// A glTF file's clips as one graph: each clip twice, a full-body node for the driver's base and
@@ -648,6 +664,8 @@ fn dress_units(
                     swing: false,
                     lower: Vec::new(),
                     twist: None,
+                    saddle: None,
+                    hips: None,
                 },
                 SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(src))),
                 Transform::default(),
@@ -673,17 +691,22 @@ fn follow_units(
             Option<&crate::app_core::session::ObjectStore>,
             Has<crate::entities::mount::MountBody>,
             Option<&crate::app_core::state::CollisionHeight>,
+            Option<&crate::entities::mount::MountChild>,
         ),
         Without<Follower>,
     >,
+    joints: Query<(&Transform, Option<&ChildOf>), Without<Follower>>,
     tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
     let (seat, anim) = {
         let t = crate::tuning::WorldTuning::get(&tuning);
         (t.seat, t.anim)
     };
+    // Saddled mount followers by their mount unit, and the riders to seat on them once all are placed.
+    let mut saddles = std::collections::HashMap::new();
+    let mut riders = Vec::new();
     for (e, f, mut tf) in &mut followers {
-        let Ok((local, gt, parent, store, is_mount, height)) = units.get(f.unit) else {
+        let Ok((local, gt, parent, store, is_mount, height, mount_child)) = units.get(f.unit) else {
             commands.entity(e).despawn();
             continue;
         };
@@ -694,16 +717,24 @@ fn follow_units(
             Some(Ok((pl, _, None, ..))) => pl.mul_transform(*local),
             Some(_) => gt.compute_transform(), // shortcut: deeper nesting lags a frame
         };
-        let (scale, rot, mut at) = (world.scale, world.rotation, world.translation);
+        let (mut scale, rot, mut at) = (world.scale, world.rotation, world.translation);
         let mut k = f.k;
         if is_hero(&f.src) {
             k *= anim.hero_scale;
         }
-        if is_mount {
+        if is_mount && f.saddle.is_some() {
+            // Authored in hero model units: the rider's scale, not the display's creature size or MOUNT_K.
+            scale /= local.scale.x.max(0.001);
+            k *= anim.hero_scale;
+        } else if is_mount {
             k *= seat.mount_k;
         } else if store.is_some_and(|s| s.0.unit_mount_display_id() != 0) {
-            // The rider sits on the mount's back: hips at the saddle, not on the ground.
+            // The rider sits on the mount's back: hips at the saddle, not on the ground (a mount
+            // file without a Saddle joint; a saddled one re-seats the rider below).
             at.y += (seat.wolf_back * seat.mount_k - seat.hero_hips * UNIT_SCALE) * scale.x;
+            if let (Some(m), Some(hips)) = (mount_child, f.hips) {
+                riders.push((e, m.0, hips));
+            }
         } else if let Some((hips, under)) = match f.base {
             Some("Swim") => Some((seat.swim_hips, 0.1)),        // crawl: the back at the surface
             Some("SwimIdle") => Some((seat.swim_idle_hips, 0.35)), // treading: the shoulders out
@@ -718,13 +749,32 @@ fn follow_units(
         *tf = Transform::from_translation(at)
             .with_rotation(rot * Quat::from_rotation_y(std::f32::consts::PI))
             .with_scale(Vec3::splat(scale.x * k));
+        if let (true, Some(s)) = (is_mount, f.saddle) {
+            saddles.insert(f.unit, (*tf, e, s));
+        }
+    }
+    // Riders on a saddled mount: hips on the Saddle joint, this frame's pose of both (after the clips).
+    let get = |e| joints.get(e).ok().map(|(t, p)| (*t, p.map(ChildOf::parent)));
+    for (rider, mount, hips) in riders {
+        let Some(&(mount_tf, mount_e, (saddle, rest))) = saddles.get(&mount) else { continue };
+        let (Some(saddle_tf), Some(hips_tf)) =
+            (crate::mount_seat::in_root(saddle, mount_e, get), crate::mount_seat::in_root(hips, rider, get))
+        else {
+            continue;
+        };
+        if let Ok((_, _, mut tf)) = followers.get_mut(rider) {
+            let base = tf.rotation;
+            let k = tf.scale.x;
+            *tf = crate::mount_seat::seat(&mount_tf, &saddle_tf, rest, hips_tf.translation, base, k, seat.hips_lift);
+        }
     }
 }
 
-/// A mount's glTF over its creature size (riding wolves are bigger than wild ones), and the seat:
-/// the wolf's back and the hero's standing hips in model units (`bramble_wolf.glb`, `hero_base.glb`).
-/// shortcut: one saddle height for every mount, fine while the wolf is the only one; per display later.
-/// Live values: `WorldTuning::seat` (`mount_k` 1.25, `wolf_back` 1.42, `hero_hips` 1.336).
+/// A mount's glTF over its creature size, and the fallback seat of a mount file with no `Saddle`
+/// joint: the mount's back and the hero's standing hips in model units (`bramble_wolf.glb`,
+/// `hero_base.glb`). A saddled mount ([`crate::mount_seat`]) seats the rider's hips `hips_lift` over
+/// its Saddle joint instead, at its authored size. Live values: `WorldTuning::seat` (`mount_k` 1.25, `wolf_back` 1.42,
+/// `hero_hips` 1.336, `hips_lift` 0.352: the Mount clip's hips over the hero's seat, `tools/mount_preview.py`).
 /// The swim clips' mean hips height (model units, `hero_base.glb` Swim / SwimIdle), and the depth
 /// of a surface swimmer's unit under the water as a share of its collision height.
 /// Live values: `WorldTuning::seat` (`swim_hips` 0.96, `swim_idle_hips` 1.23, `swim_seat` 0.83).
@@ -811,6 +861,7 @@ fn hide_spares_and_find_player(
     players: Query<(), With<AnimationPlayer>>,
     targets: Query<(&AnimationTargetId, Option<&Name>)>,
     mut followers: Query<&mut Follower>,
+    nodes: Query<(&Transform, Option<&ChildOf>, Option<&Name>)>,
 ) {
     // Joints below the spine (root, hips, legs) stay with the base clip under an overlay.
     let mut lower = Vec::new();
@@ -831,9 +882,19 @@ fn hide_spares_and_find_player(
             .find(|&e| targets.get(e).ok().and_then(|t| t.1).is_some_and(|m| m.as_str() == n))
     };
     let twist = joint("mixamorig:Spine").zip(joint("mixamorig:Head"));
+    // A mount's saddle (no clip keys it, so it may carry no target id: found by name) and its rest.
+    let saddle = children
+        .iter_descendants(ready.entity)
+        .find(|&e| nodes.get(e).ok().and_then(|n| n.2).is_some_and(|n| n.as_str() == "Saddle"))
+        .and_then(|e| {
+            let get = |e| nodes.get(e).ok().map(|(t, p, _)| (*t, p.map(ChildOf::parent)));
+            crate::mount_seat::in_root(e, ready.entity, get).map(|t| (e, t.rotation))
+        });
     if let Ok(mut f) = followers.get_mut(ready.entity) {
         f.lower = lower;
         f.twist = twist;
+        f.saddle = saddle;
+        f.hips = joint("mixamorig:Hips");
     }
     for e in children.iter_descendants(ready.entity) {
         if let Ok((name, mut v)) = names.get_mut(e) {
@@ -1503,7 +1564,14 @@ fn adopt_skinned_mesh(
 
 #[cfg(test)]
 mod tests {
-    use super::{clip_for, is_hero, parse_entry};
+    use super::{clamp_scale, clip_for, is_hero, parse_entry};
+
+    #[test]
+    fn model_light_peaks_at_white_like_the_wow_clamp() {
+        assert_eq!(clamp_scale([0.3; 3], [0.5; 3], 1.0, 1.0), 1.0);
+        let k = clamp_scale([0.5, 0.4, 0.4], [0.8, 0.7, 0.6], 1.5, 1.0);
+        assert!((k * (0.5 * 1.5 + 0.8) - 1.0).abs() < 1e-6);
+    }
 
     #[test]
     fn hero_bodies_are_the_base_files_in_hero() {

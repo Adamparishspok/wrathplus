@@ -123,6 +123,8 @@ pub struct SeatTuning {
     pub swim_seat: f32,
     pub swim_hips: f32,
     pub swim_idle_hips: f32,
+    /// A rider's hips joint over a saddled mount's `Saddle` joint (`mount_seat`), rider model units.
+    pub hips_lift: f32,
 }
 
 impl Default for SeatTuning {
@@ -134,6 +136,7 @@ impl Default for SeatTuning {
             swim_seat: 0.83,
             swim_hips: 0.96,
             swim_idle_hips: 1.23,
+            hips_lift: 0.352, // the Mount clip's hips over its seat (lab tools/mount_preview.py)
         }
     }
 }
