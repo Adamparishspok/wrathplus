@@ -144,7 +144,8 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             data.portrait_unit = Some(unit.to_ascii_lowercase());
             data.texture = None;
             data.fill = None;
-            data.circular = true;
+            // A token the app bakes as a plain rectangle (`lab...`, the lab's paper doll) is not masked.
+            data.circular = !unit.starts_with("lab");
             // True when a held unit, a not-held player's cached record (`0x67d770`, `0x611563`)
             // or another GUID's group record (`0x513cb0`, `0x61159a`) drew it (`0x6115e5`); false
             // after the default icon (`0x6115ba`). Labelled: the held corpse leg (`0x61148d`).
