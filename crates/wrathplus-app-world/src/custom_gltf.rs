@@ -954,10 +954,10 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
         Some(107) => &[("ThrowAttack", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)],
         Some(18 | 19) if alt => ATTACK_2H_ALT, // Attack2H / Attack2HL: the greatsword's own swings
         Some(18 | 19) => ATTACK_2H,
-        Some(16..=19 | 46 | 49 | 57..=59 | 85..=88 | 95) if alt => ATTACK_ALT,
-        Some(16..=19 | 46 | 49 | 57..=59 | 85..=88 | 95) => ATTACK,
+        Some(16..=19 | 57..=59 | 85..=88 | 95) if alt => ATTACK_ALT,
+        Some(16..=19 | 57..=59 | 85..=88 | 95) => ATTACK,
         Some(27 | 28) => &[("Ready2H", true), ("Ready", true), ("2H_Melee_Idle", true), ("Idle", true)],
-        Some(25..=29 | 48 | 56) => &[("Ready", true), ("2H_Melee_Idle", true), ("Idle", true)],
+        Some(25..=28 | 56) => &[("Ready", true), ("2H_Melee_Idle", true), ("Idle", true)],
         Some(31 | 51 | 52) => &[("CastLoop", true), ("Cast", true), ("Idle", true)],
         Some(2 | 32 | 33 | 53..=55) => &[("Cast", false), ("Idle", true)],
         Some(8..=10 | 14) => &[("Hit", false), ("Hit_A", false)],
