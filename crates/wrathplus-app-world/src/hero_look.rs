@@ -29,6 +29,9 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::scene::SceneInstanceReady;
 
+/// The joint the eyelids and bone-less features hang under.
+const HEAD_BONE: &str = "mixamorig:Head";
+
 /// The catalog file.
 pub const ENV: &str = "WRATHPLUS_CUSTOM_APPEARANCE";
 
@@ -64,6 +67,9 @@ pub struct Body {
     /// The base glTF (`custom://` path); none means the gender is disabled with `reason`.
     pub base: Option<String>,
     pub reason: Option<String>,
+    /// The blink: a glTF with one skin-coloured patch per eye (nodes `LidL`, `LidR`), under the Head
+    /// joint, scaled about its origin from 0 (open, hidden) to 1 (shut). Missing file = no blink.
+    pub eyelids: Option<String>,
     #[serde(default)]
     pub limits: Limits,
     #[serde(default)]
@@ -113,6 +119,9 @@ pub struct Choice {
     pub node: Option<String>,
     pub file: Option<String>,
     pub bone: Option<String>,
+    /// A feature that takes the hair colour (facial hair: WoW tints it like the hair).
+    #[serde(default)]
+    pub tint_hair: bool,
     /// Why it is not offered (a missing file, past the server limit); `None` = available.
     #[serde(skip)]
     pub unavailable: Option<String>,
@@ -213,6 +222,9 @@ impl Catalog {
                     log.push(format!("{} {gender}: base {base} is missing, gender disabled", race.name));
                     body.base = None;
                     body.reason.get_or_insert_with(|| format!("Its model ({base}) is missing."));
+                }
+                if let Some(f) = body.eyelids.take_if(|f| !exists(f.as_str())) {
+                    log.push(format!("{} {gender}: eyelids {f} is missing, no blink", race.name));
                 }
                 let lim = body.limits;
                 for kind in Kind::ALL {
@@ -368,6 +380,9 @@ pub struct LookState {
     /// The spawned hair file and feature file, with the choice they were spawned for.
     hair_part: Option<(String, Entity)>,
     feature_part: Option<(String, Entity)>,
+    /// The eyelid scene under the Head joint, and the lid material's colour as the file has it.
+    lids: Option<Entity>,
+    lid_base: Option<Color>,
     /// Strong handles to the look's textures: a load whose last handle drops is cancelled.
     held: Vec<Handle<Image>>,
 }
@@ -379,9 +394,13 @@ pub struct LookPart {
     pub hair: bool,
 }
 
-/// On a hair file's temporary scene: its meshes move onto the owner's body skin once loaded.
+/// On a hair file's temporary scene: its meshes move onto the owner's body mesh's skin once loaded.
 #[derive(Component)]
-struct PendingHair(Entity);
+struct PendingHair {
+    owner: Entity,
+    /// The body mesh (not one under a listed node like the base `Hair`, which hides when a hair file is chosen).
+    body: Entity,
+}
 
 pub struct HeroLookPlugin;
 
@@ -397,6 +416,7 @@ impl Plugin for HeroLookPlugin {
         }
         app.insert_resource(HeroCatalog(catalog));
         app.add_systems(Update, apply_looks.in_set(LookSet));
+        app.add_systems(Update, blink_eyelids.after(LookSet));
     }
 }
 
@@ -552,7 +572,7 @@ pub fn apply_looks(
             }
             if let Some(f) = &want_file {
                 let scene = commands
-                    .spawn((PendingHair(root), SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{f}"))))))
+                    .spawn((PendingHair { owner: root, body: first }, SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{f}"))))))
                     .observe(crate::custom_gltf::make_unlit)
                     .observe(adopt_hair)
                     .id();
@@ -624,6 +644,51 @@ pub fn apply_looks(
             }
         }
 
+        // Facial hair takes the hair colour (WoW tints it like the hair): its greyscale texture times the tint.
+        if let (Some(c), Some(fe)) = (feature, state.feature_part.as_ref().map(|p| p.1)) {
+            if c.tint_hair {
+                let ms: Vec<Entity> = children.iter_descendants(fe).filter(|&e| meshes.contains(e)).collect();
+                waiting |= ms.is_empty();
+                for e in ms {
+                    if let Some(m) = own_material(e, &mut mats, &mut materials, &mut private).and_then(|h| materials.get_mut(&h)) {
+                        m.base_color = rgb(hair_tint);
+                    }
+                }
+            }
+        }
+
+        // Eyelids: the blink's skin-coloured patches under the Head joint, once per root, in the skin tint.
+        if state.lids.is_none() {
+            if let Some(f) = &body.eyelids {
+                match all.iter().copied().find(|&e| names.get(e).is_ok_and(|n| n.as_str() == HEAD_BONE)) {
+                    Some(joint) => {
+                        // Hidden until `blink_eyelids` has found the lids and set them open.
+                        let e = commands
+                            .spawn((
+                                LookPart { owner: root, hair: false },
+                                SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{f}")))),
+                                Transform::IDENTITY,
+                                Visibility::Hidden,
+                                ChildOf(joint),
+                            ))
+                            .observe(crate::custom_gltf::make_unlit)
+                            .id();
+                        state.lids = Some(e);
+                    }
+                    None => warn!("hero_look: eyelids {f}: no joint {HEAD_BONE}"),
+                }
+            }
+        }
+        if let Some(le) = state.lids {
+            let ms: Vec<Entity> = children.iter_descendants(le).filter(|&e| meshes.contains(e)).collect();
+            waiting |= ms.is_empty();
+            for e in ms {
+                let Some(m) = own_material(e, &mut mats, &mut materials, &mut private).and_then(|h| materials.get_mut(&h)) else { continue };
+                let base = state.lid_base.get_or_insert(m.base_color).to_linear();
+                m.base_color = Color::linear_rgba(base.red * tint[0], base.green * tint[1], base.blue * tint[2], base.alpha);
+            }
+        }
+
         state.held = skin_tex.iter().chain(hair_tex.iter()).chain(layers.iter()).cloned().collect();
         if !waiting {
             info!(
@@ -654,28 +719,138 @@ fn despawn_parts(commands: &mut Commands, root: Entity, hair: bool, scene: Entit
 
 /// A hair file's scene is only a carrier: copy its meshes onto siblings of the owner's body mesh
 /// wearing the body's `SkinnedMesh` (same skeleton, joints by the shared rig), then drop it.
-#[allow(clippy::type_complexity)]
 fn adopt_hair(
     ready: On<SceneInstanceReady>,
     mut commands: Commands,
     pending: Query<&PendingHair>,
     children: Query<&Children>,
     carried: Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
-    bodies: Query<(&SkinnedMesh, &Transform, Option<&ChildOf>), (With<Mesh3d>, With<Name>)>,
-    parts: Query<(), With<LookPart>>,
+    bodies: Query<(&SkinnedMesh, &Transform, Option<&ChildOf>), With<Mesh3d>>,
 ) {
     let root = ready.entity;
     commands.entity(root).despawn();
-    let Ok(PendingHair(owner)) = pending.get(root) else { return };
-    let Some((skin, tf, parent)) = children.iter_descendants(*owner).filter(|e| !parts.contains(*e)).find_map(|e| bodies.get(e).ok()) else {
-        warn!("hero_look: hair file: no body mesh on {owner:?}");
+    let Ok(&PendingHair { owner, body }) = pending.get(root) else { return };
+    let Ok((skin, tf, parent)) = bodies.get(body) else {
+        warn!("hero_look: hair file: body mesh {body:?} of {owner:?} is gone");
         return;
     };
     for e in children.iter_descendants(root) {
         let Ok((mesh, mat)) = carried.get(e) else { continue };
-        let mut c = commands.spawn((LookPart { owner: *owner, hair: true }, mesh.clone(), mat.clone(), skin.clone(), *tf));
+        let mut c = commands.spawn((LookPart { owner, hair: true }, mesh.clone(), mat.clone(), skin.clone(), *tf));
         if let Some(parent) = parent {
             c.insert(ChildOf(parent.parent()));
+        }
+    }
+}
+
+/// On a root whose unit is dead: its eyes stay open (no blink).
+#[derive(Component)]
+pub struct BlinkOff;
+
+/// The stock 3.3.5 blink, read from `HumanMale.M2` / `HumanFemale.M2`: the model carries a few-vertex eyelid mesh on a bone
+/// that a looping global sequence shows (scale 0 -> 1 in a male, a flip in a female) for about 130 ms at fixed times in
+/// the loop, no randomness (bone 24's scale track on global sequence 0 in the male, bone 28's rotation on sequence 4 in
+/// the female; our lid patch scales for both). Keys are (ms, closure 0..1), linear between, the loop length is the last key.
+const BLINK_MALE: &[(f32, f32)] = &[
+    (0.0, 0.0), (33.0, 1.0), (100.0, 1.0), (133.0, 0.0),
+    (1333.0, 0.0), (1367.0, 1.0), (1433.0, 1.0), (1467.0, 0.0),
+    (4767.0, 0.0), (4800.0, 1.0), (4867.0, 1.0), (4900.0, 0.0),
+    (6633.0, 0.0),
+];
+const BLINK_FEMALE: &[(f32, f32)] = &[(0.0, 0.0), (67.0, 1.0), (133.0, 1.0), (200.0, 0.0), (3933.0, 0.0), (4000.0, 1.0), (4133.0, 0.0), (5867.0, 0.0)];
+
+/// Where a unit is in its blink loop; units start at random points of it (a model's global sequence runs from its own
+/// spawn time). `step` returns the lid closure 0 (open) .. 1 (shut).
+#[derive(Clone, Debug)]
+pub struct BlinkTimer {
+    keys: &'static [(f32, f32)],
+    /// Milliseconds into the loop.
+    t: f32,
+}
+
+impl BlinkTimer {
+    pub fn new(seed: u32, female: bool) -> Self {
+        let keys = if female { BLINK_FEMALE } else { BLINK_MALE };
+        let mut x = seed.wrapping_mul(2_654_435_761) | 1;
+        for _ in 0..8 {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+        }
+        let cycle = keys[keys.len() - 1].0;
+        Self { keys, t: (x >> 8) as f32 / (1u32 << 24) as f32 * cycle }
+    }
+
+    pub fn step(&mut self, dt: f32) -> f32 {
+        let cycle = self.keys[self.keys.len() - 1].0;
+        self.t = (self.t + dt.clamp(0.0, 0.25) * 1000.0) % cycle;
+        let i = self.keys.partition_point(|k| k.0 <= self.t).clamp(1, self.keys.len() - 1);
+        let ((t0, k0), (t1, k1)) = (self.keys[i - 1], self.keys[i]);
+        k0 + (k1 - k0) * ((self.t - t0) / (t1 - t0)).clamp(0.0, 1.0)
+    }
+}
+
+/// On a root with eyelids: its timer and the two lid nodes (`LidL`, `LidR`, scaled: 0 open, 1 shut).
+#[derive(Component)]
+struct Blink {
+    timer: BlinkTimer,
+    lids: Vec<Entity>,
+}
+
+/// Blink every hero that has eyelids. `WRATHPLUS_BLINK_POSE=<0..1>` holds the lids at that closure (headless shots).
+#[allow(clippy::type_complexity)]
+fn blink_eyelids(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut roots: Query<(Entity, &LookState, &HeroLook, Option<&mut Blink>, Has<BlinkOff>)>,
+    children: Query<&Children>,
+    names: Query<&Name>,
+    meshes: Query<(), With<Mesh3d>>,
+    mut tfs: Query<&mut Transform>,
+    mut vis: Query<&mut Visibility>,
+    mut pose: Local<Option<Option<f32>>>,
+) {
+    let pose = *pose.get_or_insert_with(|| std::env::var("WRATHPLUS_BLINK_POSE").ok().and_then(|v| v.parse::<f32>().ok()));
+    for (root, state, look, blink, dead) in &mut roots {
+        let Some(scene) = state.lids else { continue };
+        let Some(mut blink) = blink else {
+            let lids: Vec<Entity> =
+                children.iter_descendants(scene).filter(|&e| names.get(e).is_ok_and(|n| matches!(n.as_str(), "LidL" | "LidR"))).collect();
+            if lids.len() == 2 {
+                for &l in &lids {
+                    if let Ok(mut v) = vis.get_mut(l) {
+                        *v = Visibility::Hidden;
+                    }
+                }
+                if let Ok(mut v) = vis.get_mut(scene) {
+                    *v = Visibility::Inherited;
+                }
+                // A patch a hair off the face would shadow itself (acne: a dark lid in sunlight).
+                for e in children.iter_descendants(scene).filter(|&e| meshes.contains(e)) {
+                    commands.entity(e).insert(bevy::light::NotShadowCaster);
+                }
+                let bits = root.to_bits();
+                commands.entity(root).insert(Blink { timer: BlinkTimer::new((bits ^ (bits >> 32)) as u32, look.gender == 1), lids });
+            }
+            continue;
+        };
+        let k = match pose {
+            Some(p) => p,
+            None if dead => 0.0,
+            None => blink.timer.step(time.delta_secs()),
+        };
+        let shut = k > 0.001;
+        for &l in &blink.lids {
+            if let Ok(mut tf) = tfs.get_mut(l) {
+                // HumanMale.M2's lid bone scales uniformly about its pivot (here the top of the eye).
+                let s = Vec3::splat(k.max(0.001));
+                if tf.scale != s {
+                    tf.scale = s;
+                }
+            }
+            if let Ok(mut v) = vis.get_mut(l) {
+                v.set_if_neq(if shut { Visibility::Inherited } else { Visibility::Hidden });
+            }
         }
     }
 }
@@ -780,5 +955,46 @@ mod tests {
                 assert!(b.usable(k) >= 1, "{k:?}");
             }
         }
+    }
+
+    #[test]
+    fn blinks_follow_the_stock_m2_loops() {
+        // (loop ms, blinks per loop, shut for about this long) as read from HumanMale.M2 / HumanFemale.M2.
+        for (female, cycle, blinks) in [(false, 6633.0f32, 3), (true, 5867.0, 2)] {
+            let mut t = BlinkTimer::new(11, female);
+            let (mut open, mut n, mut peak, mut shut_ms) = (true, 0, 0.0f32, 0.0f32);
+            let mut longest = 0.0f32;
+            for _ in 0..(cycle * 3.0) as usize {
+                let k = t.step(0.001);
+                assert!((0.0..=1.0).contains(&k), "closure {k}");
+                peak = peak.max(k);
+                if k > 0.5 {
+                    shut_ms += 1.0;
+                    longest = longest.max(shut_ms);
+                    if open {
+                        n += 1;
+                        open = false;
+                    }
+                } else {
+                    open = true;
+                    shut_ms = 0.0;
+                }
+            }
+            assert!(peak > 0.99, "a blink shuts the eyes fully");
+            assert!((blinks * 3 - 1..=blinks * 3 + 1).contains(&n), "{n} blinks in 3 loops (female {female})");
+            assert!((60.0..=150.0).contains(&longest), "a blink is shut ~0.1 s, got {longest} ms");
+        }
+    }
+
+    #[test]
+    fn blink_timers_start_at_different_points_and_repeat_per_seed() {
+        let at = |seed| BlinkTimer::new(seed, false).t as i32;
+        assert_eq!(at(5), at(5));
+        let starts: HashSet<i32> = (1..20).map(at).collect();
+        assert!(starts.len() > 15, "units spawned together blink together: {starts:?}");
+        // The loop is seamless.
+        let mut t = BlinkTimer::new(3, true);
+        t.t = 5866.0;
+        assert!(t.step(0.002) < 0.05 && t.t < 5.0);
     }
 }
