@@ -6,8 +6,8 @@
 //! `0x8` makes `SetCameraView` return early), with `[camera+0x40] = n × π/180`; removal restores
 //! `π/2` and unlocks. The Ornate Spyglass (item 5507, spell 12883) passes 15, a 6× zoom.
 //!
-//! The ratio is applied, not the degrees: `[camera+0x40]` defaults to 90°, while our [`CAM_FOVY`]
-//! is the effective vertical field of view, 45° against the reference's measured 44.1°.
+//! The ratio is applied, not the degrees: `[camera+0x40]` defaults to 90°, while our `CAM_FOVY`
+//! (`WorldTuning::camera.fov_deg`) is the effective vertical field of view, 45° against the reference's measured 44.1°.
 
 use bevy::camera::{PerspectiveProjection, Projection};
 use bevy::prelude::*;
@@ -16,7 +16,7 @@ use crate::app_core::session::SelfPlayer;
 use crate::app_core::state::Spells;
 use crate::net::wrath_auras::PacketAuras;
 use crate::net::Guid;
-use wrathplus_world::view::{WorldCamera, CAM_FOVY};
+use wrathplus_world::view::WorldCamera;
 
 /// `0x4c`, the aura name the reference's effect walk matches.
 const SPELL_AURA_FAR_SIGHT: u32 = 76;
@@ -48,7 +48,9 @@ pub(super) fn apply_scoped_view(
     spells: Option<Res<Spells>>,
     mut scoped: ResMut<ScopedView>,
     mut projections: Query<&mut Projection, With<WorldCamera>>,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
+    let fovy = crate::tuning::WorldTuning::get(&tuning).camera.fov_deg.to_radians();
     let catalog = spells.as_ref().map(|s| &s.catalog);
     let own = self_q
         .single()
@@ -73,7 +75,7 @@ pub(super) fn apply_scoped_view(
     let Ok(mut projection) = projections.single_mut() else {
         return;
     };
-    let want = CAM_FOVY * scoped.zoom.unwrap_or(1.0);
+    let want = fovy * scoped.zoom.unwrap_or(1.0);
     if let Projection::Perspective(PerspectiveProjection { fov, .. }) = &mut *projection {
         if (*fov - want).abs() > f32::EPSILON {
             *fov = want;
@@ -81,9 +83,34 @@ pub(super) fn apply_scoped_view(
     }
 }
 
+/// The lab's camera tuning (F10 panel): written onto the rig whenever the values change, so the
+/// stock options and cvars still own them until the panel is touched. FOV is read each frame by
+/// [`apply_scoped_view`]. The default zoom moves the wheel target once per change.
+pub(super) fn apply_camera_tuning(
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
+    mut zoom: ResMut<super::camera_zoom::ZoomLimit>,
+    mut look: ResMut<super::camera::LookConfig>,
+    mut options: ResMut<super::camera_dynamics::CameraOptions>,
+    mut rig: ResMut<super::camera::CameraControl>,
+    mut last: Local<Option<crate::tuning::CameraTuning>>,
+) {
+    let Some(t) = tuning.filter(|t| t.is_changed()) else {
+        return;
+    };
+    let c = t.camera;
+    zoom.max = c.max_zoom.clamp(0.0, 50.0);
+    look.sensitivity = c.mouse_sensitivity;
+    options.target_smooth_speed = c.target_smooth_speed;
+    if last.is_none_or(|l| l.default_zoom != c.default_zoom) {
+        rig.target_distance = c.default_zoom.clamp(0.0, zoom.max);
+    }
+    *last = Some(c);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wrathplus_world::view::CAM_FOVY;
 
     #[test]
     fn the_spyglass_narrows_our_own_field_of_view_six_fold() {

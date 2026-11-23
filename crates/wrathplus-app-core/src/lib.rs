@@ -17,4 +17,5 @@ pub mod run_mode;
 pub mod shutdown;
 pub mod text_filter;
 pub mod text_reshape;
+pub mod tuning;
 pub mod wrath_vehicle_seats;

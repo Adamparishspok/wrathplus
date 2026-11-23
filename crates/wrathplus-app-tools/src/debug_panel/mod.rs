@@ -235,8 +235,10 @@ fn gate_egui_lane(
     inspect: Res<crate::app_core::ui_flags::InspectMode>,
     mut cams: Query<(&mut Camera, &mut EguiContextSettings), With<PrimaryEguiContext>>,
     mut over: ResMut<EguiPointerOver>,
+    // The lab's tuning panel (F10) draws on this lane too.
+    tuning_panel: Option<Res<crate::tuning::TuningPanelOpen>>,
 ) {
-    let open = debug.open || inspect.enabled;
+    let open = debug.open || inspect.enabled || tuning_panel.is_some_and(|p| p.0);
     for (mut cam, mut settings) in &mut cams {
         if cam.is_active != open {
             cam.is_active = open;

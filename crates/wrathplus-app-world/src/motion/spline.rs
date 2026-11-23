@@ -337,9 +337,11 @@ pub(in crate::motion) fn sample_splines(
     )>,
     mut trace_next: Local<f32>,
     time: Res<Time>,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
     let now = Instant::now();
     let dt = time.delta_secs();
+    let turn_rate = crate::tuning::WorldTuning::get(&tuning).creature.max_turn_rate;
     // The `spl` trace ticks once a second for the whole population, so its lines share an instant.
     let tracing = wrathplus_assets::trace::enabled_for("spl");
     let tick = tracing && time.elapsed_secs() >= *trace_next;
@@ -381,7 +383,7 @@ pub(in crate::motion) fn sample_splines(
             // rate instead of snapping, so a chasing mob swings round like a WoW creature.
             let f = if pitch == 0.0 && bank == 0.0 && dt > 0.0 {
                 let cur = super::yaw_of(t.rotation);
-                let cap = super::facing::MAX_TURN_RATE * dt;
+                let cap = turn_rate * dt;
                 cur + crate::app_core::movement::wrap_pi(f - cur).clamp(-cap, cap)
             } else {
                 f

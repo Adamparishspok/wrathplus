@@ -124,6 +124,7 @@ pub use wrathplus_app_world::target;
 pub(crate) mod test_support;
 pub use wrathplus_app_core::text_filter;
 pub use wrathplus_app_core::text_reshape;
+pub use wrathplus_app_core::tuning;
 pub use wrathplus_app_ui::textinput;
 pub use wrathplus_app_ui::tutorial;
 pub use wrathplus_app_ui::ui_achievements;

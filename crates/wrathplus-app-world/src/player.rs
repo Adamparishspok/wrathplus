@@ -269,6 +269,7 @@ impl Plugin for PlayerPlugin {
                     // The spyglass zoom (aura 76), before `control`, which reads it to hold the
                     // rig in first person.
                     scoped_view::apply_scoped_view,
+                    scoped_view::apply_camera_tuning,
                 )
                     .in_set(WorldStage::Input)
                     .before(control)

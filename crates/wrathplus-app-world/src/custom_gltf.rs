@@ -526,7 +526,12 @@ fn follow_units(
         ),
         Without<Follower>,
     >,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
+    let (seat, anim) = {
+        let t = crate::tuning::WorldTuning::get(&tuning);
+        (t.seat, t.anim)
+    };
     for (e, f, mut tf) in &mut followers {
         let Ok((local, gt, parent, store, is_mount, height)) = units.get(f.unit) else {
             commands.entity(e).despawn();
@@ -541,20 +546,23 @@ fn follow_units(
         };
         let (scale, rot, mut at) = (world.scale, world.rotation, world.translation);
         let mut k = f.k;
+        if f.src.ends_with(HERO_FILE) {
+            k *= anim.hero_scale;
+        }
         if is_mount {
-            k *= MOUNT_K;
+            k *= seat.mount_k;
         } else if store.is_some_and(|s| s.0.unit_mount_display_id() != 0) {
             // The rider sits on the mount's back: hips at the saddle, not on the ground.
-            at.y += (WOLF_BACK * MOUNT_K - HERO_HIPS * UNIT_SCALE) * scale.x;
+            at.y += (seat.wolf_back * seat.mount_k - seat.hero_hips * UNIT_SCALE) * scale.x;
         } else if let Some((hips, under)) = match f.base {
-            Some("Swim") => Some((SWIM_HIPS, 0.1)),        // crawl: the back at the surface
-            Some("SwimIdle") => Some((SWIM_IDLE_HIPS, 0.35)), // treading: the shoulders out
+            Some("Swim") => Some((seat.swim_hips, 0.1)),        // crawl: the back at the surface
+            Some("SwimIdle") => Some((seat.swim_idle_hips, 0.35)), // treading: the shoulders out
             _ => None,
         } {
             // A surface swimmer's unit sits SWIM_SEAT x its collision height under the water
             // (measured: y 17.32 under a 19.0 surface at h 2.03); lift the clip's hips to `under`.
             let h = height.map_or(2.0, |h| h.0);
-            at.y += SWIM_SEAT * h - (hips * UNIT_SCALE + under) * scale.x;
+            at.y += seat.swim_seat * h - (hips * UNIT_SCALE + under) * scale.x;
         }
         // M2s face Bevy -Z after `wow_to_bevy`; glTF models face +Z.
         *tf = Transform::from_translation(at)
@@ -566,14 +574,12 @@ fn follow_units(
 /// A mount's glTF over its creature size (riding wolves are bigger than wild ones), and the seat:
 /// the wolf's back and the hero's standing hips in model units (`bramble_wolf.glb`, `hero_base.glb`).
 /// shortcut: one saddle height for every mount, fine while the wolf is the only one; per display later.
-const MOUNT_K: f32 = 1.25;
-const WOLF_BACK: f32 = 1.42;
-const HERO_HIPS: f32 = 1.336;
+/// Live values: `WorldTuning::seat` (`mount_k` 1.25, `wolf_back` 1.42, `hero_hips` 1.336).
 /// The swim clips' mean hips height (model units, `hero_base.glb` Swim / SwimIdle), and the depth
 /// of a surface swimmer's unit under the water as a share of its collision height.
-const SWIM_HIPS: f32 = 0.96;
-const SWIM_IDLE_HIPS: f32 = 1.23;
-const SWIM_SEAT: f32 = 0.83;
+/// Live values: `WorldTuning::seat` (`swim_hips` 0.96, `swim_idle_hips` 1.23, `swim_seat` 0.83).
+/// The hero's glTF, the file the gait rate and the hero scale apply to.
+const HERO_FILE: &str = "hero/hero_base.glb";
 
 /// The strafe counter-twist on the glTF (the M2's is [`crate::creature_anim::twist`]): a strafe
 /// turns the body toward the slide, and the spine turns back half the gap and the head the rest, so
@@ -735,19 +741,17 @@ fn clip_log() -> bool {
 
 /// A gait clip's ground speed at scale 1 (model units/s), printed as `STRIDE` by
 /// `tools/mixamo_clips.py`; the client scales its rate to the unit's speed.
-fn stride(clip: &str) -> Option<f32> {
+fn stride(clip: &str, a: &crate::tuning::AnimTuning) -> Option<f32> {
     match clip {
-        "Walk" => Some(2.429),
-        "Run" => Some(8.051),
+        "Walk" => Some(a.walk_stride),
+        "Run" => Some(a.run_stride),
         _ => None,
     }
 }
 
-/// Seconds a full-body clip takes to cross-fade into the next (into a swing: [`SWING_FADE`]).
-const BASE_FADE: f32 = 0.2;
-const SWING_FADE: f32 = 0.1;
-/// An upper-body overlay fades in this fast, and out over [`BASE_FADE`].
-const OVER_FADE_IN: f32 = 0.1;
+// Cross-fades are live values, `WorldTuning::anim`: `base_fade` 0.2 s (a full-body clip into the
+// next), `swing_fade` 0.1 s (into a swing), `over_fade_in` 0.1 s (an upper-body overlay in; it
+// fades out over `base_fade`).
 /// The overlay's weight against the base's 1 on the upper body: about 90 % of the pose.
 const OVER_WEIGHT: f32 = 9.0;
 /// The mask group of the joints below the spine (root, hips, legs): the overlay leaves them to the base.
@@ -810,8 +814,10 @@ fn drive_clips(
         Option<&crate::entities::mount::MountBody>,
     )>,
     mut players: Query<&mut AnimationPlayer>,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
     let dt = time.delta_secs();
+    let anim = crate::tuning::WorldTuning::get(&tuning).anim;
     for (mut f, ftf) in &mut followers {
         let f = &mut *f;
         let (gltf, graph) = clips
@@ -892,7 +898,7 @@ fn drive_clips(
                     if clip_log() {
                         info!("custom_gltf: clip {:?} {old} -> {name}{}", f.unit, if replay { " (replay)" } else { "" });
                     }
-                    let secs = if name.starts_with("Attack") { SWING_FADE } else { BASE_FADE };
+                    let secs = if name.starts_with("Attack") { anim.swing_fade } else { anim.base_fade };
                     if old != name {
                         if old.starts_with("Attack") && !name.starts_with("Attack") {
                             f.swing = !f.swing;
@@ -915,12 +921,12 @@ fn drive_clips(
         if want.map(|w| w.0) != f.over || replay {
             if let Some(o) = f.over.and_then(|o| cg.upper.get(o)).copied() {
                 if want.map(|w| w.2) != Some(o) {
-                    fade_to(&mut player, &mut f.fades, o, 0.0, BASE_FADE);
+                    fade_to(&mut player, &mut f.fades, o, 0.0, anim.base_fade);
                 }
             }
             if let Some((_, looped, node)) = want {
                 arm(&mut player, node, looped, true);
-                fade_to(&mut player, &mut f.fades, node, OVER_WEIGHT, OVER_FADE_IN);
+                fade_to(&mut player, &mut f.fades, node, OVER_WEIGHT, anim.over_fade_in);
             }
             f.over = want.map(|w| w.0);
         }
@@ -929,10 +935,18 @@ fn drive_clips(
         // the M2 driver's `playback_rate`, so the feet keep pace with the ground.
         // Capped at 1.3x: the hero's stride is short for WoW's 7 yd/s, and full speed-matching ran
         // the legs at 1.65x, which read as frantic; a little slide reads better than that.
-        if let (Some(name), Some(mv), true) = (f.base, motion, f.src.ends_with("hero/hero_base.glb")) {
-            if let (Some(stride), Some(&node)) = (stride(name), cg.full.get(name)) {
-                let rate = (mv.speed / (stride * ftf.scale.x.max(0.01))).clamp(0.5, 1.3);
-                player.animation_mut(node).map(|a| a.set_speed(rate));
+        let mut gait_node = None;
+        if let (Some(name), Some(mv), true) = (f.base, motion, f.src.ends_with(HERO_FILE)) {
+            if let (Some(stride), Some(&node)) = (stride(name, &anim), cg.full.get(name)) {
+                let rate = (mv.speed / (stride * ftf.scale.x.max(0.01))).clamp(anim.gait_rate_min, anim.gait_rate_max);
+                player.animation_mut(node).map(|a| a.set_speed(rate * anim.speed_mult));
+                gait_node = Some(node);
+            }
+        }
+        // The global speed multiplier on everything but the gait clip, which carries it above.
+        for (&node, a) in player.playing_animations_mut() {
+            if Some(node) != gait_node {
+                a.set_speed(anim.speed_mult);
             }
         }
 

@@ -1,0 +1,128 @@
+//! Live-tunable client values for the lab's in-game tuning panel. Every default equals the
+//! constant it replaces, so a build that never inserts [`WorldTuning`] behaves as before: readers
+//! take an `Option<Res<WorldTuning>>` and fall back to [`WorldTuning::default`]. The lab owns the
+//! panel, the TOML file and the insert; this crate only defines the values.
+
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+
+/// Everything the wrathplus crates read. Movement speed is not here: the server owns it.
+#[derive(Resource, Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorldTuning {
+    pub camera: CameraTuning,
+    pub anim: AnimTuning,
+    pub seat: SeatTuning,
+    pub creature: CreatureTuning,
+}
+
+impl WorldTuning {
+    /// The live values, or the defaults in a world (a test) that never inserted the resource.
+    pub fn get(res: &Option<Res<WorldTuning>>) -> WorldTuning {
+        res.as_deref().copied().unwrap_or_default()
+    }
+}
+
+/// Set by the lab's F10 panel: the dev egui lane stays on while it is open.
+#[derive(Resource, Default)]
+pub struct TuningPanelOpen(pub bool);
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CameraTuning {
+    /// Vertical field of view, degrees (`CAM_FOVY`).
+    pub fov_deg: f32,
+    /// Orbit distance the rig glides to when this value changes, yd.
+    pub default_zoom: f32,
+    /// Wheel zoom ceiling, yd (`ZoomLimit::max`, 0..=50).
+    pub max_zoom: f32,
+    /// Mouse-look multiplier (`LookConfig::sensitivity`, stock 1.0).
+    pub mouse_sensitivity: f32,
+    /// `cameraTargetSmoothSpeed`: how fast the pivot catches the body.
+    pub target_smooth_speed: f32,
+}
+
+impl Default for CameraTuning {
+    fn default() -> Self {
+        Self {
+            fov_deg: 45.0,
+            default_zoom: 15.0,
+            max_zoom: 15.0,
+            mouse_sensitivity: 1.0,
+            target_smooth_speed: 90.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnimTuning {
+    /// Walk and Run clip ground speed at scale 1 (model units/s), `custom_gltf::stride`.
+    pub walk_stride: f32,
+    pub run_stride: f32,
+    /// The gait playback-rate clamp.
+    pub gait_rate_min: f32,
+    pub gait_rate_max: f32,
+    /// Cross-fade seconds: base clip, into a swing, overlay fade-in.
+    pub base_fade: f32,
+    pub swing_fade: f32,
+    pub over_fade_in: f32,
+    /// Multiplier on every custom-glTF animation's speed.
+    pub speed_mult: f32,
+    /// Multiplier on the hero follower's render scale.
+    pub hero_scale: f32,
+}
+
+impl Default for AnimTuning {
+    fn default() -> Self {
+        Self {
+            walk_stride: 2.429,
+            run_stride: 8.051,
+            gait_rate_min: 0.5,
+            gait_rate_max: 1.3,
+            base_fade: 0.2,
+            swing_fade: 0.1,
+            over_fade_in: 0.1,
+            speed_mult: 1.0,
+            hero_scale: 1.0,
+        }
+    }
+}
+
+/// Mount and swim seats (`custom_gltf`), model units.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SeatTuning {
+    pub mount_k: f32,
+    pub wolf_back: f32,
+    pub hero_hips: f32,
+    pub swim_seat: f32,
+    pub swim_hips: f32,
+    pub swim_idle_hips: f32,
+}
+
+impl Default for SeatTuning {
+    fn default() -> Self {
+        Self {
+            mount_k: 1.25,
+            wolf_back: 1.42,
+            hero_hips: 1.336,
+            swim_seat: 0.83,
+            swim_hips: 0.96,
+            swim_idle_hips: 1.23,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CreatureTuning {
+    /// Creature turn-rate cap, radians per second (`motion::facing`, `motion::spline`).
+    pub max_turn_rate: f32,
+}
+
+impl Default for CreatureTuning {
+    fn default() -> Self {
+        Self { max_turn_rate: std::f32::consts::TAU }
+    }
+}

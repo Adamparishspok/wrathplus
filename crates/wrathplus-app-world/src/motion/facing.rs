@@ -33,10 +33,9 @@ const RING_AVG: f32 = 0.25;
 /// `[0x7ffa24]`: with the overshoot clamp binding, the error halves every pump.
 const STEP_FRACTION: f32 = 0.5;
 
-/// Lab deviation: a turn-rate cap in radians per second. The reference halves the error per
-/// frame, which at 60 fps is a snap; this keeps a creature's turn to a WoW-like swing (180 deg in
-/// 0.5 s). Not applied when the frame has no delta time (headless tests).
-pub(crate) const MAX_TURN_RATE: f32 = std::f32::consts::TAU;
+// Lab deviation: a turn-rate cap in radians per second (`WorldTuning::creature.max_turn_rate`, default
+// TAU). The reference halves the error per frame, which at 60 fps is a snap; this keeps a creature's
+// turn to a WoW-like swing (180 deg in 0.5 s). Not applied when the frame has no delta time (headless tests).
 
 /// `UNIT_FLAG_STUNNED`, goal-chain row 4.
 const UNIT_FLAG_STUNNED: u32 = 0x0004_0000;
@@ -186,7 +185,9 @@ pub fn drive_display_facing(
     latched: Query<Entity, (With<FacingStep>, Without<RemoteMotion>)>,
     // A unit that starts moving drops its state, so the next seed reads the pose it stops at.
     ungoverned: Query<Entity, (With<DisplayFacing>, Or<(With<Spline>, With<RemoteMotion>)>)>,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
+    let turn_rate = crate::tuning::WorldTuning::get(&tuning).creature.max_turn_rate;
     let self_pos = self_q
         .iter()
         .next()
@@ -256,7 +257,7 @@ pub fn drive_display_facing(
         let mut new = filter_step(cur, goal, &mut state.hist);
         let dt = time.as_ref().map_or(0.0, |t| t.delta_secs());
         if dt > 0.0 {
-            let cap = MAX_TURN_RATE * dt;
+            let cap = turn_rate * dt;
             let step = crate::app_core::movement::wrap_pi(new - cur).clamp(-cap, cap);
             new = (cur + step).rem_euclid(std::f32::consts::TAU);
         }
