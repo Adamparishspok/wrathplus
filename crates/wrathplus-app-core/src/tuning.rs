@@ -71,6 +71,9 @@ pub struct AnimTuning {
     pub speed_mult: f32,
     /// Multiplier on the hero follower's render scale.
     pub hero_scale: f32,
+    /// Hero hair colour: RGB multiply on the `Hair` material's texture (white keeps the texture).
+    /// shortcut: one live colour; map the character-create hair colour byte onto it later.
+    pub hair_tint: [f32; 3],
 }
 
 impl Default for AnimTuning {
@@ -85,6 +88,7 @@ impl Default for AnimTuning {
             over_fade_in: 0.1,
             speed_mult: 1.0,
             hero_scale: 1.0,
+            hair_tint: [1.0; 3],
         }
     }
 }

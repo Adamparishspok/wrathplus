@@ -25,7 +25,8 @@
 //! `WRATHPLUS_CUSTOM_GEAR=<gear.json>` dresses a dressed player's glTF in gear: for each visible
 //! equipment slot holding a listed entry, rigid parts spawn under the joint named by `bone`
 //! (identity transform: authored in that joint's frame), a skinned part reuses the body's
-//! `SkinnedMesh` on a sibling of the body mesh. Parts go when the slot changes or empties.
+//! `SkinnedMesh` on a sibling of the body mesh. Parts go when the slot changes or empties. A helm
+//! hides the file's `Hair` node, if it has one.
 //! Part files are relative to the first file's folder.
 //!
 //! `WRATHPLUS_CUSTOM_PROPS=<layout.json>` places static glTF props while the player is on the
@@ -138,6 +139,7 @@ impl Plugin for CustomGltfPlugin {
         }
         if dressing {
             app.add_systems(Update, (dress_units, drive_clips).chain());
+            app.add_systems(Update, hair_look.after(drive_clips));
             app.add_systems(
                 PostUpdate,
                 (follow_units, twist_followers.after(bevy::app::AnimationSystems))
@@ -1138,6 +1140,54 @@ fn sync_gear(
     }
 }
 
+/// The equipment slot a helm sits in (`EQUIPMENT_SLOT_HEAD`).
+const HELM_SLOT: u8 = 0;
+
+/// The hero glTF's `Hair` node (`tools/hair_split.py` in the lab; a skull cap stays on the body):
+/// hidden while a helm is worn, as WoW does, and tinted by `WorldTuning::anim.hair_tint` (a raw
+/// multiply on the gamma-space texture, see `make_unlit`). Files without a `Hair` node are untouched.
+#[allow(clippy::type_complexity)]
+fn hair_look(
+    mut commands: Commands,
+    unculled: Query<(), With<bevy::camera::visibility::NoFrustumCulling>>,
+    followers: Query<(Entity, Option<&Worn>), With<Follower>>,
+    children: Query<&Children>,
+    mut nodes: Query<(&Name, &mut Visibility)>,
+    handles: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
+) {
+    let [r, g, b] = crate::tuning::WorldTuning::get(&tuning).anim.hair_tint;
+    let tint = Color::linear_rgb(r, g, b);
+    for (fe, worn) in &followers {
+        let hair = children
+            .iter_descendants(fe)
+            .find(|&e| nodes.get(e).is_ok_and(|(n, _)| n.as_str() == HAIR));
+        let Some(hair) = hair else { continue };
+        let helm = worn.is_some_and(|w| w.0.contains_key(&HELM_SLOT));
+        if let Ok((_, mut v)) = nodes.get_mut(hair) {
+            v.set_if_neq(if helm { Visibility::Hidden } else { Visibility::Inherited });
+        }
+        for e in children.iter_descendants(hair) {
+            let Ok(h) = handles.get(e) else { continue };
+            // Culled by its bind-pose bounds against the follower's transform, the small hair mesh
+            // dropped out most frames (the body's bounds are big enough to hide this).
+            if !unculled.contains(e) {
+                commands.entity(e).insert(bevy::camera::visibility::NoFrustumCulling);
+            }
+            // Only on a change: `get_mut` marks the material for re-upload.
+            if materials.get(&h.0).is_some_and(|m| m.base_color != tint) {
+                if let Some(m) = materials.get_mut(&h.0) {
+                    m.base_color = tint;
+                }
+            }
+        }
+    }
+}
+
+/// The hair node's name in the hero glTF.
+const HAIR: &str = "Hair";
+
 /// Repaint a follower's body when its skin layers change: base texture, then each layer by slot,
 /// alpha-over, into the follower's own material.
 #[allow(clippy::type_complexity)]
@@ -1150,12 +1200,17 @@ fn paint_skins(
     >,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    parents: Query<&ChildOf>,
+    names: Query<&Name>,
 ) {
+    // The hair mesh has its own material; skins paint the body's.
+    let in_hair = |e: Entity| parents.get(e).is_ok_and(|p| names.get(p.parent()).is_ok_and(|n| n.as_str() == HAIR));
     for (fe, f, mut s) in &mut followers {
         if !s.dirty || f.player.is_none() || s.layers.values().any(|h| images.get(h).is_none()) {
             continue;
         }
-        let body: Vec<Entity> = children.iter_descendants(fe).filter(|&e| bodies.contains(e)).collect();
+        let body: Vec<Entity> =
+            children.iter_descendants(fe).filter(|&e| bodies.contains(e) && !in_hair(e)).collect();
         let Some(&first) = body.first() else { continue };
         if s.mat.is_none() {
             let orig = bodies.get(first).map(|m| m.0.clone()).ok();
@@ -1236,6 +1291,7 @@ fn adopt_skinned_mesh(
     carried: Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
     bodies: Query<(&bevy::mesh::skinning::SkinnedMesh, &Transform, Option<&ChildOf>), With<Mesh3d>>,
     worn: Query<&Worn>,
+    names: Query<&Name>,
 ) {
     let root = ready.entity;
     commands.entity(root).despawn();
@@ -1244,9 +1300,11 @@ fn adopt_skinned_mesh(
     if worn.get(p.follower).ok().and_then(|w| w.0.get(&p.slot)) != Some(&p.entry) {
         return;
     }
+    // Not the hair mesh: the part would sit under the `Hair` node and hide with it.
     let Some((skin, tf, parent)) = children
         .iter_descendants(p.follower)
-        .find_map(|e| bodies.get(e).ok())
+        .filter_map(|e| bodies.get(e).ok())
+        .find(|(_, _, c)| !c.is_some_and(|c| names.get(c.parent()).is_ok_and(|n| n.as_str() == HAIR)))
     else {
         warn!("custom_gltf: skinned gear {}: no body mesh", p.entry);
         return;
