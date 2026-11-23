@@ -1014,7 +1014,8 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
         Some(2 | 32 | 33 | 53..=55) => &[("Cast", false), ("Idle", true)],
         Some(8..=10 | 14) => &[("Hit", false), ("Hit_A", false)],
         Some(37) => &[("JumpStart", false), ("Jump", false)],
-        Some(38 | 40) => &[("Fall", true), ("JumpLoop", true), ("Jump", false)],
+        Some(38) => &[("JumpLoop", true), ("Fall", true), ("Jump", false)], // Jump: the airborne loop
+        Some(40) => &[("Fall", true), ("JumpLoop", true), ("Jump", false)],
         Some(39) => &[("JumpEnd", false), ("Land", false), ("Idle", true)],
         Some(50 | 75) => &[("Loot", false), ("Kneel", false), ("Idle", true)],
         Some(72 | 96 | 97) => &[("Sit", false), ("Idle", true)],

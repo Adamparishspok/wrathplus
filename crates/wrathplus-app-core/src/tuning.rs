@@ -81,7 +81,7 @@ impl Default for AnimTuning {
     fn default() -> Self {
         Self {
             walk_stride: 2.429,
-            run_stride: 8.051,
+            run_stride: 6.008,
             gait_rate_min: 0.5,
             gait_rate_max: 1.3,
             base_fade: 0.2,
