@@ -181,6 +181,10 @@ struct Prop {
     yaw: f32,
     scale: f32,
     radius: f32,
+    /// gen_zone's placement kind (tree, rock, deadwood, cover, village...); rocks and dead wood get
+    /// a trimesh collider from their own mesh so the body can climb onto them.
+    #[serde(default)]
+    kind: String,
 }
 
 #[derive(Component)]
@@ -237,7 +241,13 @@ fn place_props(
             e.insert(PropGain(*g));
         }
         e.observe(make_unlit);
-        if p.radius > 0.0 {
+        if matches!(p.kind.as_str(), "rock" | "deadwood") {
+            // Walkable like a WoW doodad: the mover stands on any default-layer collider.
+            e.insert(avian3d::prelude::ColliderConstructorHierarchy::new(
+                avian3d::prelude::ColliderConstructor::TrimeshFromMesh,
+            ))
+            .observe(own_static_bodies);
+        } else if p.radius > 0.0 {
             // A solid trunk or wall the body walks into; terrain still carries the ground.
             let h = (4.0 * p.scale).max(6.0); // tall enough that a jump never clears a scaled-up tree
             // The root flare: trees (scaled up past 2) splay roots well past the trunk; a wider, low
@@ -260,6 +270,21 @@ fn place_props(
         }
     }
     info!("custom_gltf: placed {} props on map {}", layout.props.len(), layout.map);
+}
+
+/// The mover's sweeps read `Position`/`Rotation` off each collider entity, which only a body carries:
+/// give every mesh collider the hierarchy built its own static body.
+fn own_static_bodies(
+    ready: On<avian3d::prelude::ColliderConstructorHierarchyReady>,
+    mut commands: Commands,
+    kids: Query<&Children>,
+    colliders: Query<(), With<avian3d::prelude::Collider>>,
+) {
+    for e in kids.iter_descendants(ready.entity) {
+        if colliders.contains(e) {
+            commands.entity(e).insert(avian3d::prelude::RigidBody::Static);
+        }
+    }
 }
 
 /// The terrain's fog on the camera: WoW fogs `colour -> sky` linearly between `fog_start` and
