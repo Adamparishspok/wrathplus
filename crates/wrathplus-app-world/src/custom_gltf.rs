@@ -1399,8 +1399,10 @@ const HIP_BONE: &str = "mixamorig:Hips";
 /// the right shoulder; the shield sits flat on the back; the one-hander hangs at the left hip.
 const STOW_2H: Transform = stow(Vec3::new(-0.1416, 0.1352, 0.0319), [0.6824, 0.3138, 0.4538, 0.4795]);
 /// Head-heavy two-hander or staff (gear.json stow "2h_head"): head over the right shoulder, tilted.
-const STOW_2H_HEAD: Transform = stow(Vec3::new(-0.1521, -0.3486, -0.2033), [-0.4059, 0.4886, -0.2486, 0.7312]);
-const STOW_HIP: Transform = stow(Vec3::new(0.009, -0.1094, -0.1137), [0.1316, -0.2255, 0.5171, 0.8151]);
+const STOW_2H_HEAD: Transform = stow(Vec3::new(-0.2297, -0.3545, -0.0479), [-0.4842, 0.4923, -0.3515, 0.6321]);
+const STOW_HIP: Transform = stow(Vec3::new(0.009, -0.0289, -0.2006), [0.1594, -0.4099, 0.3404, 0.8311]);
+/// Pole-gripped one-hander (gear.json stow "1h_pole", the glaive: butt end behind the grip): same belt point, tipped back to ~70 deg from vertical.
+const STOW_HIP_POLE: Transform = stow(Vec3::new(-0.1604, -0.0994, -0.385), [0.9012, 0.2821, -0.1089, -0.3103]);
 const STOW_SHIELD: Transform = stow(Vec3::new(-0.1447, 0.0135, 0.0573), [0.8113, 0.0881, -0.4106, -0.4067]);
 
 const fn stow(translation: Vec3, q: [f32; 4]) -> Transform {
@@ -1416,6 +1418,7 @@ fn stow_fit(entry: u32, kind: Option<&str>, sheath: Option<u8>) -> Option<(bool,
     let by_sheath = |s| match s {
         1 | 2 if kind == Some("2h_head") => Some((false, STOW_2H_HEAD)),
         1 | 2 => Some((false, STOW_2H)),
+        3 if kind == Some("1h_pole") => Some((true, STOW_HIP_POLE)),
         3 => Some((true, STOW_HIP)),
         4 => Some((false, STOW_SHIELD)),
         _ => None,
@@ -1424,7 +1427,7 @@ fn stow_fit(entry: u32, kind: Option<&str>, sheath: Option<u8>) -> Option<(bool,
         Some(s) => by_sheath(s),
         None => match (kind, entry) {
             (Some("2h" | "2h_head"), _) | (None, 990110) => by_sheath(1),
-            (Some("1h"), _) | (None, 990100) => by_sheath(3),
+            (Some("1h" | "1h_pole"), _) | (None, 990100) => by_sheath(3),
             (Some("shield"), _) | (None, 990101) => by_sheath(4),
             _ => None,
         },
@@ -1787,7 +1790,7 @@ mod tests {
 
 #[cfg(test)]
 mod stow_tests {
-    use super::{sheathed, stow_fit, STOW_2H, STOW_2H_HEAD, STOW_HIP, STOW_SHIELD};
+    use super::{sheathed, stow_fit, STOW_2H, STOW_2H_HEAD, STOW_HIP, STOW_HIP_POLE, STOW_SHIELD};
 
     #[test]
     fn stow_follows_the_item_sheath_type_like_wow() {
@@ -1799,6 +1802,7 @@ mod stow_tests {
         assert_eq!(stow_fit(990110, None, Some(3)), Some((true, STOW_HIP)));
         assert_eq!(stow_fit(990200, Some("2h_head"), Some(2)), Some((false, STOW_2H_HEAD))); // head-heavy: head up
         assert_eq!(stow_fit(990200, Some("2h_head"), Some(3)), Some((true, STOW_HIP)));
+        assert_eq!(stow_fit(990200, Some("1h_pole"), Some(3)), Some((true, STOW_HIP_POLE))); // glaive: own hip fit
     }
 
     #[test]
