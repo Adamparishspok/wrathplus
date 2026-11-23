@@ -412,9 +412,14 @@ fn push_shadows(
     cam: Query<Entity, With<WorldCamera>>,
     mut draw: wrathplus_world::particles::buffer::WorldEffectDraw,
     shadows: Query<(Entity, &ShadowKey, &ShadowVerts)>,
+    suns: Query<&DirectionalLight>,
 ) {
     let Some(assets) = assets else { return };
     let Ok(cam) = cam.single() else { return };
+    // A shadow-casting sun draws every unit's real shadow; the blob would be a second one.
+    if suns.iter().any(|s| s.shadows_enabled) {
+        return;
+    }
     for (entity, key, verts) in &shadows {
         if verts.0.is_empty() {
             continue;
