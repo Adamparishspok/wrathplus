@@ -554,7 +554,17 @@ pub(super) fn control(
 
         // A knockback sets FALLING, which excludes SWIMMING; it brings its own launch, so the land
         // mover flies it, not `breach_step`.
-        let breach = swimming && (want_jump && !player.modes.hover || wire_jump);
+        // Submerged past the swim depth plus a margin, Space swims straight up instead of leaping:
+        // no jump or fall pose underwater. Near the surface (or at a shore) it is still the
+        // swim jump, which breaches and hops out.
+        let space_up = swimming
+            && may_translate
+            && !player.modes.hover
+            && want_jump
+            && surface_y.is_some_and(|s| {
+                s - player.pos.y > swim::swim_enter_depth(player.collision_height.0) + 0.6
+            });
+        let breach = swimming && !space_up && (want_jump && !player.modes.hover || wire_jump);
         let knock_breach = swimming && knock_launch.is_some();
         if breach || knock_breach {
             player.swimming = false;
@@ -565,7 +575,8 @@ pub(super) fn control(
         // translation is. The water, a knockback and the grant's loss land a flier (`0x98c240`);
         // the ascend key held in the air takes off (`0x989890`), and a flier's jump is refused
         // (`0x9883f0`), so its Space is the ascend alone.
-        let ascend = binds.pressed(crate::app_core::state::Input::Ascend) && may_translate;
+        let ascend =
+            (binds.pressed(crate::app_core::state::Input::Ascend) || space_up) && may_translate;
         let descend = binds.pressed(crate::app_core::state::Input::Descend) && may_translate;
         // Climbing out of the water with the grant: a flier keeps flying through the surface, and
         // a swimmer at the surface takes off (`0x989890` clears SWIMMING; the trigger is the same
