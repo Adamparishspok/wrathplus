@@ -166,9 +166,14 @@ pub(super) struct Precip {
 #[derive(Resource, Default)]
 pub(super) struct WeatherIndoors(bool);
 
+/// Set by the lab's walk-in glTF buildings (no WMO portal claim exists for them): the camera is in a
+/// room, so weather hides exactly as for a WMO interior.
+#[derive(Resource, Default)]
+pub struct ForcedIndoors(pub bool);
+
 /// Resolves [`WeatherIndoors`] from the portal pass's [`CameraInteriorClaim`] this frame.
-fn gate_weather_indoors(claim: Res<CameraInteriorClaim>, mut indoors: ResMut<WeatherIndoors>) {
-    indoors.0 = claim.0.is_some_and(|c| !c.exterior_visible);
+fn gate_weather_indoors(claim: Res<CameraInteriorClaim>, forced: Res<ForcedIndoors>, mut indoors: ResMut<WeatherIndoors>) {
+    indoors.0 = forced.0 || claim.0.is_some_and(|c| !c.exterior_visible);
 }
 
 /// Deviation: xorshift32 to [0, 1) instead of the reference's lagged-table generator, because
@@ -472,6 +477,7 @@ pub(super) fn register(app: &mut App) {
     app.init_resource::<WeatherWind>()
         .init_resource::<HeightCache>()
         .init_resource::<WeatherIndoors>()
+        .init_resource::<ForcedIndoors>()
         .add_systems(
             Update,
             (

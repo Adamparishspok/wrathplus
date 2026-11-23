@@ -19,6 +19,7 @@ mod precip;
 
 /// Rain's forced-fog window, read by the effect lane's `EffectFog::Rain` row.
 pub(crate) use precip::{RAIN_FOG_END, RAIN_FOG_START};
+pub use precip::ForcedIndoors;
 
 /// Wire weather types (`SMSG_WEATHER` / vmangos `WeatherType`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

@@ -147,8 +147,10 @@ impl Plugin for CustomGltfPlugin {
             app.add_systems(Update, sync_model_light);
         }
         app.add_systems(Update, sync_fog);
+        app.init_resource::<CustomIndoors>();
         if std::env::var_os(PROPS_ENV).is_some() {
-            app.add_systems(Update, (place_props, cull_far_props).chain());
+            app.init_resource::<wrathplus_world::weather::ForcedIndoors>();
+            app.add_systems(Update, (place_props, cull_far_props, indoors).chain());
         }
         if dressing {
             app.add_systems(Update, (dress_units, drive_clips).chain());
@@ -211,6 +213,42 @@ struct Prop {
 struct PlacedProp;
 
 fn read_layout() -> Option<Layout> {
+/// A walk-in building's square footprint (half-width in yards, yaw about Y), centred on its origin.
+#[derive(Component)]
+struct Building {
+    half: f32,
+    yaw: f32,
+}
+
+/// The player stands inside a [`Building`]: our models take the dim indoor light, weather hides.
+#[derive(Resource, Default)]
+struct CustomIndoors(bool);
+
+/// Sun and ambient left for our models indoors (a WMO room has no sun; its baked light is dim).
+const INDOOR_SUN: f32 = 0.2;
+const INDOOR_AMBIENT: f32 = 0.85;
+
+fn indoors(
+    player: Option<Res<Player>>,
+    buildings: Query<(&GlobalTransform, &Building)>,
+    mut state: ResMut<CustomIndoors>,
+    mut forced: ResMut<wrathplus_world::weather::ForcedIndoors>,
+) {
+    let inside = player.is_some_and(|pl| {
+        buildings.iter().any(|(t, b)| {
+            let d = pl.pos - t.translation();
+            let (s, c) = b.yaw.sin_cos();
+            let (x, z) = (d.x * c - d.z * s, d.x * s + d.z * c);
+            x.abs() < b.half && z.abs() < b.half && d.y > -1.0 && d.y < 8.0
+        })
+    });
+    if state.0 != inside {
+        state.0 = inside;
+        forced.0 = inside;
+        info!("custom_gltf: player {} a building", if inside { "entered" } else { "left" });
+    }
+}
+
     let path = std::env::var_os(PROPS_ENV)?;
     let parsed = std::fs::read(&path)
         .map_err(|e| e.to_string())
@@ -261,7 +299,20 @@ fn place_props(
             e.insert(PropGain(*g));
         }
         e.observe(make_unlit);
-        if matches!(p.kind.as_str(), "rock" | "deadwood") {
+        if p.kind == "ambient" {
+            // A WoW flying doodad (bird, butterfly) loops its one animation; ours carries the flight path.
+            let clip = assets.load(GltfAssetLabel::Animation(0).from_asset(format!("custom://{}", p.model)));
+            e.insert(AmbientClip(clip, (p.pos[0] * 7.31 + p.pos[1] * 3.17).abs() % 6.0));
+            e.observe(loop_ambient_clip);
+        }
+        if p.kind == "building" {
+            // A walk-in glTF building: its floor, walls and roof are one trimesh, and its footprint
+            // (square, half-width = radius) is the "indoors" test of [`indoors`].
+            e.insert(Building { half: p.radius, yaw: p.yaw }).insert(
+                avian3d::prelude::ColliderConstructorHierarchy::new(avian3d::prelude::ColliderConstructor::TrimeshFromMesh),
+            )
+            .observe(own_static_bodies);
+        } else if matches!(p.kind.as_str(), "rock" | "deadwood") {
             // Walkable like a WoW doodad: the mover stands on any default-layer collider.
             e.insert(avian3d::prelude::ColliderConstructorHierarchy::new(
                 avian3d::prelude::ColliderConstructor::TrimeshFromMesh,
@@ -517,9 +568,10 @@ fn sync_model_light(
         }
         return;
     };
+    inside: Res<CustomIndoors>,
     let color = |c: [f32; 3], k: f32| Color::linear_rgb(c[0] * k, c[1] * k, c[2] * k);
     let k = clamp_scale(l.ambient, l.diffuse, t.ambient_gain, t.sun_gain);
-    let lux = SUN_UNITS * std::f32::consts::PI * LUX_PER_UNIT * t.sun_gain.max(0.0) * k;
+    let lux = SUN_UNITS * std::f32::consts::PI * LUX_PER_UNIT * t.sun_gain.max(0.0) * k * if inside.0 { INDOOR_SUN } else { 1.0 };
     let mut shadow_sun = false;
     for mut sun in &mut shadow_suns {
         if sun.shadows_enabled {
@@ -546,7 +598,7 @@ fn sync_model_light(
         ));
     }
     let want = color(l.ambient, 1.0);
-    let brightness = LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0) * k;
+    let brightness = LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0) * k * if inside.0 { INDOOR_AMBIENT } else { 1.0 };
     if ambient.color != want || ambient.brightness != brightness {
         ambient.color = want;
         ambient.brightness = brightness;
