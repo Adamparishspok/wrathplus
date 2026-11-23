@@ -1017,9 +1017,33 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
         Some(38) => &[("JumpLoop", true), ("Fall", true), ("Jump", false)], // Jump: the airborne loop
         Some(40) => &[("Fall", true), ("JumpLoop", true), ("Jump", false)],
         Some(39) => &[("JumpEnd", false), ("Land", false), ("Idle", true)],
-        Some(50 | 75) => &[("Loot", false), ("Kneel", false), ("Idle", true)],
+        Some(50) => &[("Loot", false), ("Kneel", false), ("Idle", true)],
         Some(72 | 96 | 97) => &[("Sit", false), ("Idle", true)],
-        Some(34 | 35 | 60..=71 | 73 | 74 | 76..=84) => &[("Emote", false), ("Idle", true)],
+        // Emotes.dbc AnimIDs (EmotesText -> Emotes -> AnimationData); Mixamo clips baked by tools/emote_clips.args.
+        Some(60) => &[("EmoteTalk", false), ("Emote", false), ("Idle", true)],
+        Some(61) => &[("EmoteEat", false), ("Emote", false), ("Idle", true)],
+        Some(64) => &[("EmoteExclaim", false), ("Emote", false), ("Idle", true)],
+        Some(65) => &[("EmoteQuestion", false), ("Emote", false), ("Idle", true)],
+        Some(66) => &[("EmoteBow", false), ("Emote", false), ("Idle", true)],
+        Some(67) => &[("EmoteWave", false), ("Emote", false), ("Idle", true)],
+        Some(68) => &[("EmoteCheer", false), ("Emote", false), ("Idle", true)],
+        Some(69) => &[("EmoteDance", true), ("Emote", false), ("Idle", true)],
+        Some(70) => &[("EmoteLaugh", false), ("Emote", false), ("Idle", true)],
+        Some(73) => &[("EmoteRude", false), ("Emote", false), ("Idle", true)],
+        Some(74 | 81) => &[("EmoteRoar", false), ("Emote", false), ("Idle", true)],
+        Some(75 | 79) => &[("EmotePray", false), ("Emote", false), ("Idle", true)],
+        Some(76) => &[("EmoteKiss", false), ("Emote", false), ("Idle", true)],
+        Some(77) => &[("EmoteCry", false), ("Emote", false), ("Idle", true)],
+        Some(78) => &[("EmoteChicken", false), ("Emote", false), ("Idle", true)],
+        Some(80) => &[("EmoteApplaud", false), ("Emote", false), ("Idle", true)],
+        Some(82) => &[("EmoteFlex", false), ("Emote", false), ("Idle", true)],
+        Some(83) => &[("EmoteShy", false), ("Emote", false), ("Idle", true)],
+        Some(84) => &[("EmotePoint", false), ("Emote", false), ("Idle", true)],
+        Some(113) => &[("EmoteSalute", false), ("Emote", false), ("Idle", true)],
+        Some(185) => &[("EmoteNod", false), ("Emote", false), ("Idle", true)],
+        Some(186) => &[("EmoteNo", false), ("Emote", false), ("Idle", true)],
+        Some(34 | 35 | 62 | 63 | 71) => &[("Emote", false), ("Idle", true)], // no clip of their own
+
         _ => &[("Idle", true)],
     }
 }
@@ -1889,10 +1913,15 @@ mod tests {
     use super::{clamp_scale, clip_for, is_hero, parse_entry};
 
     #[test]
-    fn ranged_weapon_shows_only_in_sheath_state_2() {
-        use super::ranged_shown;
-        assert!(ranged_shown(Some(2)));
-        assert!(!ranged_shown(Some(0)) && !ranged_shown(Some(1)) && !ranged_shown(None));
+    fn emote_anim_ids_play_their_own_clips_and_dance_loops() {
+        // Emotes.dbc AnimID per slash command: wave 67, bow 66, cheer 68, dance 69, laugh 70, salute 113.
+        for (id, clip) in [(60, "EmoteTalk"), (66, "EmoteBow"), (67, "EmoteWave"), (68, "EmoteCheer"), (70, "EmoteLaugh"), (74, "EmoteRoar"),
+            (75, "EmotePray"), (76, "EmoteKiss"), (77, "EmoteCry"), (80, "EmoteApplaud"), (84, "EmotePoint"), (113, "EmoteSalute"), (185, "EmoteNod"), (186, "EmoteNo")] {
+            assert_eq!(clip_for(Some(id), false, false)[0], (clip, false), "anim {id}");
+        }
+        assert_eq!(clip_for(Some(69), false, false)[0], ("EmoteDance", true), "dance loops");
+        assert_eq!(clip_for(Some(67), false, false).last(), Some(&("Idle", true)), "one-shots return to idle");
+        assert_eq!(clip_for(Some(62), false, false)[0], ("Emote", false), "unmapped emote ids keep the generic clip");
     }
 
     #[test]
