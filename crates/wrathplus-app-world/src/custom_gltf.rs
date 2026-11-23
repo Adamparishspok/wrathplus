@@ -19,7 +19,7 @@
 //! known, not when their M2 has loaded, so an M2 that fails to load still gets its glTF.
 //!
 //! Props and followers are fogged like the terrain: [`sync_fog`] copies `WowLighting`'s fog colour
-//! and span onto the world camera's `DistanceFog` (they are unlit `StandardMaterial`s, which the
+//! and span onto the world camera's `DistanceFog` (they are `StandardMaterial`s, which the
 //! WoW shaders' in-shader fog never touches), and [`cull_far_props`] hides props past the fog end.
 //!
 //! `WRATHPLUS_CUSTOM_GEAR=<gear.json>` dresses a dressed player's glTF in gear: for each visible
@@ -140,6 +140,10 @@ impl Plugin for CustomGltfPlugin {
         app.init_resource::<Brightened>();
         // `WRATHPLUS_CUSTOM_APPEARANCE`: the hero catalog and `HeroLook` (also the lab's camp heroes).
         app.add_plugins(crate::hero_look::HeroLookPlugin);
+        app.init_resource::<ModelMaterials>();
+        if !lab_modern() {
+            app.add_systems(Update, sync_model_light);
+        }
         app.add_systems(Update, sync_fog);
         if std::env::var_os(PROPS_ENV).is_some() {
             app.add_systems(Update, (place_props, cull_far_props).chain());
@@ -391,28 +395,39 @@ fn spawn_once(
         .observe(make_unlit);
 }
 
-/// The world lights through its own shaders, and the shadow sun has zero illuminance, so a lit
-/// `StandardMaterial` would render black. shortcut: unlit base colour only; light it properly when
-/// custom models become real content.
+/// Our models take the world's sun: `unlit = false`, matte, lit by [`sync_model_light`]'s sun and
+/// ambient (the WoW doodad shading `ambient + diffuse * N.L`, from `WowLighting`). The WoW shaders
+/// light themselves and read the shadow sun only for its shadow map, so that light's illuminance
+/// reaches only these `StandardMaterial`s. `WorldTuning::model_light.lit = false` restores the flat
+/// unlit base colour (A/B), and `LAB_MODERN=1` hands the whole job to the lab's `modern.rs`.
 ///
 /// The world renders in gamma space: BLPs load as `Unorm` and the FFXGlow combine does the frame's
 /// one gamma decode. glTF base colour textures load as `Srgb` and would be decoded twice (too dark,
-/// too saturated), so they are switched to the `Unorm` view of the same bytes here.
+/// too saturated), so they are switched to the `Unorm` view of the same bytes here; the lighting
+/// then multiplies those raw gamma values, as the WoW shaders do.
 pub(crate) fn make_unlit(
     ready: On<SceneInstanceReady>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
     gains: Query<&PropGain>,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut brightened: ResMut<Brightened>,
+    mut lit_set: ResMut<ModelMaterials>,
 ) {
     let gain = gains.get(ready.entity).map_or(1.0, |g| g.0);
+    let lit = crate::tuning::WorldTuning::get(&tuning).model_light.lit && !lab_modern();
     let mut n = 0;
     for e in children.iter_descendants(ready.entity) {
         if let Ok(h) = handles.get(e) {
             if let Some(m) = materials.get_mut(&h.0) {
-                m.unlit = true;
+                m.unlit = !lit;
+                // Matte painted surfaces: no plastic sheen from a sun this bright.
+                m.metallic = 0.0;
+                m.perceptual_roughness = 1.0;
+                m.reflectance = 0.0;
+                lit_set.0.insert(h.0.id());
                 if let Some(img) = m.base_color_texture.as_ref().and_then(|t| images.get_mut(t)) {
                     let f = &mut img.texture_descriptor.format;
                     if *f == TextureFormat::Rgba8UnormSrgb {
@@ -427,7 +442,101 @@ pub(crate) fn make_unlit(
             }
         }
     }
-    info!("custom_gltf: scene ready, {n} materials set unlit");
+    info!("custom_gltf: scene ready, {n} materials ({})", if lit { "lit by the world sun" } else { "unlit" });
+}
+
+fn lab_modern() -> bool {
+    std::env::var("LAB_MODERN").as_deref() == Ok("1")
+}
+
+/// Every glTF material [`make_unlit`] has seen: the ones the lighting lever flips.
+#[derive(Resource, Default)]
+pub(crate) struct ModelMaterials(std::collections::HashSet<AssetId<StandardMaterial>>);
+
+/// The fallback sun when no shadow sun exists (Classic profile): same direction and colour, no shadow map.
+#[derive(Component)]
+struct ModelSun;
+
+/// Camera exposure is Bevy's default EV100 9.7: one unit of output is about 998 lux.
+const LUX_PER_UNIT: f32 = 998.0;
+/// Bevy's diffuse BRDF at roughness 1 returns about 0.425 of albedo x N.L per 1/pi of illuminance
+/// (measured by the lab's `modern.rs`: 2.0 gives 0.85); this lifts a unit sun to the WoW shader's
+/// `diffuse * N.L`.
+const SUN_UNITS: f32 = 2.0 / 0.85;
+/// Bevy's ambient reaches a matte texel at about 0.4 of the colour set (measured on the lab zone
+/// against the sunlit side), so lift it to the WoW shader's `ambient * tex`.
+const AMBIENT_UNITS: f32 = 2.5;
+
+/// Light our models with the world sun: the sun's direction and colours follow `WowLighting`
+/// (time of day), the ambient colour feeds `GlobalAmbientLight`. A live-tuned `lit` flips every
+/// model material between lit and unlit.
+fn sync_model_light(
+    mut commands: Commands,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
+    lighting: Option<Res<wrathplus_world::lighting::WowLighting>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    set: Res<ModelMaterials>,
+    mut ambient: ResMut<bevy::light::GlobalAmbientLight>,
+    mut shadow_suns: Query<&mut DirectionalLight, Without<ModelSun>>,
+    mut own: Query<(Entity, &mut DirectionalLight, &mut Transform), With<ModelSun>>,
+    mut last: Local<Option<bool>>,
+) {
+    let t = crate::tuning::WorldTuning::get(&tuning).model_light;
+    if *last != Some(t.lit) {
+        *last = Some(t.lit);
+        for id in &set.0 {
+            if let Some(m) = materials.get_mut(*id) {
+                m.unlit = !t.lit;
+            }
+        }
+    }
+    let Some(l) = lighting.filter(|l| t.lit && l.fog_end > 1.0) else {
+        // Off (or no light resolved yet): leave no sun of ours behind, and the shadow sun back at 0.
+        for (e, ..) in &own {
+            commands.entity(e).despawn();
+        }
+        if !t.lit {
+            for mut sun in &mut shadow_suns {
+                if sun.shadows_enabled {
+                    sun.illuminance = 0.0;
+                }
+            }
+        }
+        return;
+    };
+    let color = |c: [f32; 3], k: f32| Color::linear_rgb(c[0] * k, c[1] * k, c[2] * k);
+    let lux = SUN_UNITS * std::f32::consts::PI * LUX_PER_UNIT * t.sun_gain.max(0.0);
+    let mut shadow_sun = false;
+    for mut sun in &mut shadow_suns {
+        if sun.shadows_enabled {
+            shadow_sun = true;
+            sun.illuminance = lux;
+            sun.color = color(l.diffuse, 1.0);
+        }
+    }
+    let travel = l.sun_dir.try_normalize().unwrap_or(Vec3::NEG_Y);
+    let rot = Quat::from_rotation_arc(Vec3::NEG_Z, travel);
+    if shadow_sun {
+        for (e, ..) in &own {
+            commands.entity(e).despawn();
+        }
+    } else if let Ok((_, mut sun, mut tf)) = own.single_mut() {
+        sun.illuminance = lux;
+        sun.color = color(l.diffuse, 1.0);
+        tf.rotation = rot;
+    } else if own.is_empty() {
+        commands.spawn((
+            ModelSun,
+            DirectionalLight { illuminance: lux, color: color(l.diffuse, 1.0), shadows_enabled: false, ..default() },
+            Transform::from_rotation(rot),
+        ));
+    }
+    let want = color(l.ambient, 1.0);
+    let brightness = LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0);
+    if ambient.color != want || ambient.brightness != brightness {
+        ambient.color = want;
+        ambient.brightness = brightness;
+    }
 }
 
 /// On a unit: it has a glTF follower, chosen for this display (a GM `.npc set model` changes it).

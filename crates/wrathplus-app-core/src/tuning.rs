@@ -14,6 +14,7 @@ pub struct WorldTuning {
     pub anim: AnimTuning,
     pub seat: SeatTuning,
     pub creature: CreatureTuning,
+    pub model_light: ModelLightTuning,
 }
 
 impl WorldTuning {
@@ -90,6 +91,25 @@ impl Default for AnimTuning {
             hero_scale: 1.0,
             hair_tint: [1.0; 3],
         }
+    }
+}
+
+/// How our own glTF models (props, trees, NPCs, hero, gear: `custom_gltf`) are lit. `lit` takes the
+/// WoW sun (`WowLighting`: direction, diffuse and ambient from Light.dbc, so time of day) with
+/// Lambert shading; off is the old flat `unlit` base colour, for A/B.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelLightTuning {
+    pub lit: bool,
+    /// Multiplier on the sun's diffuse colour (1 = the same strength the WoW doodad shader uses).
+    pub sun_gain: f32,
+    /// Multiplier on the ambient colour.
+    pub ambient_gain: f32,
+}
+
+impl Default for ModelLightTuning {
+    fn default() -> Self {
+        Self { lit: true, sun_gain: 1.0, ambient_gain: 1.0 }
     }
 }
 
