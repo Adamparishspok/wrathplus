@@ -774,6 +774,11 @@ impl AnimDriver {
         self.started_anim = played;
     }
 
+    /// The ceremony's leg a model without the M2 clip plays itself: the Sheath (89) or HipSheath (90) id and whether it draws.
+    pub fn sheath_leg(&self) -> Option<(u16, bool)> {
+        self.sheath_swap.as_ref()?.leg()
+    }
+
     /// A draw/stow ceremony is in flight: the toggle's debounce (`ToggleSheath` guards 11, 12).
     pub(crate) fn sheath_ceremony_active(&self) -> bool {
         self.sheath_swap.is_some()

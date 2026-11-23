@@ -174,7 +174,12 @@ impl ModelAnimations {
                 dir_flags: row.dir_flags,
             };
         }
+        // shortcut: a table-less model (the lab's stub rigs) still walks the catalog fallback for an id it lacks, so the
+        // lab's own ids (506+) reach their template clip; upgrade if retail table-less models need the identity.
         if self.playable_animation_lookup.is_empty() {
+            if self.find(requested).is_none() && catalog.fallback(requested).is_some() {
+                return self.resolve_path2(requested, catalog);
+            }
             return ResolvedAnim {
                 id: requested,
                 dir_flags: 0,
@@ -192,7 +197,9 @@ impl ModelAnimations {
             id: 0,
             dir_flags: 0,
         };
-        let mut visited = [false; 208];
+        // shortcut: 208 rows is the reference's cap; 600 also walks the lab's own ids (506-549, AnimationData rows
+        // with a Fallback), which retail data never requests.
+        let mut visited = [false; 600];
         let mut id = requested;
         loop {
             if self.find(id).is_some() {
@@ -200,7 +207,7 @@ impl ModelAnimations {
             }
             match visited.get_mut(id as usize) {
                 Some(seen) if !*seen => *seen = true,
-                _ => return STAND, // revisited (cycle) or id ≥ 208 (NULL/max-id guard)
+                _ => return STAND, // revisited (cycle) or id ≥ 600 (NULL/max-id guard)
             }
             match catalog.fallback(id) {
                 Some(next) => id = next,
@@ -380,6 +387,14 @@ mod tests {
                 dir_flags: 0
             }
         );
+    }
+
+    #[test]
+    fn no_table_walks_the_catalog_fallback_for_a_missing_id() {
+        let cat = AnimDataCatalog::from_rows([(508, wrathplus_formats::AnimEntry { weapon_flags: 0, fallback: 32 })]);
+        let anims = test_anims(&[0, 32], Vec::new());
+        assert_eq!(anims.resolve(508, &cat).id, 32);
+        assert_eq!(anims.resolve(32, &cat).id, 32);
     }
 
     #[test]

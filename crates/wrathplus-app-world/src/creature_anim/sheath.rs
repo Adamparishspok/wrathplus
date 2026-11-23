@@ -36,6 +36,8 @@ pub(super) struct SheathArm {
     /// The held slot this leg moves: 0 mainhand, 1 offhand, 2 ranged.
     slot: u8,
     crossed: bool,
+    /// The Sheath (89) or HipSheath (90) id the leg plays.
+    clip: u16,
 }
 
 /// The draw/stow ceremony in flight: up to one leg per arm, each advancing on its own.
@@ -46,6 +48,11 @@ pub(super) struct SheathSwap {
 }
 
 impl SheathSwap {
+    /// The first live leg's clip id and direction.
+    pub(super) fn leg(&self) -> Option<(u16, bool)> {
+        self.arms.iter().flatten().next().map(|a| (a.clip, a.drawing))
+    }
+
     /// The state one arm shows: its leg's side of the swap, or `cur` with no leg.
     fn arm_state(&self, arm: usize, cur: u8) -> u8 {
         match &self.arms[arm] {
@@ -249,6 +256,7 @@ fn arm_leg(
         // A ranged state moves the ranged slot; otherwise the arm is the slot.
         slot: if state == 2 { 2 } else { arm as u8 },
         crossed: false,
+        clip: leg.clip,
     })
 }
 
