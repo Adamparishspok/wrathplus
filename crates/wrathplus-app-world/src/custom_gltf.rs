@@ -932,7 +932,7 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
         Some(42..=45) => &[("Swim", true), ("Run", true)],
         Some(187) => &[("Run", true), ("Running_A", true)], // JumpLandRun
         Some(4 | 11 | 12 | 13) => &[("Walk", true), ("Walking_A", true)],
-        Some(5 | 92 | 93) => &[("Run", true), ("Running_A", true)],
+        Some(5 | 92 | 93 | 143) => &[("Run", true), ("Running_A", true)], // 143 Sprint: 11 yd/s and up (Charge)
         Some(16..=19 | 46 | 49 | 57..=59 | 85..=88 | 95) if alt => ATTACK_ALT,
         Some(16..=19 | 46 | 49 | 57..=59 | 85..=88 | 95) => ATTACK,
         Some(25..=29 | 48 | 56) => &[("Ready", true), ("2H_Melee_Idle", true), ("Idle", true)],
@@ -1074,7 +1074,7 @@ fn drive_clips(
         // A mount child has no movement of its own: it gaits on its rider's speed.
         if let Some(m) = mount {
             motion = units.get(m.host).ok().and_then(|u| u.2);
-            if !matches!(base, Some(4 | 5 | 11..=13 | 92 | 93)) {
+            if !matches!(base, Some(4 | 5 | 11..=13 | 92 | 93 | 143)) {
                 base = match motion.map_or(0.0, |m| m.speed) {
                     s if s > 4.0 => Some(5),
                     s if s > 0.5 => Some(4),
@@ -1565,6 +1565,11 @@ fn adopt_skinned_mesh(
 #[cfg(test)]
 mod tests {
     use super::{clamp_scale, clip_for, is_hero, parse_entry};
+
+    #[test]
+    fn sprint_plays_run_so_a_charge_runs() {
+        assert_eq!(clip_for(Some(143), false, false)[0].0, "Run");
+    }
 
     #[test]
     fn model_light_peaks_at_white_like_the_wow_clamp() {
