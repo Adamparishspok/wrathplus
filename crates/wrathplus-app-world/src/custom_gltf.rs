@@ -1112,7 +1112,7 @@ fn drive_clips(
                 }
                 Some(old) if old != name || replay => {
                     if clip_log() {
-                        info!("custom_gltf: clip {:?} {old} -> {name}{}", f.unit, if replay { " (replay)" } else { "" });
+                        info!("custom_gltf: clip {:?} {old} -> {name}{} (anim {base:?})", f.unit, if replay { " (replay)" } else { "" });
                     }
                     let secs = if name.starts_with("Attack") { anim.swing_fade } else { anim.base_fade };
                     if old != name {
@@ -1143,6 +1143,9 @@ fn drive_clips(
             if let Some((_, looped, node)) = want {
                 arm(&mut player, node, looped, true);
                 fade_to(&mut player, &mut f.fades, node, OVER_WEIGHT, anim.over_fade_in);
+            }
+            if clip_log() {
+                info!("custom_gltf: overlay {:?} -> {:?} (anim {overlay:?})", f.unit, want.map(|w| w.0));
             }
             f.over = want.map(|w| w.0);
         }
@@ -1317,11 +1320,24 @@ fn sync_gear(
                         let mut part = commands
                             .spawn((CustomModel, of, scene, Transform::IDENTITY, ChildOf(joint)));
                         part.observe(make_unlit);
-                        let back = children
-                            .iter_descendants(fe)
-                            .find(|&e| names.get(e).is_ok_and(|n| n.as_str() == STOW_BONE));
-                        if let (Some(fit), Some(back)) = (stow_fit(entry, item.stow.as_deref()), back) {
-                            part.insert(Stowable { hand: joint, back, fit, stowed: false });
+                        // Weapons and shields (the main and off hand slots) have a sheath point.
+                        let bone_of = |name: &str| {
+                            children
+                                .iter_descendants(fe)
+                                .find(|&e| names.get(e).is_ok_and(|n| n.as_str() == name))
+                        };
+                        if let (true, Some(back), Some(hip)) =
+                            (matches!(slot, 15 | 16), bone_of(STOW_BONE), bone_of(HIP_BONE))
+                        {
+                            part.insert(Stowable {
+                                hand: joint,
+                                back,
+                                hip,
+                                entry,
+                                kind: item.stow.clone(),
+                                at: None,
+                                stowed: false,
+                            });
                         }
                     }
                     None => {
@@ -1338,29 +1354,43 @@ fn sync_gear(
     }
 }
 
-/// The joint a sheathed weapon or shield rides on (the Mixamo upper spine).
+/// The joint a back-sheathed weapon or shield rides on (the Mixamo upper spine).
 const STOW_BONE: &str = "mixamorig:Spine2";
+/// The joint a hip-sheathed one-hander rides on.
+const HIP_BONE: &str = "mixamorig:Hips";
 
-/// Sheathed fits: the part's transform under [`STOW_BONE`] (its mesh stays authored in the hand
-/// joint's frame, so each is `inverse(Spine2) * placement * hand` at the bind pose, solved by
-/// `tools/fit_stow.py` in the lab). Two-hander and one-hander lie diagonally across the back,
-/// hilt over the right shoulder, tip toward the left hip; the shield sits flat on the back.
+/// Sheathed fits: the part's transform under its bone (its mesh stays authored in the hand joint's
+/// frame, so each is `inverse(bone) * placement * hand` at the bind pose, solved by
+/// `tools/fit_stow.py` in the lab). Two-hander and staff lie diagonally across the back, hilt over
+/// the right shoulder; the shield sits flat on the back; the one-hander hangs at the left hip.
 const STOW_2H: Transform = stow(Vec3::new(-0.1416, 0.1352, 0.0319), [0.6824, 0.3138, 0.4538, 0.4795]);
-const STOW_1H: Transform = stow(Vec3::new(-0.1497, 0.1181, 0.0352), [0.7202, 0.2751, 0.4772, 0.4217]);
+const STOW_HIP: Transform = stow(Vec3::new(0.009, -0.1094, -0.1137), [0.1316, -0.2255, 0.5171, 0.8151]);
 const STOW_SHIELD: Transform = stow(Vec3::new(-0.1447, 0.0135, 0.0573), [0.8113, 0.0881, -0.4106, -0.4067]);
 
 const fn stow(translation: Vec3, q: [f32; 4]) -> Transform {
     Transform { translation, rotation: Quat::from_xyzw(q[0], q[1], q[2], q[3]), scale: Vec3::ONE }
 }
 
-/// The sheathed fit of a gear entry: by the item's `stow` weapon type in gear.json, else by the
-/// first three entries (990110 greatsword, 990100 sword, 990101 shield).
-fn stow_fit(entry: u32, kind: Option<&str>) -> Option<Transform> {
-    match (kind, entry) {
-        (Some("2h"), _) | (None, 990110) => Some(STOW_2H),
-        (Some("1h"), _) | (None, 990100) => Some(STOW_1H),
-        (Some("shield"), _) | (None, 990101) => Some(STOW_SHIELD),
+/// Where a sheathed weapon rides (`true` = the hip bone, else the back bone) and its fit. WoW picks
+/// the point by the item's `item_template.sheath` (what the server sent in the item query):
+/// 1 two-hander and 2 staff on the back, 3 one-hander at the hip, 4 shield on the back (the same
+/// table as `entities::equipment::resolve::placement`); 0 and the rest show nothing. Until the item
+/// answer is cached, gear.json's `stow` ("2h", "1h", "shield") and the first three entries stand in.
+fn stow_fit(entry: u32, kind: Option<&str>, sheath: Option<u8>) -> Option<(bool, Transform)> {
+    let by_sheath = |s| match s {
+        1 | 2 => Some((false, STOW_2H)),
+        3 => Some((true, STOW_HIP)),
+        4 => Some((false, STOW_SHIELD)),
         _ => None,
+    };
+    match sheath {
+        Some(s) => by_sheath(s),
+        None => match (kind, entry) {
+            (Some("2h"), _) | (None, 990110) => by_sheath(1),
+            (Some("1h"), _) | (None, 990100) => by_sheath(3),
+            (Some("shield"), _) | (None, 990101) => by_sheath(4),
+            _ => None,
+        },
     }
 }
 
@@ -1369,38 +1399,51 @@ fn sheathed(state: u8, mounted: bool) -> bool {
     state == 0 || mounted
 }
 
-/// A weapon or shield part that moves between its hand joint and the back.
+/// A weapon or shield part that moves between its hand joint and its sheath point.
 #[derive(Component)]
 struct Stowable {
     hand: Entity,
     back: Entity,
-    fit: Transform,
+    hip: Entity,
+    entry: u32,
+    kind: Option<String>,
+    /// The sheath joint it currently rides on, while stowed.
+    at: Option<Entity>,
     stowed: bool,
 }
 
-/// Reparent each [`Stowable`] to the back or the hand by its unit's sheath state and mount.
+/// Reparent each [`Stowable`] to its sheath point or the hand by its unit's sheath state and mount.
 fn stow_gear(
     mut commands: Commands,
     mut parts: Query<(Entity, &GearPartOf, &mut Stowable, &mut Transform)>,
     followers: Query<&Follower>,
     units: Query<(Option<&crate::creature_anim::AnimDriver>, Option<&crate::app_core::session::ObjectStore>)>,
+    items: Res<crate::items::Items>,
 ) {
     for (e, of, mut st, mut tf) in &mut parts {
         let Ok(f) = followers.get(of.follower) else { continue };
         let Ok((drv, store)) = units.get(f.unit) else { continue };
         let state = drv.and_then(|d| d.sheath_state()).unwrap_or(0);
         let mounted = store.is_some_and(|s| s.0.unit_mount_display_id() != 0);
-        let want = sheathed(state, mounted);
-        if want == st.stowed {
+        let sheath = items.template_cached(st.entry).map(|i| i.sheath as u8);
+        let slot = stow_fit(st.entry, st.kind.as_deref(), sheath)
+            .map(|(hip, fit)| (if hip { st.hip } else { st.back }, fit));
+        let want = sheathed(state, mounted) && slot.is_some();
+        if want == st.stowed && (!want || st.at == slot.map(|s| s.0)) {
             continue;
         }
         st.stowed = want;
-        if want {
-            commands.entity(e).insert(ChildOf(st.back));
-            *tf = st.fit;
-        } else {
-            commands.entity(e).insert(ChildOf(st.hand));
-            *tf = Transform::IDENTITY;
+        match slot.filter(|_| want) {
+            Some((bone, fit)) => {
+                st.at = Some(bone);
+                commands.entity(e).insert(ChildOf(bone));
+                *tf = fit;
+            }
+            None => {
+                st.at = None;
+                commands.entity(e).insert(ChildOf(st.hand));
+                *tf = Transform::IDENTITY;
+            }
         }
     }
 }
@@ -1470,13 +1513,13 @@ fn catalog_base(
 fn sync_looks(
     mut commands: Commands,
     catalog: Option<Res<crate::hero_look::HeroCatalog>>,
-    followers: Query<(Entity, &Follower, Option<&Worn>, Option<&crate::hero_look::HeroLook>)>,
+    followers: Query<(Entity, &Follower, Option<&Worn>, Option<&crate::hero_look::HeroLook>, Has<crate::hero_look::BlinkOff>)>,
     units: Query<(&crate::net::NetEntity, Option<&crate::app_core::session::ObjectStore>)>,
     tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
     let tint = crate::tuning::WorldTuning::get(&tuning).anim.hair_tint;
     let hair_tint = (tint != [1.0; 3]).then_some(tint);
-    for (fe, f, worn, had) in &followers {
+    for (fe, f, worn, had, eyes_off) in &followers {
         let Ok((net, store)) = units.get(f.unit) else { continue };
         if net.kind != wrathplus_protocol::EntityKind::Player || catalog_base(&catalog, store).as_ref() != Some(&f.src) {
             continue;
@@ -1492,6 +1535,12 @@ fn sync_looks(
         };
         if had != Some(&look) {
             commands.entity(fe).insert(look);
+        }
+        // A dead hero's eyes stay open.
+        match (s.unit_is_dead(), eyes_off) {
+            (true, false) => drop(commands.entity(fe).insert(crate::hero_look::BlinkOff)),
+            (false, true) => drop(commands.entity(fe).remove::<crate::hero_look::BlinkOff>()),
+            _ => {}
         }
     }
 }
@@ -1686,18 +1735,28 @@ mod tests {
 
 #[cfg(test)]
 mod stow_tests {
-    use super::{sheathed, stow_fit, STOW_1H, STOW_2H, STOW_SHIELD};
+    use super::{sheathed, stow_fit, STOW_2H, STOW_HIP, STOW_SHIELD};
 
     #[test]
-    fn stow_follows_weapon_type_and_keeps_the_first_three_entries() {
-        assert_eq!(stow_fit(990200, Some("2h")), Some(STOW_2H));
-        assert_eq!(stow_fit(990200, Some("1h")), Some(STOW_1H));
-        assert_eq!(stow_fit(990200, Some("shield")), Some(STOW_SHIELD));
-        assert_eq!(stow_fit(990110, None), Some(STOW_2H));
-        assert_eq!(stow_fit(990100, None), Some(STOW_1H));
-        assert_eq!(stow_fit(990101, None), Some(STOW_SHIELD));
-        assert_eq!(stow_fit(990102, None), None);
-        assert_eq!(stow_fit(990102, Some("bogus")), None);
+    fn stow_follows_the_item_sheath_type_like_wow() {
+        assert_eq!(stow_fit(990200, None, Some(1)), Some((false, STOW_2H))); // two-hander: back
+        assert_eq!(stow_fit(990200, None, Some(2)), Some((false, STOW_2H))); // staff: back
+        assert_eq!(stow_fit(990200, None, Some(3)), Some((true, STOW_HIP))); // one-hander: hip
+        assert_eq!(stow_fit(990200, None, Some(4)), Some((false, STOW_SHIELD)));
+        assert_eq!(stow_fit(990200, Some("2h"), Some(0)), None); // the template wins over gear.json
+        assert_eq!(stow_fit(990110, None, Some(3)), Some((true, STOW_HIP)));
+    }
+
+    #[test]
+    fn stow_before_the_item_answer_uses_gear_json_then_the_first_three_entries() {
+        assert_eq!(stow_fit(990200, Some("2h"), None), Some((false, STOW_2H)));
+        assert_eq!(stow_fit(990200, Some("1h"), None), Some((true, STOW_HIP)));
+        assert_eq!(stow_fit(990200, Some("shield"), None), Some((false, STOW_SHIELD)));
+        assert_eq!(stow_fit(990110, None, None), Some((false, STOW_2H)));
+        assert_eq!(stow_fit(990100, None, None), Some((true, STOW_HIP)));
+        assert_eq!(stow_fit(990101, None, None), Some((false, STOW_SHIELD)));
+        assert_eq!(stow_fit(990102, None, None), None);
+        assert_eq!(stow_fit(990102, Some("bogus"), None), None);
     }
 
     #[test]
