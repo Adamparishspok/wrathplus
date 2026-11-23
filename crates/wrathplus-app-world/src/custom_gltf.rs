@@ -161,7 +161,7 @@ impl Plugin for CustomGltfPlugin {
             if std::env::var_os(GEAR_ENV).is_some() {
                 app.add_systems(
                     Update,
-                    (sync_gear.before(sync_looks), paint_skins.after(crate::hero_look::LookSet)).chain().after(drive_clips),
+                    (sync_gear.before(sync_looks), stow_gear.after(sync_gear), paint_skins.after(crate::hero_look::LookSet)).chain().after(drive_clips),
                 );
             }
             app.add_systems(
@@ -1311,9 +1311,15 @@ fn sync_gear(
                             warn!("custom_gltf: gear {entry}: no joint {bone}");
                             continue;
                         };
-                        commands
-                            .spawn((CustomModel, of, scene, Transform::IDENTITY, ChildOf(joint)))
-                            .observe(make_unlit);
+                        let mut part = commands
+                            .spawn((CustomModel, of, scene, Transform::IDENTITY, ChildOf(joint)));
+                        part.observe(make_unlit);
+                        let back = children
+                            .iter_descendants(fe)
+                            .find(|&e| names.get(e).is_ok_and(|n| n.as_str() == STOW_BONE));
+                        if let (Some(fit), Some(back)) = (stow_fit(entry), back) {
+                            part.insert(Stowable { hand: joint, back, fit, stowed: false });
+                        }
                     }
                     None => {
                         commands
@@ -1326,6 +1332,72 @@ fn sync_gear(
             info!("custom_gltf: {:?} wears {entry} in slot {slot}", f.unit);
         }
         // A slot that no longer matches (entry removed from the file set) is already handled above.
+    }
+}
+
+/// The joint a sheathed weapon or shield rides on (the Mixamo upper spine).
+const STOW_BONE: &str = "mixamorig:Spine2";
+
+/// Sheathed fits: the part's transform under [`STOW_BONE`] (its mesh stays authored in the hand
+/// joint's frame, so each is `inverse(Spine2) * placement * hand` at the bind pose, solved by
+/// `tools/fit_stow.py` in the lab). Two-hander and one-hander lie diagonally across the back,
+/// hilt over the right shoulder, tip toward the left hip; the shield sits flat on the back.
+const STOW_2H: Transform = stow(Vec3::new(-0.1416, 0.1352, 0.0319), [0.6824, 0.3138, 0.4538, 0.4795]);
+const STOW_1H: Transform = stow(Vec3::new(-0.1497, 0.1181, 0.0352), [0.7202, 0.2751, 0.4772, 0.4217]);
+const STOW_SHIELD: Transform = stow(Vec3::new(-0.1447, 0.0135, 0.0573), [0.8113, 0.0881, -0.4106, -0.4067]);
+
+const fn stow(translation: Vec3, q: [f32; 4]) -> Transform {
+    Transform { translation, rotation: Quat::from_xyzw(q[0], q[1], q[2], q[3]), scale: Vec3::ONE }
+}
+
+/// The sheathed fit of a gear entry (990110 greatsword, 990100 sword, 990101 shield), if it has one.
+fn stow_fit(entry: u32) -> Option<Transform> {
+    match entry {
+        990110 => Some(STOW_2H),
+        990100 => Some(STOW_1H),
+        990101 => Some(STOW_SHIELD),
+        _ => None,
+    }
+}
+
+/// Whether weapons ride on the back: stowed (sheath state 0), or mounted whatever the state.
+fn sheathed(state: u8, mounted: bool) -> bool {
+    state == 0 || mounted
+}
+
+/// A weapon or shield part that moves between its hand joint and the back.
+#[derive(Component)]
+struct Stowable {
+    hand: Entity,
+    back: Entity,
+    fit: Transform,
+    stowed: bool,
+}
+
+/// Reparent each [`Stowable`] to the back or the hand by its unit's sheath state and mount.
+fn stow_gear(
+    mut commands: Commands,
+    mut parts: Query<(Entity, &GearPartOf, &mut Stowable, &mut Transform)>,
+    followers: Query<&Follower>,
+    units: Query<(Option<&crate::creature_anim::AnimDriver>, Option<&crate::app_core::session::ObjectStore>)>,
+) {
+    for (e, of, mut st, mut tf) in &mut parts {
+        let Ok(f) = followers.get(of.follower) else { continue };
+        let Ok((drv, store)) = units.get(f.unit) else { continue };
+        let state = drv.and_then(|d| d.sheath_state()).unwrap_or(0);
+        let mounted = store.is_some_and(|s| s.0.unit_mount_display_id() != 0);
+        let want = sheathed(state, mounted);
+        if want == st.stowed {
+            continue;
+        }
+        st.stowed = want;
+        if want {
+            commands.entity(e).insert(ChildOf(st.back));
+            *tf = st.fit;
+        } else {
+            commands.entity(e).insert(ChildOf(st.hand));
+            *tf = Transform::IDENTITY;
+        }
     }
 }
 
@@ -1605,5 +1677,20 @@ mod tests {
         assert_eq!(clip_for(Some(26), false, false).last(), Some(&("Idle", true)));
         assert_eq!(clip_for(Some(38), false, false).last(), Some(&("Jump", false)));
         assert_eq!(clip_for(Some(50), false, false)[0], ("Loot", false));
+    }
+}
+
+#[cfg(test)]
+mod stow_tests {
+    use super::sheathed;
+
+    #[test]
+    fn sheathed_when_stowed_or_mounted() {
+        assert!(sheathed(0, false));
+        assert!(!sheathed(1, false));
+        assert!(!sheathed(2, false));
+        assert!(sheathed(1, true));
+        assert!(sheathed(2, true));
+        assert!(sheathed(0, true));
     }
 }
