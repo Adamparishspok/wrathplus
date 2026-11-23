@@ -11,7 +11,8 @@
 //!
 //! Choice fields (all optional): `tint` (raw RGB multiply on the gamma-space texels, see
 //! `make_unlit`), `texture` (skin: the body texture; hair style: the hair's tintable texture),
-//! `layer` (face/feature: RGBA alpha-over the body texture, in its UV space), `node` (a node of
+//! `layer` (face/feature: RGBA alpha-over the body texture, in its UV space), `shade` / `paint` / `brows` (face: its
+//! layers on the body's `face_base`, composed into the base glTF's `Face` material, see [`compose_face`]), `node` (a node of
 //! the base glTF to show; the list's other nodes hide), `file` (hair style: a skinned glTF on the
 //! body's skeleton; feature: a rigid glTF under `bone`). Files are `custom://` paths.
 //!
@@ -23,7 +24,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use bevy::camera::visibility::NoFrustumCulling;
-use bevy::gltf::GltfAssetLabel;
+use bevy::gltf::{GltfAssetLabel, GltfMaterialName};
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
@@ -70,6 +71,9 @@ pub struct Body {
     /// The blink: a glTF with one skin-coloured patch per eye (nodes `LidL`, `LidR`), under the Head
     /// joint, scaled about its origin from 0 (open, hidden) to 1 (shut). Missing file = no blink.
     pub eyelids: Option<String>,
+    /// The skin under the face options' layers, in the UV of the base glTF's `Face` material (its own face texture, as
+    /// WoW's CharSections face rows sit on the skin texture). Missing file = the faces keep the glTF's face texture.
+    pub face_base: Option<String>,
     #[serde(default)]
     pub limits: Limits,
     #[serde(default)]
@@ -119,6 +123,11 @@ pub struct Choice {
     pub node: Option<String>,
     pub file: Option<String>,
     pub bone: Option<String>,
+    /// Face layers on `Body::face_base` (WoW's face lower/upper textures): RGB mod2x shading with A, absolute colours
+    /// with A (the eyes), grey strand luminance in R with A (brows, stubble: coloured by the hair colour).
+    pub shade: Option<String>,
+    pub paint: Option<String>,
+    pub brows: Option<String>,
     /// A feature that takes the hair colour (facial hair: WoW tints it like the hair).
     #[serde(default)]
     pub tint_hair: bool,
@@ -226,6 +235,9 @@ impl Catalog {
                 if let Some(f) = body.eyelids.take_if(|f| !exists(f.as_str())) {
                     log.push(format!("{} {gender}: eyelids {f} is missing, no blink", race.name));
                 }
+                if let Some(f) = body.face_base.take_if(|f| !exists(f.as_str())) {
+                    log.push(format!("{} {gender}: face base {f} is missing, faces keep the model's face texture", race.name));
+                }
                 let lim = body.limits;
                 for kind in Kind::ALL {
                     let max = match kind {
@@ -241,7 +253,8 @@ impl Catalog {
                         if let Some(t) = c.texture.take_if(|t| !exists(t.as_str())) {
                             log.push(format!("{} {gender} {} {i} {:?}: texture {t} is missing, dropped", race.name, kind.label(), c.name));
                         }
-                        let missing = [&c.layer, &c.file].into_iter().flatten().find(|f| !exists(f.as_str())).cloned();
+                        let missing =
+                            [&c.layer, &c.file, &c.shade, &c.paint, &c.brows].into_iter().flatten().find(|f| !exists(f.as_str())).cloned();
                         c.unavailable = if i >= max {
                             Some(format!("index {i} is past the server limit {max}"))
                         } else {
@@ -385,6 +398,8 @@ pub struct LookState {
     lid_base: Option<Color>,
     /// Strong handles to the look's textures: a load whose last handle drops is cancelled.
     held: Vec<Handle<Image>>,
+    /// The composed face texture and what it was composed from (face byte, skin tint, hair tint).
+    face_tex: Option<((u8, [f32; 3], [f32; 3]), Handle<Image>)>,
 }
 
 /// A part the look attached (hair glTF meshes, a feature's scene), by owner root.
@@ -464,7 +479,7 @@ pub fn apply_looks(
     children: Query<&Children>,
     names: Query<&Name>,
     parents: Query<&ChildOf>,
-    bodies: Query<(), (With<SkinnedMesh>, With<Mesh3d>, With<Name>)>,
+    bodies: Query<Option<&GltfMaterialName>, (With<SkinnedMesh>, With<Mesh3d>, With<Name>)>,
     meshes: Query<(), With<Mesh3d>>,
     parts: Query<&LookPart>,
     unculled: Query<(), With<NoFrustumCulling>>,
@@ -505,6 +520,9 @@ pub fn apply_looks(
             parents.iter_ancestors(e).take_while(|&a| a != root).any(|a| names.get(a).is_ok_and(|n| listed.contains(n.as_str())))
         };
         let body_meshes: Vec<Entity> = all.iter().copied().filter(|&e| bodies.contains(e) && !parts.contains(e) && !under_listed(e)).collect();
+        // A faces body's `Face` primitive (its own face texture) is dressed apart from the skin.
+        let (face_meshes, body_meshes): (Vec<Entity>, Vec<Entity>) =
+            body_meshes.into_iter().partition(|&e| bodies.get(e).is_ok_and(|n| n.is_some_and(|n| n.0 == "Face")));
         if body_meshes.is_empty() {
             continue;
         }
@@ -564,6 +582,50 @@ pub fn apply_looks(
             }
         }
 
+        // Face: the face option's layers composed on the face skin, the skin and hair tints baked in (the material stays
+        // untinted); without layers the face is tinted like the body.
+        let hair_tint = look.hair_tint.or(color.and_then(|c| c.tint)).unwrap_or([1.0; 3]);
+        let face_files: Vec<Option<&String>> = match (&body.face_base, face) {
+            (Some(fb), Some(c)) if c.shade.is_some() || c.paint.is_some() || c.brows.is_some() => {
+                vec![Some(fb), c.shade.as_ref(), c.paint.as_ref(), c.brows.as_ref()]
+            }
+            _ => Vec::new(),
+        };
+        let face_layers: Vec<Option<Handle<Image>>> =
+            face_files.iter().map(|f| f.map(|f| assets.load::<Image>(format!("custom://{f}")))).collect();
+        let face_tex = if face_layers.is_empty() {
+            None
+        } else {
+            let key = (body.valid(Kind::Face, look.bytes.face), tint, hair_tint);
+            match &state.face_tex {
+                Some((k, h)) if *k == key => Some(h.clone()),
+                _ => match compose_face_image(&images, &face_layers) {
+                    Some(px) => {
+                        let h = images.add(px(tint, hair_tint));
+                        state.face_tex = Some((key, h.clone()));
+                        Some(h)
+                    }
+                    None => {
+                        waiting = true;
+                        None
+                    }
+                },
+            }
+        };
+        for &e in &face_meshes {
+            let Some(h) = own_material(e, &mut mats, &mut materials, &mut private) else { continue };
+            if let Some(m) = materials.get_mut(&h) {
+                match &face_tex {
+                    Some(t) => {
+                        m.base_color = orig_col;
+                        m.base_color_texture = Some(t.clone());
+                    }
+                    None if face_layers.is_empty() => m.base_color = col,
+                    None => {}
+                }
+            }
+        }
+
         // Hair: an attached file replaces the node (spawned once per choice).
         let want_file = hair.and_then(|c| c.file.clone());
         if state.hair_part.as_ref().map(|p| &p.0) != want_file.as_ref() {
@@ -592,7 +654,6 @@ pub fn apply_looks(
         if want_file.is_some() && !hair_meshes.iter().any(|&e| parts.contains(e)) {
             waiting = true;
         }
-        let hair_tint = look.hair_tint.or(color.and_then(|c| c.tint)).unwrap_or([1.0; 3]);
         let hair_tex = hair.and_then(|c| c.texture.as_ref()).map(|f| assets.load::<Image>(format!("custom://{f}")));
         if let Some(t) = &hair_tex {
             if !srgb_view(&mut images, t) {
@@ -689,7 +750,7 @@ pub fn apply_looks(
             }
         }
 
-        state.held = skin_tex.iter().chain(hair_tex.iter()).chain(layers.iter()).cloned().collect();
+        state.held = skin_tex.iter().chain(hair_tex.iter()).chain(layers.iter()).chain(face_layers.iter().flatten()).cloned().collect();
         if !waiting {
             info!(
                 "hero_look: {root:?} race {} gender {} {:?} helm {} -> skin {:?} face {:?} hair {:?} colour {:?} feature {:?}",
@@ -706,6 +767,81 @@ pub fn apply_looks(
             state.applied = Some(look.clone());
         }
     }
+}
+
+/// sRGB byte to linear.
+fn lin(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+fn srgb(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+}
+
+/// A face option on the body's face skin, WoW's CharSections order (tools/face_variants.py `composite`, its preview):
+/// `base` x skin tint, then `shade` mod2x (A blends), `paint` over (A), `brows` grey strands (R) in the hair colour (A).
+/// The tints multiply gamma-space texels, as the body and hair meshes are tinted (`make_unlit`); the blends run in
+/// linear light. RGBA8 sRGB in, RGBA8 gamma-space bytes out; every layer the base's size (a missing one is `None`).
+pub fn compose_face(base: &[u8], shade: Option<&[u8]>, paint: Option<&[u8]>, brows: Option<&[u8]>, skin: [f32; 3], hair: [f32; 3]) -> Vec<u8> {
+    let lut: Vec<f32> = (0..256).map(|i| lin(i as f32 / 255.0)).collect();
+    let half = lin(0.5);
+    let mut out = vec![255u8; base.len()];
+    for i in (0..base.len()).step_by(4) {
+        let mut c = [0.0f32; 3];
+        for k in 0..3 {
+            c[k] = lin(base[i + k] as f32 / 255.0 * skin[k]);
+        }
+        if let Some(s) = shade {
+            let a = s[i + 3] as f32 / 255.0;
+            for k in 0..3 {
+                c[k] *= 1.0 - a + a * lut[s[i + k] as usize] / half;
+            }
+        }
+        if let Some(p) = paint {
+            let a = p[i + 3] as f32 / 255.0;
+            for k in 0..3 {
+                c[k] += (lut[p[i + k] as usize] - c[k]) * a;
+            }
+        }
+        if let Some(h) = brows {
+            let (a, l) = (h[i + 3] as f32 / 255.0, h[i] as f32 / 255.0);
+            for k in 0..3 {
+                c[k] += (lin(hair[k] * l) - c[k]) * a;
+            }
+        }
+        for k in 0..3 {
+            out[i + k] = (srgb(c[k]) * 255.0 + 0.5) as u8;
+        }
+    }
+    out
+}
+
+/// The face layers' pixels once all are loaded (`None` while one is not): returns a maker of the composed image for a
+/// skin and hair tint. A layer that is not RGBA8 of the base's size is skipped with a warning.
+#[allow(clippy::type_complexity)]
+fn compose_face_image(images: &Assets<Image>, layers: &[Option<Handle<Image>>]) -> Option<impl FnOnce([f32; 3], [f32; 3]) -> Image> {
+    if layers.iter().flatten().any(|h| images.get(h).is_none()) {
+        return None;
+    }
+    let base = images.get(layers[0].as_ref()?)?.clone();
+    let n = base.width() as usize * base.height() as usize * 4;
+    let px = |i: usize| -> Option<Vec<u8>> {
+        let img = images.get(layers.get(i)?.as_ref()?)?;
+        let d = img.data.as_ref().filter(|d| d.len() == n).cloned();
+        if d.is_none() {
+            warn!("hero_look: face layer {i} is not RGBA8 {}x{}, skipped", base.width(), base.height());
+        }
+        d
+    };
+    let (b, s, p, h) = (px(0)?, px(1), px(2), px(3));
+    Some(move |skin: [f32; 3], hair: [f32; 3]| {
+        let mut out = base;
+        out.data = Some(compose_face(&b, s.as_deref(), p.as_deref(), h.as_deref(), skin, hair));
+        // The world is gamma-space (see `make_unlit`).
+        out.texture_descriptor.format = TextureFormat::Rgba8Unorm;
+        out
+    })
 }
 
 fn despawn_parts(commands: &mut Commands, root: Entity, hair: bool, scene: Entity, all: &[Entity], parts: &Query<&LookPart>) {
@@ -955,6 +1091,22 @@ mod tests {
                 assert!(b.usable(k) >= 1, "{k:?}");
             }
         }
+    }
+
+    #[test]
+    fn face_layers_compose_in_charsections_order() {
+        let px = |r: u8, g: u8, b: u8, a: u8| vec![r, g, b, a];
+        let base = px(200, 150, 100, 255);
+        // No layers: the base times the skin tint in gamma space (as the body is tinted).
+        assert_eq!(compose_face(&base, None, None, None, [0.5, 1.0, 1.0], [1.0; 3])[..3], [100, 150, 100]);
+        // Shade 0.5 grey is neutral; a dark shade darkens; alpha 0 leaves the skin alone.
+        let neutral = compose_face(&base, Some(&px(128, 128, 128, 255)), None, None, [1.0; 3], [1.0; 3]);
+        assert!(neutral[..3].iter().zip(&base).all(|(a, b)| a.abs_diff(*b) <= 1), "{neutral:?}");
+        assert!(compose_face(&base, Some(&px(64, 64, 64, 255)), None, None, [1.0; 3], [1.0; 3])[0] < 150);
+        assert_eq!(compose_face(&base, Some(&px(0, 0, 0, 0)), None, None, [1.0; 3], [1.0; 3]), base);
+        // Paint replaces (the eyes are not skin-tinted); brows take the hair colour times their grey, like hair meshes.
+        assert_eq!(compose_face(&base, None, Some(&px(10, 20, 250, 255)), None, [0.3; 3], [1.0; 3])[..3], [10, 20, 250]);
+        assert_eq!(compose_face(&base, None, None, Some(&px(255, 255, 255, 255)), [1.0; 3], [0.2, 0.4, 0.6])[..3], [51, 102, 153]);
     }
 
     #[test]
