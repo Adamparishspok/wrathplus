@@ -33,6 +33,11 @@ const RING_AVG: f32 = 0.25;
 /// `[0x7ffa24]`: with the overshoot clamp binding, the error halves every pump.
 const STEP_FRACTION: f32 = 0.5;
 
+/// Lab deviation: a turn-rate cap in radians per second. The reference halves the error per
+/// frame, which at 60 fps is a snap; this keeps a creature's turn to a WoW-like swing (180 deg in
+/// 0.5 s). Not applied when the frame has no delta time (headless tests).
+pub(crate) const MAX_TURN_RATE: f32 = std::f32::consts::TAU;
+
 /// `UNIT_FLAG_STUNNED`, goal-chain row 4.
 const UNIT_FLAG_STUNNED: u32 = 0x0004_0000;
 
@@ -176,6 +181,7 @@ pub fn drive_display_facing(
     self_q: Query<Entity, With<SelfPlayer>>,
     mut transforms: Query<&mut Transform>,
     mut facings: Query<&mut DisplayFacing>,
+    time: Option<Res<Time>>,
     // A remote player's latch belongs to the remote facing interp; sweeping it here would fight it.
     latched: Query<Entity, (With<FacingStep>, Without<RemoteMotion>)>,
     // A unit that starts moving drops its state, so the next seed reads the pose it stops at.
@@ -247,7 +253,13 @@ pub fn drive_display_facing(
         };
         // The raw facing is a goal, not a freeze: it swings an NPC back when its window closes.
         let goal = goal.unwrap_or(state.wire);
-        let new = filter_step(cur, goal, &mut state.hist);
+        let mut new = filter_step(cur, goal, &mut state.hist);
+        let dt = time.as_ref().map_or(0.0, |t| t.delta_secs());
+        if dt > 0.0 {
+            let cap = MAX_TURN_RATE * dt;
+            let step = crate::app_core::movement::wrap_pi(new - cur).clamp(-cap, cap);
+            new = (cur + step).rem_euclid(std::f32::consts::TAU);
+        }
         // Write only on change: a settled unit's `new` is bitwise the goal, so a standing crowd
         // stops tripping every downstream `Changed<Transform>` gate.
         let rot = Quat::from_rotation_y(new);

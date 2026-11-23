@@ -339,6 +339,7 @@ pub(in crate::motion) fn sample_splines(
     time: Res<Time>,
 ) {
     let now = Instant::now();
+    let dt = time.delta_secs();
     // The `spl` trace ticks once a second for the whole population, so its lines share an instant.
     let tracing = wrathplus_assets::trace::enabled_for("spl");
     let tick = tracing && time.elapsed_secs() >= *trace_next;
@@ -375,6 +376,15 @@ pub(in crate::motion) fn sample_splines(
                 (pitch, 0.0)
             } else {
                 (0.0, 0.0)
+            };
+            // Lab deviation: a walker (no pitch/bank) turns toward the path tangent at a capped
+            // rate instead of snapping, so a chasing mob swings round like a WoW creature.
+            let f = if pitch == 0.0 && bank == 0.0 && dt > 0.0 {
+                let cur = super::yaw_of(t.rotation);
+                let cap = super::facing::MAX_TURN_RATE * dt;
+                cur + crate::app_core::movement::wrap_pi(f - cur).clamp(-cap, cap)
+            } else {
+                f
             };
             t.rotation = if pitch != 0.0 || bank != 0.0 {
                 Quat::from_rotation_y(f)
