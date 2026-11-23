@@ -587,7 +587,7 @@ fn follow_units(
         };
         let (scale, rot, mut at) = (world.scale, world.rotation, world.translation);
         let mut k = f.k;
-        if f.src.ends_with(HERO_FILE) {
+        if is_hero(&f.src) {
             k *= anim.hero_scale;
         }
         if is_mount {
@@ -619,8 +619,13 @@ fn follow_units(
 /// The swim clips' mean hips height (model units, `hero_base.glb` Swim / SwimIdle), and the depth
 /// of a surface swimmer's unit under the water as a share of its collision height.
 /// Live values: `WorldTuning::seat` (`swim_hips` 0.96, `swim_idle_hips` 1.23, `swim_seat` 0.83).
-/// The hero's glTF, the file the gait rate and the hero scale apply to.
-const HERO_FILE: &str = "hero/hero_base.glb";
+/// The hero bodies (`hero/hero_base.glb`, `hero/female_base.glb`, ...: all on the hero skeleton
+/// with its clips), the files the gait rate and the hero scale apply to.
+/// shortcut: the female's 0.94 root scale shortens her stride a little against the male's tuned
+/// stride, and she sits a touch low on mounts; per-body strides and hips if that shows.
+fn is_hero(src: &str) -> bool {
+    src.rsplit_once("hero/").is_some_and(|(_, f)| !f.contains('/') && f.ends_with("_base.glb"))
+}
 
 /// The strafe counter-twist on the glTF (the M2's is [`crate::creature_anim::twist`]): a strafe
 /// turns the body toward the slide, and the spine turns back half the gap and the head the rest, so
@@ -977,7 +982,7 @@ fn drive_clips(
         // Capped at 1.3x: the hero's stride is short for WoW's 7 yd/s, and full speed-matching ran
         // the legs at 1.65x, which read as frantic; a little slide reads better than that.
         let mut gait_node = None;
-        if let (Some(name), Some(mv), true) = (f.base, motion, f.src.ends_with(HERO_FILE)) {
+        if let (Some(name), Some(mv), true) = (f.base, motion, is_hero(&f.src)) {
             if let (Some(stride), Some(&node)) = (stride(name, &anim), cg.full.get(name)) {
                 let rate = (mv.speed / (stride * ftf.scale.x.max(0.01))).clamp(anim.gait_rate_min, anim.gait_rate_max);
                 player.animation_mut(node).map(|a| a.set_speed(rate * anim.speed_mult));
@@ -1389,7 +1394,15 @@ fn adopt_skinned_mesh(
 
 #[cfg(test)]
 mod tests {
-    use super::{clip_for, parse_entry};
+    use super::{clip_for, is_hero, parse_entry};
+
+    #[test]
+    fn hero_bodies_are_the_base_files_in_hero() {
+        assert!(is_hero("custom://gen/hero/hero_base.glb"));
+        assert!(is_hero("gen/hero/female_base.glb"));
+        assert!(!is_hero("gen/hero/hair/hair_m_crop.glb"));
+        assert!(!is_hero("gen/npc/guard.glb"));
+    }
 
     #[test]
     fn display_entries_take_an_optional_scale() {

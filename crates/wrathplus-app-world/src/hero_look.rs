@@ -775,9 +775,10 @@ mod tests {
         c.check(|_| true);
         let b = c.body(1, 0).expect("human male");
         assert_eq!(b.hair_colors.len(), 8);
-        assert!(c.body(1, 1).is_none());
-        for k in Kind::ALL {
-            assert!(b.usable(k) >= 1, "{k:?}");
+        for b in [b, c.body(1, 1).expect("human female")] {
+            for k in Kind::ALL {
+                assert!(b.usable(k) >= 1, "{k:?}");
+            }
         }
     }
 }
