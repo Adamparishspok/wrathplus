@@ -871,8 +871,7 @@ fn follow_units(
         let (mut scale, rot, mut at) = (world.scale, world.rotation, world.translation);
         let mut k = f.k;
         if doll {
-            // Alone high above the world (the booth camera sees only its layer), so the player's
-            // running never moves it under the camera; a fixed way round (the camera turns, not the body).
+            // Standing where the player stands, a fixed way round (the booth camera turns, not the body).
             let k = k * if is_hero(&f.src) { anim.hero_scale } else { 1.0 };
             *tf = Transform::from_translation(Vec3::new(0.0, 3000.0, 0.0))
                 .with_rotation(Quat::from_rotation_y(std::f32::consts::PI))
@@ -1932,10 +1931,15 @@ fn paint_skins(
     mut images: ResMut<Assets<Image>>,
     parents: Query<&ChildOf>,
     names: Query<&Name>,
+    material_names: Query<&bevy::gltf::GltfMaterialName>,
     mut private: ResMut<crate::hero_look::PrivateMats>,
 ) {
-    // The hair mesh has its own material; skins paint the body's.
-    let in_hair = |e: Entity| parents.get(e).is_ok_and(|p| names.get(p.parent()).is_ok_and(|n| n.as_str() == HAIR));
+    // The hair mesh and a faces body's `Face` primitive have their own materials (hero_look composes the
+    // face texture); skins paint the body's atlas only.
+    let in_hair = |e: Entity| {
+        parents.get(e).is_ok_and(|p| names.get(p.parent()).is_ok_and(|n| n.as_str() == HAIR))
+            || material_names.get(e).is_ok_and(|n| n.0 == "Face")
+    };
     for (fe, f, mut s, look) in &mut followers {
         let gender = look.map_or(0, |l| l.gender);
         if gender != s.gender {
