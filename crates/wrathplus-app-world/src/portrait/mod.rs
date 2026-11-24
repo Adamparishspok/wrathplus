@@ -2151,7 +2151,9 @@ fn gate_booth_cameras(
             booth.pipes_since = None;
             false
         };
-        let live_scene = token.as_str() == GLUE_SLOT && preview.scene.is_some();
+        // A look with no stage (the lab camp's create preview) animates like a staged one.
+        let live_scene =
+            token.as_str() == GLUE_SLOT && (preview.scene.is_some() || preview.look.is_some());
         // The glue screens publish no pane and stay on `live_scene`.
         let live_pane = booth.live && panes.0.contains_key(token.as_str());
         let active = test

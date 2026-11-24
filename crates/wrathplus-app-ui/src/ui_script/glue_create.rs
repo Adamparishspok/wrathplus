@@ -59,9 +59,12 @@ impl Plugin for StockCreatePlugin {
     }
 }
 
-/// Run condition: the stock glue hosts the create screen.
+/// Run condition: the stock glue hosts the create screen. Not under a launcher's own screens
+/// (`WRATHPLUS_LAB_SCREENS=1`), whose create drives the booth's look itself.
 pub(crate) fn stock_create_up(state: Option<Res<State<ClientState>>>) -> bool {
-    super::glue::stock_glue_active() && state.is_some_and(|s| *s.get() == ClientState::CharCreate)
+    super::glue::stock_glue_active()
+        && !super::glue::lab_screens()
+        && state.is_some_and(|s| *s.get() == ClientState::CharCreate)
 }
 
 /// The create in flight: the name sent, until its result.
