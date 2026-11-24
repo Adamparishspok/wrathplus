@@ -312,9 +312,9 @@ fn place_props(
             // (square, half-width = radius) is the "indoors" test of [`indoors`].
             // The forge's fire and a dim ceiling fill, in the smithy's own frame (tools/smithy_shell.py: forge at Blender (2.08, 2.7)).
             e.with_children(|c| {
-                c.spawn((PointLight { intensity: 120_000.0, color: Color::srgb(1.0, 0.55, 0.25), range: 14.0, shadows_enabled: false, ..default() },
-                    Transform::from_xyz(2.08, 1.6, -2.7)));
-                c.spawn((PointLight { intensity: 50_000.0, color: Color::srgb(1.0, 0.85, 0.65), range: 14.0, shadows_enabled: false, ..default() },
+                c.spawn((PointLight { intensity: 50_000.0, color: Color::srgb(1.0, 0.55, 0.25), range: 14.0, shadows_enabled: false, ..default() },
+                    Transform::from_xyz(1.68, 1.4, -2.5)));
+                c.spawn((PointLight { intensity: 30_000.0, color: Color::srgb(1.0, 0.85, 0.65), range: 14.0, shadows_enabled: false, ..default() },
                     Transform::from_xyz(0.0, 3.0, -0.4)));
             });
             e.insert(Building { half: p.radius, yaw: p.yaw }).insert(
