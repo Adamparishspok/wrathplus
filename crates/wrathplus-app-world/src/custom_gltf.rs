@@ -786,6 +786,9 @@ fn dress_units(
                 _ => continue,
             },
             // The catalog's base for the player's race and gender, else PLAYER_ENV.
+            // A race and gender the catalog marks `wow_model` keeps its M2 (WoW's skeleton, CharSections
+            // skin and equipment geosets): no glTF over it.
+            wrathplus_protocol::EntityKind::Player if attached && wow_model(&catalog, stores.get(unit).ok()) => continue,
             wrathplus_protocol::EntityKind::Player if attached => match (catalog_base(&catalog, stores.get(unit).ok()), &players) {
                 (Some(b), _) => (b, UNIT_SCALE),
                 (None, Some(p)) => (p.clone(), UNIT_SCALE),
@@ -1890,6 +1893,16 @@ fn catalog_base(
     let (cat, store) = (catalog.as_ref()?.0.as_ref()?, store?);
     let body = cat.body(store.0.unit_race()?, store.0.unit_gender()?)?;
     Some(format!("custom://{}", body.base.as_ref()?))
+}
+
+/// Whether the catalog draws this player's race and gender as its own M2 (`Body::wow_model`).
+fn wow_model(
+    catalog: &Option<Res<crate::hero_look::HeroCatalog>>,
+    store: Option<&crate::app_core::session::ObjectStore>,
+) -> bool {
+    let Some((cat, store)) = catalog.as_ref().and_then(|c| c.0.as_ref()).zip(store) else { return false };
+    let (Some(race), Some(gender)) = (store.0.unit_race(), store.0.unit_gender()) else { return false };
+    cat.race(race).and_then(|r| r.body(gender)).is_some_and(|b| b.wow_model)
 }
 
 /// A player follower wearing its race and gender's catalog base takes its look from the server:

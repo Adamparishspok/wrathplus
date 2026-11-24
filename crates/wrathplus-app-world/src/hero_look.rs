@@ -74,6 +74,10 @@ pub struct Body {
     /// The skin under the face options' layers, in the UV of the base glTF's `Face` material (its own face texture, as
     /// WoW's CharSections face rows sit on the skin texture). Missing file = the faces keep the glTF's face texture.
     pub face_base: Option<String>,
+    /// In the world the player keeps its M2 (our body on WoW's skeleton in the lab-models pack, textured by
+    /// CharSections and equipment like a stock character); `base` then only serves the character camp.
+    #[serde(default)]
+    pub wow_model: bool,
     #[serde(default)]
     pub limits: Limits,
     #[serde(default)]
