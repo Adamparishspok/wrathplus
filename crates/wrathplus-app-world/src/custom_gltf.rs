@@ -636,8 +636,10 @@ struct Follower {
     saddle: Option<(Entity, Quat)>,
     /// The hips joint a rider seats on a saddle.
     hips: Option<Entity>,
-    /// The draw/stow ceremony playing: its clip and the swap timer ([`spells::Ceremony`]).
-    cer: Option<spells::Ceremony>,
+    /// The draw/stow ceremony playing per arm (right, left): its clip and the swap timer ([`spells::Ceremony`]).
+    cer: [Option<spells::Ceremony>; 2],
+    /// The left shoulder's joints, which a right-arm ceremony clip leaves to the left arm's own ([`LEFT_ARM`]).
+    left_arm: Vec<AnimationTargetId>,
 }
 
 /// A glTF file's clips as one graph: each clip twice, a full-body node for the driver's base and
@@ -647,6 +649,9 @@ struct ClipGraph {
     full: std::collections::HashMap<String, AnimationNodeIndex>,
     upper: std::collections::HashMap<String, AnimationNodeIndex>,
     masked: bool,
+    /// The upper-body clips again, without the left arm's joints: a right-arm ceremony beside a left-arm one.
+    upper_nl: std::collections::HashMap<String, AnimationNodeIndex>,
+    left_masked: bool,
 }
 
 /// Per glTF file: its handle and, once it loads, its [`ClipGraph`].
@@ -722,7 +727,8 @@ fn dress_units(
                     twist: None,
                     saddle: None,
                     hips: None,
-                    cer: None,
+                    cer: [None, None],
+                    left_arm: Vec::new(),
                 },
                 SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(src))),
                 Transform::default(),
@@ -949,6 +955,11 @@ fn hide_spares_and_find_player(
         });
     if let Ok(mut f) = followers.get_mut(ready.entity) {
         f.lower = lower;
+        f.left_arm = joint("mixamorig:LeftShoulder")
+            .into_iter()
+            .flat_map(|sh| std::iter::once(sh).chain(children.iter_descendants(sh)))
+            .filter_map(|e| targets.get(e).ok().map(|t| *t.0))
+            .collect();
         f.twist = twist;
         f.saddle = saddle;
         f.hips = joint("mixamorig:Hips");
@@ -1004,6 +1015,10 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
         Some(49) => &[("RifleShoot", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)],
         Some(108 | 111 | 112) => &[("ThrowReady", true), ("Ready", true), ("Idle", true)],
         Some(107) => &[("ThrowAttack", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)],
+        Some(16) if alt => &[("AttackUnarmedB", false), ("AttackUnarmed", false), ("Attack2", false), ("Attack1", false)], // AttackUnarmed: Mixamo punches
+        Some(16) => &[("AttackUnarmed", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)],
+        Some(24) => &[("ShieldBlock", false), ("Idle", true)], // ShieldBlock: the defender's block reaction
+        Some(25) => &[("ReadyUnarmed", true), ("Ready", true), ("2H_Melee_Idle", true), ("Idle", true)],
         Some(18 | 19) if alt => ATTACK_2H_ALT, // Attack2H / Attack2HL: the greatsword's own swings
         Some(18 | 19) => ATTACK_2H,
         Some(16..=19 | 57..=59 | 85..=88 | 95) if alt => ATTACK_ALT,
@@ -1071,6 +1086,8 @@ fn stride(clip: &str, a: &crate::tuning::AnimTuning) -> Option<f32> {
 const OVER_WEIGHT: f32 = 9.0;
 /// The mask group of the joints below the spine (root, hips, legs): the overlay leaves them to the base.
 const LOWER: u32 = 0;
+/// The mask group of the left arm's joints (shoulder to fingertips).
+const LEFT_ARM: u32 = 1;
 
 /// A one-shot replays when the driver starts a new animation on the same id, once this far in.
 const REPLAY_AFTER: f32 = 0.25;
@@ -1146,12 +1163,14 @@ fn drive_clips(
             let root = anim.root;
             let mut full = std::collections::HashMap::new();
             let mut upper = std::collections::HashMap::new();
+            let mut upper_nl = std::collections::HashMap::new();
             for (n, h) in &g.named_animations {
                 full.insert(n.to_string(), anim.add_clip(h.clone(), 1.0, root));
                 upper.insert(n.to_string(), anim.add_clip_with_mask(h.clone(), 1 << LOWER, 1.0, root));
+                upper_nl.insert(n.to_string(), anim.add_clip_with_mask(h.clone(), 1 << LOWER | 1 << LEFT_ARM, 1.0, root));
             }
             info!("custom_gltf: {} clips loaded from {}", full.len(), f.src);
-            *graph = Some(ClipGraph { graph: graphs.add(anim), full, upper, masked: false });
+            *graph = Some(ClipGraph { graph: graphs.add(anim), full, upper, masked: false, upper_nl, left_masked: false });
         }
         let Some(cg) = graph.as_mut() else { continue };
         // The mask group needs the scene's joints, known once one follower of this file is ready.
@@ -1161,6 +1180,14 @@ fn drive_clips(
                     g.add_target_to_mask_group(t, LOWER);
                 }
                 cg.masked = true;
+            }
+        }
+        if !cg.left_masked && !f.left_arm.is_empty() {
+            if let Some(g) = graphs.get_mut(&cg.graph) {
+                for &t in &f.left_arm {
+                    g.add_target_to_mask_group(t, LEFT_ARM);
+                }
+                cg.left_masked = true;
             }
         }
         let (Some(pe), Ok((drv, store, mut motion, mount))) = (f.player, units.get(f.unit)) else {
@@ -1249,27 +1276,36 @@ fn drive_clips(
             f.over = want.map(|w| w.0);
         }
 
-        // Draw/stow ceremony: the driver's leg (Sheath 89 / HipSheath 90) plays as its Mixamo clip on the upper body.
-        match (drv.and_then(|d| d.sheath_leg()), f.cer.as_mut()) {
-            (Some((id, drawing)), None) => {
-                let c = spells::Ceremony::new(id, drawing);
-                if let Some(&node) = cg.upper.get(c.clip) {
-                    arm(&mut player, node, false, true);
-                    fade_to(&mut player, &mut f.fades, node, OVER_WEIGHT, anim.over_fade_in);
+        // Draw/stow ceremony: each arm's driver leg (Sheath 89 / HipSheath 90) plays as its Mixamo clip on the upper body; a
+        // shield's left-arm leg is its own clip (keys the left arm only), and the right arm's clip then leaves that arm alone.
+        let legs = drv.map_or([None, None], |d| d.sheath_legs());
+        let left_shield = legs[1].is_some_and(|l| spells::is_shield_leg(1, l.0, l.2));
+        for side in 0..2 {
+            let leg = legs[side];
+            let changed = matches!((leg, f.cer[side].as_ref()), (Some(l), Some(c)) if c.drawing != l.1);
+            if let Some(c) = f.cer[side].take_if(|_| leg.is_none() || changed) {
+                for set in [&cg.upper, &cg.upper_nl] {
+                    if let Some(&node) = set.get(c.clip) {
+                        fade_to(&mut player, &mut f.fades, node, 0.0, anim.base_fade);
+                    }
                 }
-                if clip_log() {
-                    info!("custom_gltf: ceremony {:?} {} (sheath anim {id})", f.unit, c.clip);
-                }
-                f.cer = Some(c);
             }
-            (Some(_), Some(c)) => c.advance(dt),
-            (None, Some(c)) => {
-                if let Some(&node) = cg.upper.get(c.clip) {
-                    fade_to(&mut player, &mut f.fades, node, 0.0, anim.base_fade);
+            match (leg, f.cer[side].as_mut()) {
+                (Some((id, drawing, slot)), None) => {
+                    let c = spells::Ceremony::new(id, drawing, spells::is_shield_leg(side, id, slot));
+                    let set = if side == 0 && left_shield { &cg.upper_nl } else { &cg.upper };
+                    if let Some(&node) = set.get(c.clip) {
+                        arm(&mut player, node, false, true);
+                        fade_to(&mut player, &mut f.fades, node, OVER_WEIGHT, anim.over_fade_in);
+                    }
+                    if clip_log() {
+                        info!("custom_gltf: ceremony {:?} {} (side {side}, sheath anim {id})", f.unit, c.clip);
+                    }
+                    f.cer[side] = Some(c);
                 }
-                f.cer = None;
+                (Some(_), Some(c)) => c.advance(dt),
+                _ => {}
             }
-            (None, None) => {}
         }
 
         // Gait rate: walk and run play at the unit's ground speed over the clip's own stride, as
@@ -1605,6 +1641,9 @@ struct Stowable {
 /// `bone` in gear.json), and only in sheath state 2 (`entities::equipment::resolve::placement`).
 const RANGED_SLOT: u8 = 17;
 
+/// `EQUIPMENT_SLOT_OFFHAND`: the shield or second weapon, which the left arm draws and stows.
+const OFFHAND_SLOT: u8 = 16;
+
 /// A ranged weapon part (slot 17): see [`show_ranged`].
 #[derive(Component)]
 struct RangedPart;
@@ -1648,7 +1687,8 @@ fn stow_gear(
             .map(|(hip, fit)| (if hip { st.hip } else { st.back }, fit));
         let stowed = sheathed(state, mounted);
         // Mid-ceremony the weapon changes hands at the clip's swap time, not when the state commits; mounting is instant.
-        let stowed = if mounted { stowed } else { f.cer.as_ref().map_or(stowed, |c| c.stowed_now(stowed)) };
+        let (own, other) = if of.slot == OFFHAND_SLOT { (1, 0) } else { (0, 1) };
+        let stowed = if mounted { stowed } else { f.cer[own].as_ref().or(f.cer[other].as_ref()).map_or(stowed, |c| c.stowed_now(stowed)) };
         let want = stowed && slot.is_some();
         if want == st.stowed && (!want || st.at == slot.map(|s| s.0)) {
             continue;

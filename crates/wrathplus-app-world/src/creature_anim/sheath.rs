@@ -53,6 +53,11 @@ impl SheathSwap {
         self.arms.iter().flatten().next().map(|a| (a.clip, a.drawing))
     }
 
+    /// Each arm's live leg as (clip id, drawing, held slot): a model without the M2 clips plays one clip per arm.
+    pub(super) fn legs(&self) -> [Option<(u16, bool, u8)>; 2] {
+        self.arms.each_ref().map(|a| a.as_ref().map(|a| (a.clip, a.drawing, a.slot)))
+    }
+
     /// The state one arm shows: its leg's side of the swap, or `cur` with no leg.
     fn arm_state(&self, arm: usize, cur: u8) -> u8 {
         match &self.arms[arm] {
@@ -429,6 +434,20 @@ mod tests {
         // and the shield waits for phase 2.
         assert_eq!(sheath_phase1(2, 1, &w), [Some(DRAW_HIP), Some(STOW_BACK)]);
         assert_eq!(sheath_phase2(ARM_LEFT, 2, 1, &w), Some(DRAW_BACK));
+    }
+
+    /// A shield and nothing in the mainhand: only the left arm has a leg, Sheath 89 (back), both ways.
+    #[test]
+    fn a_shield_alone_moves_only_the_left_arm() {
+        let w = Wielded {
+            main: None,
+            ranged: None,
+            main_sheath: 0,
+            ranged_sheath: 0,
+            ..warrior()
+        };
+        assert_eq!(sheath_phase1(0, 1, &w), [None, Some(DRAW_BACK)]);
+        assert_eq!(sheath_phase1(1, 0, &w), [None, Some(STOW_BACK)]);
     }
 
     #[test]

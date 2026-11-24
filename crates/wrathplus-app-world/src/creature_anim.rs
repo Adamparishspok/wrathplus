@@ -779,6 +779,11 @@ impl AnimDriver {
         self.sheath_swap.as_ref()?.leg()
     }
 
+    /// Both arms' legs for a model without the M2 clip: (Sheath 89 or HipSheath 90, drawing, held slot), right then left.
+    pub fn sheath_legs(&self) -> [Option<(u16, bool, u8)>; 2] {
+        self.sheath_swap.as_ref().map_or([None, None], |s| s.legs())
+    }
+
     /// A draw/stow ceremony is in flight: the toggle's debounce (`ToggleSheath` guards 11, 12).
     pub(crate) fn sheath_ceremony_active(&self) -> bool {
         self.sheath_swap.is_some()

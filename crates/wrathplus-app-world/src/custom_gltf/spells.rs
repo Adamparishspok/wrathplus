@@ -78,17 +78,29 @@ pub(crate) fn ceremony_clip(sheath_id: u16, drawing: bool) -> (&'static str, f32
     CEREMONY[i]
 }
 
+/// The left arm's shield clips (the right arm's Draw2H/Sheathe2H mirrored onto the left arm only by `tools/mirror_arm.py`):
+/// the hand on the shield at the grip frame (draw), the shield on the back (stow), in seconds.
+const SHIELD_CEREMONY: [(&str, f32); 2] = [("DrawShield", 0.27), ("SheatheShield", 0.40)];
+
+/// Whether a ceremony leg is the left hand's shield: the offhand slot's Sheath 89 (a back-stowed shield; a bow is slot 2).
+pub(crate) fn is_shield_leg(arm: usize, sheath_id: u16, slot: u8) -> bool {
+    arm == 1 && slot == 1 && sheath_id == 89
+}
+
 /// A draw or stow in flight on a follower.
 pub(crate) struct Ceremony {
     pub(crate) clip: &'static str,
+    pub(crate) drawing: bool,
+    /// A left-arm clip: it keys only the left arm, so the right arm's own clip can play with it.
+    pub(crate) shield: bool,
     swap_at: f32,
     t: f32,
 }
 
 impl Ceremony {
-    pub(crate) fn new(sheath_id: u16, drawing: bool) -> Self {
-        let (clip, swap_at) = ceremony_clip(sheath_id, drawing);
-        Self { clip, swap_at, t: 0.0 }
+    pub(crate) fn new(sheath_id: u16, drawing: bool, shield: bool) -> Self {
+        let (clip, swap_at) = if shield { SHIELD_CEREMONY[usize::from(!drawing)] } else { ceremony_clip(sheath_id, drawing) };
+        Self { clip, drawing, shield, swap_at, t: 0.0 }
     }
 
     pub(crate) fn advance(&mut self, dt: f32) {
@@ -126,6 +138,36 @@ mod tests {
     }
 
     #[test]
+    fn unarmed_ready_punches_and_shield_block_have_their_own_clips() {
+        use super::super::clip_for;
+        assert_eq!(clip_for(Some(25), false, false)[0], ("ReadyUnarmed", true));
+        assert_eq!(clip_for(Some(26), false, false)[0], ("Ready", true), "a 1H ready keeps its own");
+        assert_eq!(clip_for(Some(16), false, false)[0], ("AttackUnarmed", false));
+        assert_eq!(clip_for(Some(16), false, true)[0], ("AttackUnarmedB", false));
+        assert_eq!(clip_for(Some(17), false, false)[0], ("Attack1", false), "a sword swing is not a punch");
+        assert!(clip_for(Some(16), false, false).contains(&("Attack1", false)), "a file without punches swings");
+        assert_eq!(clip_for(Some(24), false, false)[0], ("ShieldBlock", false));
+        assert_eq!(clip_for(Some(24), false, false).last(), Some(&("Idle", true)));
+    }
+
+    #[test]
+    fn the_left_arm_plays_its_own_shield_ceremony() {
+        assert!(is_shield_leg(1, 89, 1));
+        assert!(!is_shield_leg(0, 89, 0), "the right arm's back draw is Draw2H");
+        assert!(!is_shield_leg(1, 89, 2), "a bow in the left hand is not a shield");
+        assert!(!is_shield_leg(1, 90, 1), "a hip-sheathed offhand is not a shield");
+        let d = Ceremony::new(89, true, true);
+        assert_eq!((d.clip, d.drawing, d.shield), ("DrawShield", true, true));
+        assert_eq!(Ceremony::new(89, false, true).clip, "SheatheShield");
+        assert_eq!(Ceremony::new(89, true, false).clip, "Draw2H");
+        // The shield leaves the back at the grip frame, and goes back on it at the stow's.
+        let mut c = Ceremony::new(89, true, true);
+        assert!(c.stowed_now(false), "committed drawn, hand not there yet: still on the back");
+        c.advance(0.3);
+        assert!(!c.stowed_now(false), "past the grip frame: in the hand");
+    }
+
+    #[test]
     fn ceremony_clip_by_sheath_id_and_direction() {
         assert_eq!(ceremony_clip(89, true).0, "Draw2H");
         assert_eq!(ceremony_clip(89, false).0, "Sheathe2H");
@@ -136,14 +178,14 @@ mod tests {
     #[test]
     fn the_weapon_changes_hands_at_the_swap_time() {
         // Draw: on the back until the hand is on the hilt, then in the hand.
-        let mut c = Ceremony::new(89, true);
+        let mut c = Ceremony::new(89, true, false);
         assert!(c.stowed_now(false), "committed state says drawn, the weapon is still on the back");
         c.advance(0.2);
         assert!(c.stowed_now(false));
         c.advance(0.1);
         assert!(!c.stowed_now(false), "past 0.27 s the weapon is in the hand");
         // Stow: in the hand until the blade is home, then on the back.
-        let mut c = Ceremony::new(89, false);
+        let mut c = Ceremony::new(89, false, false);
         assert!(!c.stowed_now(true), "committed state says stowed, the weapon is still in the hand");
         c.advance(0.5);
         assert!(c.stowed_now(true));
