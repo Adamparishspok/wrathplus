@@ -343,6 +343,29 @@ fn place_props(
     info!("custom_gltf: placed {} props on map {}", layout.props.len(), layout.map);
 }
 
+/// On an ambient doodad: its glTF's clip and a start offset in seconds, so neighbours are out of step.
+#[derive(Component)]
+struct AmbientClip(Handle<AnimationClip>, f32);
+
+fn loop_ambient_clip(
+    ready: On<SceneInstanceReady>,
+    clips: Query<&AmbientClip>,
+    children: Query<&Children>,
+    mut players: Query<&mut AnimationPlayer>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut commands: Commands,
+) {
+    let Ok(AmbientClip(clip, offset)) = clips.get(ready.entity) else { return };
+    let (graph, node) = AnimationGraph::from_clip(clip.clone());
+    let graph = graphs.add(graph);
+    for e in children.iter_descendants(ready.entity) {
+        if let Ok(mut player) = players.get_mut(e) {
+            player.play(node).repeat().seek_to(*offset);
+            commands.entity(e).insert(AnimationGraphHandle(graph.clone()));
+        }
+    }
+}
+
 /// The mover's sweeps read `Position`/`Rotation` off each collider entity, which only a body carries:
 /// give every mesh collider the hierarchy built its own static body.
 fn own_static_bodies(
