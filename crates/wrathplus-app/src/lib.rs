@@ -96,6 +96,7 @@ pub use wrathplus_app_world::pipe_warm;
 pub use wrathplus_app_world::player;
 pub use wrathplus_app_world::poi_marker;
 pub use wrathplus_app_world::portrait;
+pub use wrathplus_app_world::custom_gltf;
 pub use wrathplus_app_world::hero_look;
 pub use wrathplus_app_world::quest_markers;
 pub use wrathplus_app_world::raid_marks;
