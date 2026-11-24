@@ -404,6 +404,8 @@ pub struct LookState {
     held: Vec<Handle<Image>>,
     /// The composed face texture and what it was composed from (face byte, hair style byte, skin tint, hair tint).
     face_tex: Option<((u8, u8, [f32; 3], [f32; 3]), Handle<Image>)>,
+    /// The wait for the Face primitive was logged (once per root).
+    face_wait_logged: bool,
 }
 
 /// A part the look attached (hair glTF meshes, a feature's scene), by owner root.
@@ -435,7 +437,50 @@ impl Plugin for HeroLookPlugin {
         }
         app.insert_resource(HeroCatalog(catalog));
         app.add_systems(Update, apply_looks.in_set(LookSet));
-        app.add_systems(Update, blink_eyelids.after(LookSet));
+        app.add_systems(Update, (keep_faces, blink_eyelids).after(LookSet));
+    }
+}
+
+/// The Face primitive is never frustum-culled (a small skinned mesh's bind-pose bounds dropped it from some roots: a
+/// flat, faceless head), and the composed face texture stays on it: anything that replaces the material or its texture after
+/// [`apply_looks`] (a skin painter, a scene respawn) would leave the base skin there for good, as the look reads as applied.
+fn keep_faces(
+    mut commands: Commands,
+    unculled: Query<(), With<NoFrustumCulling>>,
+    roots: Query<(Entity, &LookState)>,
+    children: Query<&Children>,
+    mut faces: Query<(&GltfMaterialName, &mut MeshMaterial3d<StandardMaterial>), With<SkinnedMesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut private: ResMut<PrivateMats>,
+    mut log: Local<HashSet<Entity>>,
+) {
+    for (root, state) in &roots {
+        let Some((_, tex)) = &state.face_tex else { continue };
+        for e in children.iter_descendants(root) {
+            let Ok((n, mut m)) = faces.get_mut(e) else { continue };
+            if n.0 != "Face" {
+                continue;
+            }
+            let Some(mat) = materials.get(&m.0) else { continue };
+            if !unculled.contains(e) {
+                commands.entity(e).insert(NoFrustumCulling);
+            }
+            if mat.base_color_texture.as_ref() == Some(tex) {
+                continue;
+            }
+            if log.insert(e) {
+                warn!("hero_look: {root:?} Face primitive lost its composed texture, put back");
+            }
+            let mut fixed = mat.clone();
+            fixed.base_color_texture = Some(tex.clone());
+            if private.0.contains(&m.0.id()) {
+                let _ = materials.insert(m.0.id(), fixed);
+            } else {
+                let h = materials.add(fixed);
+                private.0.insert(h.id());
+                m.0 = h;
+            }
+        }
     }
 }
 
@@ -531,6 +576,15 @@ pub fn apply_looks(
             continue;
         }
         let mut waiting = false;
+        // A faces body's Face primitive is told apart by its `GltfMaterialName`, which can land a frame after the mesh:
+        // without it the primitive would be dressed as body (flat skin) and, the look being applied, never revisited.
+        if body.face_base.is_some() && face_meshes.is_empty() {
+            if !state.face_wait_logged {
+                info!("hero_look: {root:?} faces body: no Face primitive yet, waiting");
+                state.face_wait_logged = true;
+            }
+            waiting = true;
+        }
         for &e in &all {
             let Some(n) = node_of(e) else { continue };
             if !listed.contains(n.as_str()) {
