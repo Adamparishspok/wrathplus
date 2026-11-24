@@ -225,8 +225,9 @@ struct Building {
 struct CustomIndoors(bool);
 
 /// Sun and ambient left for our models indoors (a WMO room has no sun; its baked light is dim).
-const INDOOR_SUN: f32 = 0.2;
-const INDOOR_AMBIENT: f32 = 0.85;
+const INDOOR_SUN: f32 = 0.0;
+/// Indoors a WMO room has its own ambient, not the sun: a fixed warm ambient at the day level (k = 1), whatever the hour.
+const INDOOR_AMBIENT_COLOR: Color = Color::linear_rgb(1.0, 0.88, 0.7);
 
 fn indoors(
     player: Option<Res<Player>>,
@@ -309,6 +310,13 @@ fn place_props(
         if p.kind == "building" {
             // A walk-in glTF building: its floor, walls and roof are one trimesh, and its footprint
             // (square, half-width = radius) is the "indoors" test of [`indoors`].
+            // The forge's fire and a dim ceiling fill, in the smithy's own frame (tools/smithy_shell.py: forge at Blender (2.08, 2.7)).
+            e.with_children(|c| {
+                c.spawn((PointLight { intensity: 400_000.0, color: Color::srgb(1.0, 0.55, 0.25), range: 14.0, shadows_enabled: false, ..default() },
+                    Transform::from_xyz(2.08, 1.6, -2.7)));
+                c.spawn((PointLight { intensity: 180_000.0, color: Color::srgb(1.0, 0.85, 0.65), range: 14.0, shadows_enabled: false, ..default() },
+                    Transform::from_xyz(0.0, 3.0, -0.4)));
+            });
             e.insert(Building { half: p.radius, yaw: p.yaw }).insert(
                 avian3d::prelude::ColliderConstructorHierarchy::new(avian3d::prelude::ColliderConstructor::TrimeshFromMesh),
             )
@@ -621,8 +629,8 @@ fn sync_model_light(
             Transform::from_rotation(rot),
         ));
     }
-    let want = color(l.ambient, 1.0);
-    let brightness = LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0) * k * if inside.0 { INDOOR_AMBIENT } else { 1.0 };
+    let want = if inside.0 { INDOOR_AMBIENT_COLOR } else { color(l.ambient, 1.0) };
+    let brightness = LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0) * if inside.0 { 1.0 } else { k };
     if ambient.color != want || ambient.brightness != brightness {
         ambient.color = want;
         ambient.brightness = brightness;
