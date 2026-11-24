@@ -647,6 +647,11 @@ pub(super) fn sync_glue_scene(
             clear_pet(&mut commands, &mut scene);
             resize_target(&mut images, &booth.target, GLUE_SIZE, GLUE_SIZE);
         }
+        // A stage dropped before its token resolved still set the window's pillarbox: with no stage
+        // the square target must not keep it (its black output clear bars a stageless look).
+        if scene.viewport_aspect.is_some() {
+            scene.viewport_aspect = None;
+        }
         return;
     };
 
