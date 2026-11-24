@@ -1474,6 +1474,18 @@ struct GearPart {
     /// `"skin"` items: the same layer for the female body (its own UV layout); absent = `file`.
     #[serde(default)]
     female: Option<String>,
+    /// Per-body files by the body's `custom://` path (gear.json `bodies`): a skinned shell fitted to that body
+    /// (tools/make_shell.py SHELL_BODY); a body not listed wears `file`.
+    #[serde(default)]
+    bodies: std::collections::HashMap<String, String>,
+}
+
+impl GearPart {
+    /// The file this part loads on a body worn from `src` (with or without the `custom://` prefix).
+    fn file_for(&self, src: &str) -> &str {
+        let body = src.strip_prefix("custom://").unwrap_or(src);
+        self.bodies.get(body).map_or(self.file.as_str(), String::as_str)
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -1576,7 +1588,9 @@ fn sync_gear(
             worn.0.insert(slot, entry);
             let item = &gear.items[&entry];
             if item.kind.as_deref() == Some("skin") {
-                if let (Some(s), Some(part)) = (skins.as_mut(), item.parts.first()) {
+                // A body listed with "" has no layer of its own yet (its UV layout differs): it wears none.
+                let part = item.parts.first().filter(|p| !p.file_for(&f.src).is_empty());
+                if let (Some(s), Some(part)) = (skins.as_mut(), part) {
                     let male = assets.load(format!("custom://{}", part.file));
                     let female = part.female.as_ref().map_or_else(|| male.clone(), |f| assets.load(format!("custom://{f}")));
                     s.layers.insert(slot, (male, female));
@@ -1588,7 +1602,7 @@ fn sync_gear(
             let skip = usize::from(item.kind.as_deref() == Some("skin"));
             for part in item.parts.iter().skip(skip) {
                 let scene = SceneRoot(assets.load(
-                    GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", part.file)),
+                    GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", part.file_for(&f.src))),
                 ));
                 let of = GearPartOf { follower: fe, slot };
                 match &part.bone {
