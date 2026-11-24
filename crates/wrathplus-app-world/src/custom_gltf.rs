@@ -153,7 +153,8 @@ impl Plugin for CustomGltfPlugin {
             app.add_systems(Update, (place_props, cull_far_props, indoors).chain());
         }
         if dressing {
-            app.add_systems(Update, (dress_units, drive_clips).chain());
+            app.init_resource::<PaperDollWanted>();
+            app.add_systems(Update, (dress_units, sync_doll, drive_clips).chain());
             app.add_systems(Update, (hair_look, sync_looks.before(crate::hero_look::LookSet)).after(drive_clips));
             app.add_systems(
                 PostUpdate,
@@ -212,7 +213,6 @@ struct Prop {
 #[derive(Component)]
 struct PlacedProp;
 
-fn read_layout() -> Option<Layout> {
 /// A walk-in building's square footprint (half-width in yards, yaw about Y), centred on its origin.
 #[derive(Component)]
 struct Building {
@@ -249,6 +249,7 @@ fn indoors(
     }
 }
 
+fn read_layout() -> Option<Layout> {
     let path = std::env::var_os(PROPS_ENV)?;
     let parsed = std::fs::read(&path)
         .map_err(|e| e.to_string())
@@ -567,6 +568,7 @@ fn sync_model_light(
     mut shadow_suns: Query<&mut DirectionalLight, Without<ModelSun>>,
     mut own: Query<(Entity, &mut DirectionalLight, &mut Transform), With<ModelSun>>,
     mut last: Local<Option<bool>>,
+    inside: Res<CustomIndoors>,
 ) {
     let t = crate::tuning::WorldTuning::get(&tuning).model_light;
     if *last != Some(t.lit) {
@@ -591,7 +593,6 @@ fn sync_model_light(
         }
         return;
     };
-    inside: Res<CustomIndoors>,
     let color = |c: [f32; 3], k: f32| Color::linear_rgb(c[0] * k, c[1] * k, c[2] * k);
     let k = clamp_scale(l.ambient, l.diffuse, t.ambient_gain, t.sun_gain);
     let lux = SUN_UNITS * std::f32::consts::PI * LUX_PER_UNIT * t.sun_gain.max(0.0) * k * if inside.0 { INDOOR_SUN } else { 1.0 };
@@ -626,6 +627,62 @@ fn sync_model_light(
         ambient.color = want;
         ambient.brightness = brightness;
     }
+}
+
+/// Set while the Character window shows its paper doll: a second follower of the player's body, on its
+/// own, dressed from the player's gear and look, in the stand clip, weapons sheathed, facing a fixed
+/// way (WoW's `PlayerModel` is its own model, not the world's player).
+#[derive(Resource, Default)]
+pub struct PaperDollWanted(pub bool);
+
+/// On the paper doll's follower.
+#[derive(Component)]
+pub struct PaperDollBody;
+
+/// Keep one [`PaperDollBody`] beside the player's own follower while [`PaperDollWanted`], none otherwise.
+fn sync_doll(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    wanted: Res<PaperDollWanted>,
+    me: Query<Entity, With<crate::app_core::session::SelfPlayer>>,
+    followers: Query<(Entity, &Follower, Has<PaperDollBody>)>,
+) {
+    let Ok(me) = me.single() else { return };
+    let real = followers.iter().find(|(_, f, d)| !d && f.unit == me).map(|x| x.1);
+    for (e, f, doll) in &followers {
+        if doll && (!wanted.0 || real.is_none_or(|r| r.src != f.src)) {
+            commands.entity(e).despawn();
+        }
+    }
+    let Some(real) = real.filter(|_| wanted.0) else { return };
+    if followers.iter().any(|(_, f, d)| d && f.unit == me && f.src == real.src) {
+        return;
+    }
+    commands
+        .spawn((
+            CustomModel,
+            PaperDollBody,
+            Follower {
+                unit: me,
+                src: real.src.clone(),
+                k: real.k,
+                player: None,
+                base: None,
+                over: None,
+                fades: Vec::new(),
+                swing: false,
+                lower: Vec::new(),
+                twist: None,
+                saddle: None,
+                hips: None,
+                cer: [None, None],
+                left_arm: Vec::new(),
+            },
+            SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(real.src.clone()))),
+            Transform::default(),
+        ))
+        .observe(make_unlit)
+        .observe(hide_spares_and_find_player);
 }
 
 /// On a unit: it has a glTF follower, chosen for this display (a GM `.npc set model` changes it).
@@ -768,7 +825,7 @@ fn dress_units(
 #[allow(clippy::type_complexity)]
 fn follow_units(
     mut commands: Commands,
-    mut followers: Query<(Entity, &Follower, &mut Transform)>,
+    mut followers: Query<(Entity, &Follower, &mut Transform, Has<PaperDollBody>)>,
     units: Query<
         (
             &Transform,
@@ -791,7 +848,7 @@ fn follow_units(
     // Saddled mount followers by their mount unit, and the riders to seat on them once all are placed.
     let mut saddles = std::collections::HashMap::new();
     let mut riders = Vec::new();
-    for (e, f, mut tf) in &mut followers {
+    for (e, f, mut tf, doll) in &mut followers {
         let Ok((local, gt, parent, store, is_mount, height, mount_child)) = units.get(f.unit) else {
             commands.entity(e).despawn();
             continue;
@@ -805,6 +862,14 @@ fn follow_units(
         };
         let (mut scale, rot, mut at) = (world.scale, world.rotation, world.translation);
         let mut k = f.k;
+        if doll {
+            // Standing where the player stands, a fixed way round (the booth camera turns, not the body).
+            let k = k * if is_hero(&f.src) { anim.hero_scale } else { 1.0 };
+            *tf = Transform::from_translation(at)
+                .with_rotation(Quat::from_rotation_y(std::f32::consts::PI))
+                .with_scale(Vec3::splat(scale.x * k));
+            continue;
+        }
         if is_hero(&f.src) {
             k *= anim.hero_scale;
         }
@@ -848,7 +913,7 @@ fn follow_units(
         else {
             continue;
         };
-        if let Ok((_, _, mut tf)) = followers.get_mut(rider) {
+        if let Ok((_, _, mut tf, _)) = followers.get_mut(rider) {
             let base = tf.rotation;
             let k = tf.scale.x;
             *tf = crate::mount_seat::seat(&mount_tf, &saddle_tf, rest, hips_tf.translation, base, k, seat.hips_lift);
@@ -877,7 +942,7 @@ fn is_hero(src: &str) -> bool {
 /// the face stays on the aim. After the clips are applied, so it composes on this frame's pose:
 /// `local' = local · Quat(g⁻¹·Y, θ)`, `g` the joint's rotation in the follower's frame.
 fn twist_followers(
-    followers: Query<(Entity, &Follower)>,
+    followers: Query<(Entity, &Follower), Without<PaperDollBody>>,
     units: Query<(
         Option<&crate::app_core::anim::BodyTwist>,
         Option<&crate::app_core::session::ObjectStore>,
@@ -1161,7 +1226,7 @@ fn drive_clips(
     assets: Res<AssetServer>,
     gltfs: Res<Assets<bevy::gltf::Gltf>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    mut followers: Query<(&mut Follower, &Transform)>,
+    mut followers: Query<(&mut Follower, &Transform, Has<PaperDollBody>)>,
     units: Query<(
         Option<&crate::creature_anim::AnimDriver>,
         Option<&crate::app_core::session::ObjectStore>,
@@ -1173,7 +1238,7 @@ fn drive_clips(
 ) {
     let dt = time.delta_secs();
     let anim = crate::tuning::WorldTuning::get(&tuning).anim;
-    for (mut f, ftf) in &mut followers {
+    for (mut f, ftf, doll) in &mut followers {
         let f = &mut *f;
         let (gltf, graph) = clips
             .0
@@ -1216,6 +1281,11 @@ fn drive_clips(
         let (Some(pe), Ok((drv, store, mut motion, mount))) = (f.player, units.get(f.unit)) else {
             continue;
         };
+        // The paper doll only stands: none of the player's movement, combat, death or mount reaches it.
+        let (drv, store, mount) = if doll { (None, None, None) } else { (drv, store, mount) };
+        if doll {
+            motion = None;
+        }
         let Ok(mut player) = players.get_mut(pe) else {
             continue;
         };
@@ -1393,6 +1463,9 @@ struct GearPart {
     file: String,
     /// Joint name for a rigid part; absent for a skinned one.
     bone: Option<String>,
+    /// `"skin"` items: the same layer for the female body (its own UV layout); absent = `file`.
+    #[serde(default)]
+    female: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1408,7 +1481,9 @@ struct Worn(std::collections::HashMap<u8, u32>);
 /// and the follower's own body material once painted (other players in the same file keep theirs).
 #[derive(Component, Default)]
 struct Skins {
-    layers: std::collections::BTreeMap<u8, Handle<Image>>,
+    /// Per slot: the layer for the male body and for the female one.
+    layers: std::collections::BTreeMap<u8, (Handle<Image>, Handle<Image>)>,
+    gender: u8,
     dirty: bool,
     base: Option<Handle<Image>>,
     mat: Option<Handle<StandardMaterial>>,
@@ -1494,13 +1569,16 @@ fn sync_gear(
             let item = &gear.items[&entry];
             if item.kind.as_deref() == Some("skin") {
                 if let (Some(s), Some(part)) = (skins.as_mut(), item.parts.first()) {
-                    s.layers.insert(slot, assets.load(format!("custom://{}", part.file)));
+                    let male = assets.load(format!("custom://{}", part.file));
+                    let female = part.female.as_ref().map_or_else(|| male.clone(), |f| assets.load(format!("custom://{f}")));
+                    s.layers.insert(slot, (male, female));
                     s.dirty = true;
                 }
                 info!("custom_gltf: {:?} wears skin {entry} in slot {slot}", f.unit);
-                continue;
             }
-            for part in &item.parts {
+            // A skin item's first part is its layer; any further part is a skinned mesh (a robe's skirt).
+            let skip = usize::from(item.kind.as_deref() == Some("skin"));
+            for part in item.parts.iter().skip(skip) {
                 let scene = SceneRoot(assets.load(
                     GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", part.file)),
                 ));
@@ -1679,12 +1757,12 @@ fn ranged_shown(sheath_state: Option<u8>) -> bool {
 /// Show each [`RangedPart`] only while its unit has the ranged sheath drawn.
 fn show_ranged(
     mut parts: Query<(&GearPartOf, &mut Visibility), With<RangedPart>>,
-    followers: Query<&Follower>,
+    followers: Query<(&Follower, Has<PaperDollBody>)>,
     units: Query<Option<&crate::creature_anim::AnimDriver>>,
 ) {
     for (of, mut vis) in &mut parts {
-        let Ok(f) = followers.get(of.follower) else { continue };
-        let drawn = units.get(f.unit).ok().flatten().is_some_and(|d| ranged_shown(d.sheath_state()));
+        let Ok((f, doll)) = followers.get(of.follower) else { continue };
+        let drawn = !doll && units.get(f.unit).ok().flatten().is_some_and(|d| ranged_shown(d.sheath_state()));
         let want = if drawn { Visibility::Inherited } else { Visibility::Hidden };
         if *vis != want {
             *vis = want;
@@ -1696,13 +1774,15 @@ fn show_ranged(
 fn stow_gear(
     mut commands: Commands,
     mut parts: Query<(Entity, &GearPartOf, &mut Stowable, &mut Transform)>,
-    followers: Query<&Follower>,
+    followers: Query<(&Follower, Has<PaperDollBody>)>,
     units: Query<(Option<&crate::creature_anim::AnimDriver>, Option<&crate::app_core::session::ObjectStore>)>,
     items: Res<crate::items::Items>,
 ) {
     for (e, of, mut st, mut tf) in &mut parts {
-        let Ok(f) = followers.get(of.follower) else { continue };
+        let Ok((f, doll)) = followers.get(of.follower) else { continue };
         let Ok((drv, store)) = units.get(f.unit) else { continue };
+        // The doll's weapons are always sheathed, on foot.
+        let (drv, store) = if doll { (None, None) } else { (drv, store) };
         let state = drv.and_then(|d| d.sheath_state()).unwrap_or(0);
         let mounted = store.is_some_and(|s| s.0.unit_mount_display_id() != 0);
         let sheath = items.template_cached(st.entry).map(|i| i.sheath as u8);
@@ -1833,7 +1913,7 @@ fn sync_looks(
 /// alpha-over, into the follower's own material.
 #[allow(clippy::type_complexity)]
 fn paint_skins(
-    mut followers: Query<(Entity, &Follower, &mut Skins)>,
+    mut followers: Query<(Entity, &Follower, &mut Skins, Option<&crate::hero_look::HeroLook>)>,
     children: Query<&Children>,
     mut bodies: Query<
         &mut MeshMaterial3d<StandardMaterial>,
@@ -1847,8 +1927,14 @@ fn paint_skins(
 ) {
     // The hair mesh has its own material; skins paint the body's.
     let in_hair = |e: Entity| parents.get(e).is_ok_and(|p| names.get(p.parent()).is_ok_and(|n| n.as_str() == HAIR));
-    for (fe, f, mut s) in &mut followers {
-        if !s.dirty || f.player.is_none() || s.layers.values().any(|h| images.get(h).is_none()) {
+    for (fe, f, mut s, look) in &mut followers {
+        let gender = look.map_or(0, |l| l.gender);
+        if gender != s.gender {
+            s.gender = gender;
+            s.dirty = true;
+        }
+        let pick = |h: &(Handle<Image>, Handle<Image>)| if gender == 1 { h.1.clone() } else { h.0.clone() };
+        if !s.dirty || f.player.is_none() || s.layers.values().any(|h| images.get(&pick(h)).is_none()) {
             continue;
         }
         let body: Vec<Entity> =
@@ -1874,7 +1960,13 @@ fn paint_skins(
         let tex = if s.layers.is_empty() {
             Some(base)
         } else {
-            composite(&mut images, &base, s.layers.values())
+            let picked: Vec<Handle<Image>> = s.layers.values().map(pick).collect();
+            // The body material multiplies the texture by the skin tint: divide it out of the clothes.
+            let t = s.mat.as_ref().and_then(|h| materials.get(h)).map_or([1.0; 3], |m| {
+                let c = m.base_color.to_linear();
+                [c.red, c.green, c.blue]
+            });
+            composite_tinted(&mut images, &base, picked.iter(), t)
         };
         if let (Some(tex), Some(m)) = (tex, s.mat.as_ref().and_then(|h| materials.get_mut(h))) {
             m.base_color_texture = Some(tex);
@@ -1888,6 +1980,17 @@ pub(crate) fn composite<'a>(
     images: &mut Assets<Image>,
     base: &Handle<Image>,
     layers: impl Iterator<Item = &'a Handle<Image>>,
+) -> Option<Handle<Image>> {
+    composite_tinted(images, base, layers, [1.0; 3])
+}
+
+/// [`composite`] with each layer's colour divided by `tint` (the material multiplies the whole texture
+/// by it, so clothes keep their own colours on dark skins; clamped at white).
+pub fn composite_tinted<'a>(
+    images: &mut Assets<Image>,
+    base: &Handle<Image>,
+    layers: impl Iterator<Item = &'a Handle<Image>>,
+    tint: [f32; 3],
 ) -> Option<Handle<Image>> {
     let mut out = images.get(base)?.clone();
     let (w, h) = (out.width() as usize, out.height() as usize);
@@ -1913,7 +2016,8 @@ pub(crate) fn composite<'a>(
                 }
                 let d = (y * w + x) * 4;
                 for c in 0..3 {
-                    px[d + c] = ((ld[s + c] as u32 * a + px[d + c] as u32 * (255 - a) + 127) / 255) as u8;
+                    let lc = (ld[s + c] as f32 / tint[c].max(0.05)).min(255.0) as u32;
+                    px[d + c] = ((lc * a + px[d + c] as u32 * (255 - a) + 127) / 255) as u8;
                 }
             }
         }
@@ -1990,6 +2094,13 @@ mod tests {
     #[test]
     fn sprint_plays_run_so_a_charge_runs() {
         assert_eq!(clip_for(Some(143), false, false)[0].0, "Run");
+    }
+
+    #[test]
+    fn ranged_weapon_shows_only_in_sheath_state_2() {
+        use super::ranged_shown;
+        assert!(ranged_shown(Some(2)));
+        assert!(!ranged_shown(Some(0)) && !ranged_shown(Some(1)) && !ranged_shown(None));
     }
 
     #[test]
