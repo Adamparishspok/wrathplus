@@ -128,6 +128,10 @@ pub struct Choice {
     pub shade: Option<String>,
     pub paint: Option<String>,
     pub brows: Option<String>,
+    /// Hair style: the scalp under its geoset, WoW's hair-coloured scalp texture layer (`ScalpUpper` / `ScalpLower`)
+    /// on the face texture, composed last: grey strand luminance in R with A, coloured by the hair colour. A style
+    /// whose mesh leaves the scalp bare (ponytails: only the tail is a mesh) names one.
+    pub scalp: Option<String>,
     /// A feature that takes the hair colour (facial hair: WoW tints it like the hair).
     #[serde(default)]
     pub tint_hair: bool,
@@ -254,7 +258,7 @@ impl Catalog {
                             log.push(format!("{} {gender} {} {i} {:?}: texture {t} is missing, dropped", race.name, kind.label(), c.name));
                         }
                         let missing =
-                            [&c.layer, &c.file, &c.shade, &c.paint, &c.brows].into_iter().flatten().find(|f| !exists(f.as_str())).cloned();
+                            [&c.layer, &c.file, &c.shade, &c.paint, &c.brows, &c.scalp].into_iter().flatten().find(|f| !exists(f.as_str())).cloned();
                         c.unavailable = if i >= max {
                             Some(format!("index {i} is past the server limit {max}"))
                         } else {
@@ -398,8 +402,8 @@ pub struct LookState {
     lid_base: Option<Color>,
     /// Strong handles to the look's textures: a load whose last handle drops is cancelled.
     held: Vec<Handle<Image>>,
-    /// The composed face texture and what it was composed from (face byte, skin tint, hair tint).
-    face_tex: Option<((u8, [f32; 3], [f32; 3]), Handle<Image>)>,
+    /// The composed face texture and what it was composed from (face byte, hair style byte, skin tint, hair tint).
+    face_tex: Option<((u8, u8, [f32; 3], [f32; 3]), Handle<Image>)>,
 }
 
 /// A part the look attached (hair glTF meshes, a feature's scene), by owner root.
@@ -587,7 +591,7 @@ pub fn apply_looks(
         let hair_tint = look.hair_tint.or(color.and_then(|c| c.tint)).unwrap_or([1.0; 3]);
         let face_files: Vec<Option<&String>> = match (&body.face_base, face) {
             (Some(fb), Some(c)) if c.shade.is_some() || c.paint.is_some() || c.brows.is_some() => {
-                vec![Some(fb), c.shade.as_ref(), c.paint.as_ref(), c.brows.as_ref()]
+                vec![Some(fb), c.shade.as_ref(), c.paint.as_ref(), c.brows.as_ref(), hair.and_then(|h| h.scalp.as_ref())]
             }
             _ => Vec::new(),
         };
@@ -596,7 +600,7 @@ pub fn apply_looks(
         let face_tex = if face_layers.is_empty() {
             None
         } else {
-            let key = (body.valid(Kind::Face, look.bytes.face), tint, hair_tint);
+            let key = (body.valid(Kind::Face, look.bytes.face), body.valid(Kind::HairStyle, look.bytes.hair_style), tint, hair_tint);
             match &state.face_tex {
                 Some((k, h)) if *k == key => Some(h.clone()),
                 _ => match compose_face_image(&images, &face_layers) {
@@ -780,10 +784,14 @@ fn srgb(c: f32) -> f32 {
 }
 
 /// A face option on the body's face skin, WoW's CharSections order (tools/face_variants.py `composite`, its preview):
-/// `base` x skin tint, then `shade` mod2x (A blends), `paint` over (A), `brows` grey strands (R) in the hair colour (A).
+/// Brow and stubble strands' lift, see [`compose_face`].
+const BROW_GAIN: f32 = 1.5;
+
+/// `base` x skin tint, then `shade` mod2x (A blends), `paint` over (A), `brows` grey strands (R) in the hair colour (A),
+/// then the hair style's `scalp` the same way (the hair-coloured scalp under its geoset).
 /// The tints multiply gamma-space texels, as the body and hair meshes are tinted (`make_unlit`); the blends run in
 /// linear light. RGBA8 sRGB in, RGBA8 gamma-space bytes out; every layer the base's size (a missing one is `None`).
-pub fn compose_face(base: &[u8], shade: Option<&[u8]>, paint: Option<&[u8]>, brows: Option<&[u8]>, skin: [f32; 3], hair: [f32; 3]) -> Vec<u8> {
+pub fn compose_face(base: &[u8], shade: Option<&[u8]>, paint: Option<&[u8]>, brows: Option<&[u8]>, scalp: Option<&[u8]>, skin: [f32; 3], hair: [f32; 3]) -> Vec<u8> {
     let lut: Vec<f32> = (0..256).map(|i| lin(i as f32 / 255.0)).collect();
     let half = lin(0.5);
     let mut out = vec![255u8; base.len()];
@@ -804,8 +812,11 @@ pub fn compose_face(base: &[u8], shade: Option<&[u8]>, paint: Option<&[u8]>, bro
                 c[k] += (lut[p[i + k] as usize] - c[k]) * a;
             }
         }
-        if let Some(h) = brows {
-            let (a, l) = (h[i + 3] as f32 / 255.0, h[i] as f32 / 255.0);
+        // The painted strands are dim (mean luma ~0.5 against the hair meshes' 0.8: tools/hair_grey.py), and a tint is a
+        // multiply, so a low-blue blonde on them reads olive: lift them to the meshes' level, as hair of the same colour.
+        for (layer, gain) in [(brows, BROW_GAIN), (scalp, 1.0)] {
+            let Some(h) = layer else { continue };
+            let (a, l) = (h[i + 3] as f32 / 255.0, (h[i] as f32 / 255.0 * gain).min(1.0));
             for k in 0..3 {
                 c[k] += (lin(hair[k] * l) - c[k]) * a;
             }
@@ -834,10 +845,10 @@ fn compose_face_image(images: &Assets<Image>, layers: &[Option<Handle<Image>>]) 
         }
         d
     };
-    let (b, s, p, h) = (px(0)?, px(1), px(2), px(3));
+    let (b, s, p, h, sc) = (px(0)?, px(1), px(2), px(3), px(4));
     Some(move |skin: [f32; 3], hair: [f32; 3]| {
         let mut out = base;
-        out.data = Some(compose_face(&b, s.as_deref(), p.as_deref(), h.as_deref(), skin, hair));
+        out.data = Some(compose_face(&b, s.as_deref(), p.as_deref(), h.as_deref(), sc.as_deref(), skin, hair));
         // The world is gamma-space (see `make_unlit`).
         out.texture_descriptor.format = TextureFormat::Rgba8Unorm;
         out
@@ -1098,15 +1109,21 @@ mod tests {
         let px = |r: u8, g: u8, b: u8, a: u8| vec![r, g, b, a];
         let base = px(200, 150, 100, 255);
         // No layers: the base times the skin tint in gamma space (as the body is tinted).
-        assert_eq!(compose_face(&base, None, None, None, [0.5, 1.0, 1.0], [1.0; 3])[..3], [100, 150, 100]);
+        assert_eq!(compose_face(&base, None, None, None, None, [0.5, 1.0, 1.0], [1.0; 3])[..3], [100, 150, 100]);
         // Shade 0.5 grey is neutral; a dark shade darkens; alpha 0 leaves the skin alone.
-        let neutral = compose_face(&base, Some(&px(128, 128, 128, 255)), None, None, [1.0; 3], [1.0; 3]);
+        let neutral = compose_face(&base, Some(&px(128, 128, 128, 255)), None, None, None, [1.0; 3], [1.0; 3]);
         assert!(neutral[..3].iter().zip(&base).all(|(a, b)| a.abs_diff(*b) <= 1), "{neutral:?}");
-        assert!(compose_face(&base, Some(&px(64, 64, 64, 255)), None, None, [1.0; 3], [1.0; 3])[0] < 150);
-        assert_eq!(compose_face(&base, Some(&px(0, 0, 0, 0)), None, None, [1.0; 3], [1.0; 3]), base);
+        assert!(compose_face(&base, Some(&px(64, 64, 64, 255)), None, None, None, [1.0; 3], [1.0; 3])[0] < 150);
+        assert_eq!(compose_face(&base, Some(&px(0, 0, 0, 0)), None, None, None, [1.0; 3], [1.0; 3]), base);
         // Paint replaces (the eyes are not skin-tinted); brows take the hair colour times their grey, like hair meshes.
-        assert_eq!(compose_face(&base, None, Some(&px(10, 20, 250, 255)), None, [0.3; 3], [1.0; 3])[..3], [10, 20, 250]);
-        assert_eq!(compose_face(&base, None, None, Some(&px(255, 255, 255, 255)), [1.0; 3], [0.2, 0.4, 0.6])[..3], [51, 102, 153]);
+        assert_eq!(compose_face(&base, None, Some(&px(10, 20, 250, 255)), None, None, [0.3; 3], [1.0; 3])[..3], [10, 20, 250]);
+        assert_eq!(compose_face(&base, None, None, Some(&px(255, 255, 255, 255)), None, [1.0; 3], [0.2, 0.4, 0.6])[..3], [51, 102, 153]);
+        // The strands' lift: a mid grey brow reads 1.5x brighter (blonde stays golden, not olive), capped at white.
+        assert_eq!(compose_face(&base, None, None, Some(&px(128, 128, 128, 255)), None, [1.0; 3], [0.2, 0.4, 0.6])[..3], [38, 77, 115]);
+        // The scalp goes over the brows and everything else, in the hair colour, unlifted; alpha 0 leaves them.
+        let both = compose_face(&base, None, None, Some(&px(255, 255, 255, 255)), Some(&px(128, 128, 128, 255)), [1.0; 3], [0.2, 0.4, 0.6]);
+        assert_eq!(both[..3], [26, 51, 77]);
+        assert_eq!(compose_face(&base, None, None, None, Some(&px(255, 255, 255, 0)), [1.0; 3], [0.2, 0.4, 0.6]), base);
     }
 
     #[test]
