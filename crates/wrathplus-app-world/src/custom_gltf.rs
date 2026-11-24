@@ -871,7 +871,8 @@ fn follow_units(
         let (mut scale, rot, mut at) = (world.scale, world.rotation, world.translation);
         let mut k = f.k;
         if doll {
-            // Standing where the player stands, a fixed way round (the booth camera turns, not the body).
+            // Alone high above the world (the booth camera sees only its layer), so the player's
+            // running never moves it under the camera; a fixed way round (the camera turns, not the body).
             let k = k * if is_hero(&f.src) { anim.hero_scale } else { 1.0 };
             *tf = Transform::from_translation(Vec3::new(0.0, 3000.0, 0.0))
                 .with_rotation(Quat::from_rotation_y(std::f32::consts::PI))
