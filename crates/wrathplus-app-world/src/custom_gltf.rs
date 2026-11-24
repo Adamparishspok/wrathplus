@@ -865,7 +865,7 @@ fn follow_units(
         if doll {
             // Standing where the player stands, a fixed way round (the booth camera turns, not the body).
             let k = k * if is_hero(&f.src) { anim.hero_scale } else { 1.0 };
-            *tf = Transform::from_translation(at)
+            *tf = Transform::from_translation(Vec3::new(0.0, 3000.0, 0.0))
                 .with_rotation(Quat::from_rotation_y(std::f32::consts::PI))
                 .with_scale(Vec3::splat(scale.x * k));
             continue;
