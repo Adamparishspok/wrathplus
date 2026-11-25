@@ -20,6 +20,9 @@ const CHAR_HAIR_GEOSETS: &str = "DBFilesClient\\CharHairGeosets.dbc";
 const CHAR_FACIAL_HAIR_STYLES: &str = "DBFilesClient\\CharacterFacialHairStyles.dbc";
 const CHAR_SECTIONS: &str = "DBFilesClient\\CharSections.dbc";
 
+/// The race order a missing start outfit copies from (mmo-bevy-lab `server/sql/026_lab_start_outfits.sql`).
+const OUTFIT_RACE_ORDER: [u8; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 10, 11];
+
 // CharSections `SectionType` values the dial ranges read (hair is 3 at `0x4784c0`).
 const SECTION_SKIN: u8 = 0;
 const SECTION_FACE: u8 = 1;
@@ -124,10 +127,13 @@ impl CharCreateCatalog {
         self.ranges.get(&(race, sex)).copied()
     }
 
-    /// The worn level-1 gear the create preview dresses a (race, class, sex) in.
+    /// The worn level-1 gear the create preview dresses a (race, class, sex) in. A pair the DBC has
+    /// no row for (a server-unlocked race/class) wears the same class and sex kit of the first race
+    /// in [`OUTFIT_RACE_ORDER`] that has one, the rule the server's own copy rows follow.
     pub fn start_outfit(&self, race: u8, class: u8, sex: u8) -> &[StartOutfitItem] {
-        self.start_outfits
-            .get(&(race, class, sex))
+        std::iter::once(race)
+            .chain(OUTFIT_RACE_ORDER)
+            .find_map(|r| self.start_outfits.get(&(r, class, sex)))
             .map_or(&[], Vec::as_slice)
     }
 

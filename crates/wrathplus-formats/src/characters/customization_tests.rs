@@ -62,3 +62,25 @@ fn chr_races_reads_the_12340_file_strings_names_and_tokens() {
     assert_eq!(c.facial_hair_customization(1, 1), Some("PIERCINGS"));
     assert_eq!(c.facial_hair_customization(1, 0), Some("NORMAL"));
 }
+
+#[test]
+fn start_outfit_copies_a_missing_pair_from_the_first_race_with_one() {
+    let item = |display_id| StartOutfitItem { display_id, inv_type: 5 };
+    let c = CharCreateCatalog {
+        displays: HashMap::new(),
+        files: HashMap::new(),
+        custom_tokens: HashMap::new(),
+        names: HashMap::new(),
+        combos: HashSet::new(),
+        ranges: HashMap::new(),
+        start_outfits: HashMap::from([
+            ((1, 2, 0), vec![item(10)]),
+            ((10, 2, 0), vec![item(20)]),
+            ((3, 6, 1), vec![item(30)]),
+        ]),
+    };
+    assert_eq!(c.start_outfit(10, 2, 0), [item(20)], "an own row wins");
+    assert_eq!(c.start_outfit(2, 2, 0), [item(10)], "Orc paladin copies Human's");
+    assert_eq!(c.start_outfit(8, 6, 1), [item(30)], "first race in order with the kit");
+    assert!(c.start_outfit(8, 6, 0).is_empty(), "no race has it");
+}
