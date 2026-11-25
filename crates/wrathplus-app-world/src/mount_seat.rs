@@ -52,9 +52,25 @@ pub(crate) fn seat(
     }
 }
 
+/// An M2 rider's seat anchor translation, in its parent joint's frame (`joint`, that joint in world),
+/// that puts the anchor's origin on `saddle` (world).
+pub(crate) fn m2_seat(joint: &Transform, saddle: Vec3) -> Vec3 {
+    joint.compute_affine().inverse().transform_point3(saddle)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m2_anchor_lands_on_the_saddle() {
+        let joint = Transform::from_xyz(3.0, 1.5, -2.0)
+            .with_rotation(Quat::from_rotation_y(1.1) * Quat::from_rotation_x(0.2))
+            .with_scale(Vec3::splat(0.6));
+        let saddle = Vec3::new(3.4, 2.1, -1.7);
+        let local = m2_seat(&joint, saddle);
+        assert!((joint.transform_point(local) - saddle).length() < 1e-4);
+    }
 
     #[test]
     fn hips_land_on_the_saddle() {

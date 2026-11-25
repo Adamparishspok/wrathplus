@@ -163,6 +163,14 @@ impl Plugin for CustomGltfPlugin {
                     .after(bevy::app::AnimationSystems)
                     .before(bevy::transform::TransformSystems::Propagate),
             );
+            app.add_systems(
+                PostUpdate,
+                // After the mount M2's attachment joint takes this frame's pose (its anchor's local).
+                seat_m2_riders
+                    .after(follow_units)
+                    .after(wrathplus_world::rig_anim::compose_rig_models)
+                    .before(bevy::transform::TransformSystems::Propagate),
+            );
             if std::env::var_os(GEAR_ENV).is_some() {
                 app.add_systems(
                     Update,
@@ -928,6 +936,50 @@ fn follow_units(
             let base = tf.rotation;
             let k = tf.scale.x;
             *tf = crate::mount_seat::seat(&mount_tf, &saddle_tf, rest, hips_tf.translation, base, k, seat.hips_lift);
+        }
+    }
+}
+
+/// An M2 rider (no follower: a `wow_model` race and gender) on a saddled glTF mount. Its rig's frame
+/// is the seat anchor under the hidden mount M2's attachment-0 joint, so it would sit where that M2's
+/// saddle is, not ours. Move the anchor so the rider's origin, where WoW's Mount pose seats the hips,
+/// lands on the glTF mount's Saddle joint; the anchor keeps its rotation and scale.
+#[allow(clippy::type_complexity)]
+fn seat_m2_riders(
+    followers: Query<(&Follower, &Transform, Entity)>,
+    riders: Query<(Entity, &crate::entities::mount::MountChild, &wrathplus_world::rig_anim::RigPose), Without<Follower>>,
+    mut tfs: ParamSet<(
+        Query<(&Transform, Option<&ChildOf>), Without<Follower>>,
+        Query<&mut Transform, Without<Follower>>,
+    )>,
+) {
+    let mut seats = Vec::new();
+    {
+        let joints = tfs.p0();
+        let get = |e| joints.get(e).ok().map(|(t, p)| (*t, p.map(ChildOf::parent)));
+        for (rider, mount, rig) in &riders {
+            let anchor = rig.joints_root;
+            if anchor == rider || followers.iter().any(|(f, ..)| f.unit == rider) {
+                continue;
+            }
+            let Some((f, ftf, fe)) = followers.iter().find(|(f, ..)| f.unit == mount.0 && f.saddle.is_some()) else {
+                continue;
+            };
+            let Some((saddle, _)) = f.saddle else { continue };
+            let Some(parent) = joints.get(anchor).ok().and_then(|(_, p)| p.map(ChildOf::parent)) else { continue };
+            let (Some(s), Some(j), Ok((unit, _))) =
+                (crate::mount_seat::in_root(saddle, fe, get), crate::mount_seat::in_root(parent, rider, get), joints.get(rider))
+            else {
+                continue;
+            };
+            let at = crate::mount_seat::m2_seat(&unit.mul_transform(j), ftf.transform_point(s.translation));
+            seats.push((anchor, at));
+        }
+    }
+    let mut anchors = tfs.p1();
+    for (anchor, at) in seats {
+        if let Ok(mut tf) = anchors.get_mut(anchor) {
+            tf.translation = at;
         }
     }
 }
