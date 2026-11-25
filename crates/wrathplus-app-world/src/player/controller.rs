@@ -630,7 +630,10 @@ pub(super) fn control(
         // plays MountSpecial (94) locally, then sends `CMSG_MOUNTSPECIAL_ANIM`; moving jumps;
         // turning in place eats the press. Airborne, the press falls through and the mover drops
         // it (the reference's ground-clearance test `0x605650`; the airborne arc stands in).
-        if want_jump && !moving && !swimming && player.airborne_since.is_none() {
+        // A rider with CAN_FLY (a flying mount in a flyable area) keeps the press: it jumps, and the
+        // ascend key held in the air takes off (`super::flight`), so a standing Space launches the flier
+        // (labelled inference: the flourish gate of `0x60dea0` was traced for ground mounts only).
+        if want_jump && !moving && !swimming && !player.modes.can_fly && player.airborne_since.is_none() {
             if let Ok((e, .., store, _, _, _, _, _)) = body.single() {
                 if store.is_some_and(|s| s.0.unit_mount_display_id() != 0) {
                     want_jump = false;

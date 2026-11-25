@@ -868,6 +868,8 @@ fn follow_units(
         Without<Follower>,
     >,
     joints: Query<(&Transform, Option<&ChildOf>), Without<Follower>>,
+    rigs: Query<&wrathplus_world::rig_anim::RigPose>,
+    globals: Query<&GlobalTransform>,
     tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
     let (seat, anim) = {
@@ -942,7 +944,22 @@ fn follow_units(
     // Riders on a saddled mount: hips on the Saddle joint, this frame's pose of both (after the clips).
     let get = |e| joints.get(e).ok().map(|(t, p)| (*t, p.map(ChildOf::parent)));
     for (rider, mount, hips) in riders {
-        let Some(&(mount_tf, mount_e, (saddle, rest))) = saddles.get(&mount) else { continue };
+        let Some(&(mount_tf, mount_e, (saddle, rest))) = saddles.get(&mount) else {
+            // A stock M2 mount (a flying mount has no glTF): the rider's hips go on the mount's
+            // attachment-0 seat anchor, which the hidden M2 rig is rooted on (`0x60ce70`), so the
+            // rider follows the mount's wing beats instead of a fixed height.
+            let Ok((_, f, _, _)) = followers.get(rider) else { continue };
+            let Some(anchor) = rigs.get(f.unit).ok().map(|r| r.joints_root).filter(|&a| a != f.unit) else { continue };
+            let (Ok(seat_gt), Some(hips_tf)) = (globals.get(anchor), crate::mount_seat::in_root(hips, rider, get)) else {
+                continue;
+            };
+            if let Ok((_, _, mut tf, _)) = followers.get_mut(rider) {
+                let (base, k) = (tf.rotation, tf.scale.x);
+                let at = Transform::from_translation(seat_gt.translation());
+                *tf = crate::mount_seat::seat(&Transform::IDENTITY, &at, Quat::IDENTITY, hips_tf.translation, base, k, 0.0);
+            }
+            continue;
+        };
         let (Some(saddle_tf), Some(hips_tf)) =
             (crate::mount_seat::in_root(saddle, mount_e, get), crate::mount_seat::in_root(hips, rider, get))
         else {
@@ -1065,6 +1082,7 @@ fn hide_dressed_m2(
     children: Query<&Children>,
     seats: Query<(), With<crate::quest_markers::MarkerSeat>>,
     mut meshes: Query<&mut Visibility, With<Mesh3d>>,
+    mounts: Query<(), With<crate::entities::mount::MountBody>>,
 ) {
     for f in &followers {
         let Ok(held) = units.get(f.unit) else { continue };
@@ -1077,6 +1095,11 @@ fn hide_dressed_m2(
                 continue;
             }
             if let Ok(mut v) = meshes.get_mut(part) {
+            // A rider's mount hangs under it too: a stock M2 mount (a flying mount has no glTF) stays drawn;
+            // a glTF mount is its own follower and hides its own M2.
+            if part != f.unit && mounts.contains(part) {
+                continue;
+            }
                 v.set_if_neq(Visibility::Hidden);
             }
             stack.extend(children.get(part).into_iter().flatten().copied());
