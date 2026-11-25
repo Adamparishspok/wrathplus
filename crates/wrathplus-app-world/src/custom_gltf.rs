@@ -692,6 +692,7 @@ fn sync_doll(
                 saddle: None,
                 hips: None,
                 cer: [None, None],
+                rear: None,
                 left_arm: Vec::new(),
             },
             SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(real.src.clone()))),
@@ -734,6 +735,9 @@ struct Follower {
     hips: Option<Entity>,
     /// The draw/stow ceremony playing per arm (right, left): its clip and the swap timer ([`spells::Ceremony`]).
     cer: [Option<spells::Ceremony>; 2],
+    /// Seconds into a mount's rear (MountSpecial, anim 94). The mount files carry only Idle/Walk/Run, so
+    /// [`follow_units`] pitches the whole body instead.
+    rear: Option<f32>,
     /// The left shoulder's joints, which a right-arm ceremony clip leaves to the left arm's own ([`LEFT_ARM`]).
     left_arm: Vec<AnimationTargetId>,
 }
@@ -827,6 +831,7 @@ fn dress_units(
                     saddle: None,
                     hips: None,
                     cer: [None, None],
+                    rear: None,
                     left_arm: Vec::new(),
                 },
                 SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(src))),
@@ -837,6 +842,11 @@ fn dress_units(
         commands.entity(unit).insert(Dressed(net.display_id));
     }
 }
+
+/// The mount rear: length (s), peak pitch (rad) and hind-hoof hinge (model units behind the origin).
+const REAR_SECS: f32 = 1.8;
+const REAR_PITCH: f32 = 0.6;
+const REAR_PIVOT: f32 = -1.2;
 
 /// Track each unit's pose and drop followers whose unit left. In `PostUpdate` before propagation,
 /// from a root unit's own `Transform`: its `GlobalTransform` is last frame's until then, which left
@@ -916,9 +926,15 @@ fn follow_units(
             at.y += seat.swim_seat * h - (hips * UNIT_SCALE + under) * scale.x;
         }
         // M2s face Bevy -Z after `wow_to_bevy`; glTF models face +Z.
-        *tf = Transform::from_translation(at)
-            .with_rotation(rot * Quat::from_rotation_y(std::f32::consts::PI))
-            .with_scale(Vec3::splat(scale.x * k));
+        let yaw = rot * Quat::from_rotation_y(std::f32::consts::PI);
+        let (mut rot, mut at) = (yaw, at);
+        if let (true, Some(t)) = (is_mount, f.rear) {
+            // Forehand up and back down on a half sine, hinged at the hind hooves (z < 0 behind a +Z model).
+            rot = yaw * Quat::from_rotation_x(-REAR_PITCH * (std::f32::consts::PI * t / REAR_SECS).sin());
+            let pivot = Vec3::new(0.0, 0.0, REAR_PIVOT) * (scale.x * k);
+            at += yaw * pivot - rot * pivot;
+        }
+        *tf = Transform::from_translation(at).with_rotation(rot).with_scale(Vec3::splat(scale.x * k));
         if let (true, Some(s)) = (is_mount, f.saddle) {
             saddles.insert(f.unit, (*tf, e, s));
         }
@@ -1365,6 +1381,11 @@ fn drive_clips(
             }
         }
         // Landing on the move runs on: the JumpEnd one-shot would slide the feet (WoW's JumpLandRun).
+        // shortcut: a pitch of the body, not a Rear clip; swap for the clip when the mounts get one.
+        f.rear = match (mount.is_some() && base == Some(94), f.rear) {
+            (true, r) => Some((r.unwrap_or(0.0) + dt).min(REAR_SECS)),
+            _ => None,
+        };
         if base == Some(39) && motion.is_some_and(|m| m.speed > 1.0) {
             base = Some(187);
         }
