@@ -5,8 +5,8 @@
 -- On entering the world, on reaching a new zone, and every `every` seconds, the realm is asked for
 -- the `kinds` within `radius`; the answer is kept in Services.places and handed to
 -- Goals.learn_places(places) (one table per place: kind, name, x, y, z, map, zone; plus entry,
--- members and profession). A realm without the module says so once (Services.why), and is asked
--- again only in the next zone.
+-- members, profession, event and event_active). A realm without the module says so once
+-- (Services.why), and is asked again only in the next zone.
 --
 --   Services.on      false: never ask.
 --   Services.places  the last answer, nearest first.
@@ -16,6 +16,8 @@ local M = {
   on = true,
   every = 300,
   radius = nil,
+  -- Not auctioneer nor mailbox: a town's mailboxes would crowd the realm's 20 places; ask
+  -- AgentServices for them when wanted, or add them here.
   kinds = {
     "vendor", "repair", "trainer", "flightmaster", "innkeeper", "banker", "questgiver-hub",
     "trainer_cooking", "trainer_first_aid", "trainer_profession",

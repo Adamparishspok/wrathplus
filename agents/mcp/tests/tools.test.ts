@@ -4,7 +4,11 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { AgentClient } from "../src/client.ts";
 import { configFromEnv } from "../src/index.ts";
-import { createServer, HELPERS, MAX_WAIT_MS } from "../src/tools.ts";
+import { join } from "node:path";
+import { Judge } from "../src/judge.ts";
+import { SampleStore, Sampler } from "../src/scorecard.ts";
+import { createServer, HELPERS, type Judging, MAX_WAIT_MS } from "../src/tools.ts";
+import { FakePort, sample, scratch } from "./fixtures.ts";
 
 const TOKEN = "test-token-0123456789";
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -77,7 +81,10 @@ describe("tools", () => {
     expect(tools.map((t) => t.name).sort()).toEqual([
       "events",
       "lua",
+      "lua_doc",
+      "lua_search",
       "modules",
+      "point",
       "save_module",
       "screenshot",
       "status",
@@ -133,6 +140,28 @@ describe("tools", () => {
     expect(result.content).toEqual([
       { type: "image", mimeType: "image/png", data: Buffer.from(PNG).toString("base64") },
     ]);
+  });
+
+  test("screenshot adds its frame as text beside the image", async () => {
+    const frame = { frame: 7, width: 640, height: 360, camera: { x: 1, yaw: 0.5 }, player: null };
+    reply = () =>
+      new Response(PNG, { headers: { "Content-Type": "image/png", "X-Agent-Frame": JSON.stringify(frame) } });
+    const result = await call("screenshot");
+    expect(result.content).toEqual([
+      { type: "image", mimeType: "image/png", data: Buffer.from(PNG).toString("base64") },
+      { type: "text", text: JSON.stringify(frame) },
+    ]);
+  });
+
+  test("point asks for the pixel of a frame and passes a refusal on", async () => {
+    reply = () => Response.json({ frame: 7, x: 1, y: 2, z: 3, hit: "wmo", distance: 12.5 });
+    const result = await call("point", { u: 100.5, v: 40, frame: 7 });
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/point", query: { u: "100.5", v: "40", frame: "7" } });
+    expect(JSON.parse(textOf(result))).toMatchObject({ hit: "wmo", x: 1 });
+    reply = () => Response.json({ error: "no frame 2: only the last 16 screenshots are kept" }, { status: 404 });
+    const gone = await call("point", { u: 1, v: 1, frame: 2 });
+    expect(gone.isError).toBe(true);
+    expect(textOf(gone)).toContain("no frame 2");
   });
 
   test("screenshot passes an explicit scale and maps a JSON error", async () => {
@@ -198,7 +227,7 @@ describe("tools", () => {
 
   test("every description opens with a sentence that stands alone inside 100 characters", async () => {
     const { tools } = await (await connect()).listTools();
-    expect(tools).toHaveLength(6);
+    expect(tools).toHaveLength(9);
     for (const tool of tools) {
       const opening = (tool.description ?? "").split(/(?<=\.)\s/)[0] ?? "";
       expect(opening.length, `${tool.name}: ${opening}`).toBeGreaterThan(30);
@@ -240,7 +269,7 @@ describe("tools", () => {
     }
     // The walk's statuses and the fight's outcomes, as the client's Lua spells them.
     expect(HELPERS).toContain("idle|routing|walking|arrived|stopped|failed|stuck");
-    expect(HELPERS).toContain("killed|lost|stopped|died");
+    expect(HELPERS).toContain("killed|lost|stopped|died|fled|no_progress");
   });
 
   test("status says what a null player and cinematic mean", async () => {
@@ -293,6 +322,22 @@ describe("configFromEnv", () => {
     });
   });
 
+  test("reads the token from WRATHPLUS_AGENT_TOKEN_FILE, never echoing it", () => {
+    const env = { WRATHPLUS_AGENT_URL: "http://127.0.0.1:17950", WRATHPLUS_AGENT_TOKEN_FILE: "/secret/token" };
+    expect(configFromEnv(env, (path) => (path === "/secret/token" ? `${TOKEN}\n` : ""))).toEqual({
+      url: "http://127.0.0.1:17950",
+      token: TOKEN,
+    });
+    expect(() => configFromEnv(env, () => " \n")).toThrow(/TOKEN_FILE is empty/);
+    expect(() =>
+      configFromEnv(env, () => {
+        throw Object.assign(new Error("nope"), { code: "ENOENT" });
+      }),
+    ).toThrow(/could not be read \(ENOENT\)/);
+    // The variable wins over the file.
+    expect(configFromEnv({ ...env, WRATHPLUS_AGENT_TOKEN: TOKEN }, () => "other").token).toBe(TOKEN);
+  });
+
   test("names every missing variable", () => {
     expect(() => configFromEnv({})).toThrow(/WRATHPLUS_AGENT_URL.*WRATHPLUS_AGENT_TOKEN/);
   });
@@ -333,4 +378,114 @@ describe("modules", () => {
     expect(result.isError).toBe(true);
     expect(seen).toEqual([]);
   });
+});
+
+describe("lua search", () => {
+  test("lua_search sends the query, the kinds as a list and the limit", async () => {
+    const body = { query: "pick_up", total: 1, results: [{ kind: "builtin", name: "Quests.pick_up" }] };
+    reply = () => Response.json(body);
+    const result = await call("lua_search", { query: "pick_up", kinds: ["builtin", "own"], limit: 5 });
+    expect(seen[0]).toMatchObject({
+      method: "GET",
+      path: "/lua/search",
+      query: { q: "pick_up", kind: "builtin,own", limit: "5" },
+    });
+    expect(JSON.parse(textOf(result))).toEqual(body);
+    await call("lua_search", { query: "unitname" });
+    expect(seen[1]?.query).toEqual({ q: "unitname" });
+    expect((await call("lua_search", { query: "x", kinds: ["stock"] })).isError).toBe(true);
+  });
+
+  test("lua_doc reads one name, and a missing one is a tool error with the port's text", async () => {
+    reply = (req) =>
+      req.query.name === "Quests.pick_up"
+        ? Response.json({ kind: "builtin", name: "Quests.pick_up", source: "function Q.pick_up() ... end" })
+        : Response.json({ error: "nothing is named Nope", suggestions: ["Quests.pick_up"] }, { status: 404 });
+    const found = await call("lua_doc", { name: "Quests.pick_up" });
+    expect(seen[0]).toMatchObject({ path: "/lua/doc", query: { name: "Quests.pick_up" } });
+    expect(JSON.parse(textOf(found)).source).toContain("function Q.pick_up");
+    const missing = await call("lua_doc", { name: "Nope" });
+    expect(missing.isError).toBe(true);
+    expect(textOf(missing)).toContain("nothing is named Nope");
+    expect(JSON.parse(textOf(missing)).details.suggestions).toEqual(["Quests.pick_up"]);
+    reply = () => Response.json({ error: "ambiguous", candidates: ["Move.start", "Goals.start"] }, { status: 404 });
+    const ambiguous = await call("lua_doc", { name: "start" });
+    expect(ambiguous.isError).toBe(true);
+    expect(JSON.parse(textOf(ambiguous)).details.candidates).toEqual(["Move.start", "Goals.start"]);
+  });
+
+  test("the lua tool says to search before writing a helper", async () => {
+    const lua = (await (await connect()).listTools()).tools.find((t) => t.name === "lua");
+    expect(lua?.description).toContain("lua_search");
+    expect(lua?.description).toContain("lua_doc");
+  });
+});
+
+describe("judging tools", () => {
+  async function judged(ready: () => Judging | string): Promise<Client> {
+    const server = createServer(new AgentClient(port.url.href, TOKEN), { judging: ready });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverSide);
+    const client = new Client({ name: "test", version: "0" });
+    await client.connect(clientSide);
+    return client;
+  }
+
+  function judging(): Judging {
+    const dir = scratch();
+    const store = new SampleStore(join(dir, "characters"));
+    const sampler = new Sampler(new FakePort() as never, { store });
+    const judge = new Judge({ dir, port: new FakePort(), store, latest: () => sampler.last, maxGapMs: 90_000 });
+    return { judge, store, sampler, maxGapMs: 90_000 };
+  }
+
+  test("adds scorecard, propose_module and ledger, each opening with a short sentence", async () => {
+    const { tools } = await (await judged(judging)).listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      "events", "ledger", "lua", "lua_doc", "lua_search", "modules", "point", "propose_module", "save_module", "scorecard", "screenshot", "status",
+    ]);
+    for (const tool of tools) {
+      const opening = (tool.description ?? "").split(/(?<=\.)\s/)[0] ?? "";
+      expect(opening.length, `${tool.name}: ${opening}`).toBeLessThanOrEqual(100);
+    }
+    expect(tools.find((t) => t.name === "save_module")?.description).toContain("propose_module");
+    expect(tools.find((t) => t.name === "lua")?.description).toContain("Agent.ask(question, context, on");
+    expect(tools.find((t) => t.name === "lua")?.description).toContain("AGENT_ASK");
+  });
+
+  test("a proposal is queued in the ledger; the scorecard says when there is no sample", async () => {
+    const j = judging();
+    const client = await judged(() => j);
+    const proposed = await call("propose_module", { name: "grind.loop", source: "return {}", claim: "fewer deaths" }, client);
+    expect(JSON.parse(textOf(proposed))).toEqual({ trial: 1, version: 1, ahead: 0 });
+    const ledger = JSON.parse(textOf(await call("ledger", {}, client)));
+    expect(ledger.queued).toEqual([1]);
+    expect(ledger.trials[0]).toMatchObject({ trial: 1, module: "grind.loop", claim: "fewer deaths", status: "queued" });
+    j.store.add(sample(Date.now()));
+    j.sampler.last = j.store.all("Beta-Agentsix")[0];
+    const card = JSON.parse(textOf(await call("scorecard", {}, client)));
+    expect(card.character).toBe("Beta-Agentsix");
+    expect(card.current.level).toBe(10);
+  });
+
+  test("before the judge is set up, its tools say why", async () => {
+    const client = await judged(() => "the scorecard starts once the client answers (GET /files)");
+    const result = await call("ledger", {}, client);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("once the client answers");
+  });
+});
+
+test("the server exits when its host closes stdin", async () => {
+  const proc = Bun.spawn(["bun", "run", `${import.meta.dir}/../src/index.ts`], {
+    env: { ...process.env, WRATHPLUS_AGENT_URL: "http://127.0.0.1:9", WRATHPLUS_AGENT_TOKEN: "t".repeat(24) },
+    stdin: "pipe",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await Bun.sleep(500);
+  proc.stdin.end();
+  const code = await Promise.race([proc.exited, Bun.sleep(5000).then(() => "still running")]);
+  if (code === "still running") proc.kill();
+  expect(code).toBe(0);
 });

@@ -47,8 +47,12 @@ pub struct QuestLogEntryView {
     /// A quest folded under a collapsed header: that header's 1-based place among the headers
     /// (`GetQuestSortIndex`); 0 on a visible row.
     pub folded_under: u32,
-    /// The slot state: `1` complete, `-1` failed, `0` in progress (`isComplete` 1, -1 or nil).
+    /// `isComplete` (`0x5e5cc0`): `-1` for a failed slot, `1` once the client's own done test
+    /// passes (`0x5e0ea0(i, 1)`, live counts, not the slot's COMPLETE bit), else `0` (nil).
     pub complete: i32,
+    /// `0x5e0ea0(i, 0)`, the done test that also passes a quest with nothing to do: the POI mask
+    /// (`0x5e2950`) answers -1, the turn-in, on it.
+    pub done: bool,
     /// The slot's deadline in unix seconds (`time(nullptr) + limitTime`, vmangos
     /// `Player::AddQuest`), 0 when untimed. A stamp, not a countdown: the app diffs this snapshot
     /// to fire `QUEST_LOG_UPDATE`, so a live number here would rebuild the log every frame.
@@ -140,6 +144,17 @@ impl super::UiScript {
     /// The watched quest ids, in watch order.
     pub fn quest_log_watched(&self) -> Vec<u32> {
         self.model_ref().quest_watches.ids.clone()
+    }
+
+    /// `0x5deeb0`: the quest's 1-based row among all 50 rows, folded ones included (a header
+    /// never matches), else 0; `QUEST_ACCEPTED` carries it (`0x6df2b0`).
+    pub fn quest_log_row(&self, quest_id: u32) -> u32 {
+        let model = self.model_ref();
+        let rows = model.quest_log.entries.iter().take(50);
+        (1..)
+            .zip(rows)
+            .find(|(_, e)| !e.is_header && e.quest_id == quest_id)
+            .map_or(0, |(i, _)| i)
     }
 
     /// The 1-based selection, 0 for none; the app reads it to re-point it across a rebuild.

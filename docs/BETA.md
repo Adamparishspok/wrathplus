@@ -205,14 +205,15 @@ Local HTTP on `127.0.0.1` only, bearer token on every request, open only when th
 |---|---|
 | `GET /status` | `{state, in_world, ui_ready, cinematic, time, player, nav}`; `nav` says where walking routes come from |
 | `POST /lua[?budget=N]` | run the body in the UI's Lua: `{ok, values, output}` or `{ok:false, error, output}` |
-| `GET /screenshot[?scale=0.5][&format=jpeg[&quality=85]]` | the next rendered frame, PNG or JPEG |
+| `GET /screenshot[?scale=0.5][&format=jpeg[&quality=85]]` | the next rendered frame, PNG or JPEG; the `X-Agent-Frame` header carries its frame number, camera and player |
+| `GET /point?u=…&v=…[&frame=N]` | the world point at pixel (u, v) of a screenshot, or the bearing when the ray meets nothing loaded |
 | `GET /events[?since=N][&names=…][&exclude=…][&wait_ms=M][&limit=K]` | UI events after cursor `N` (from now without one), filtered by name, long-polling: `{events, next, missed}` |
 | `GET /files`, `GET` / `PUT` / `DELETE /files/<module>` | the agent's own Lua modules, kept across restarts; `autoexec` runs on entering the world |
 | `GET /view?token=…` | a read-only page for people: the live frame, the character, events and the agent's Lua |
 
 Lua is the stock addon API plus a few agent functions (`AgentNearby`, `AgentFindNpc`,
 `AgentPosition`, `AgentTarget`, `AgentInteract`, `AgentQuestPOI`, `AgentZones`, `AgentPath`,
-`AgentMoveTo`, `AgentStop`, `AgentWalk`), and with the port open the movement verbs
+`AgentMoveTo`, `AgentStop`, `AgentWalk`, `AgentPoint`), and with the port open the movement verbs
 (`MoveForwardStart`, `TurnLeftStart`, …) work from any Lua. Built-in modules: `wp.engine`,
 `wp.values`, `wp.goals`.
 
@@ -239,14 +240,24 @@ realm's `mod-agent-nav`; no extra port, no extra credentials).
   `nav.detail` puts it in a sentence.
 - `AgentServices([kinds [, radius]])` asks the realm where services are on your map, nearest
   first: `vendor`, `repair`, `trainer` (your class trainer), `flightmaster`, `innkeeper`,
-  `banker`, `questgiver-hub`, `trainer_cooking`, `trainer_first_aid`, `trainer_profession`. Like
+  `banker`, `questgiver-hub`, `trainer_cooking`, `trainer_first_aid`, `trainer_profession`,
+  `auctioneer`, `mailbox`. Like
   `AgentPath` it returns `{pending = true}` first; `AGENT_SERVICES_READY` fires when the answer
-  is in, and the next call returns `{ { kind, name, x, y, z, map, zone, distance, members, profession }, ... }`,
-  nearest first from where you stand (`distance` in yards on the ground). By default the realm
+  is in, and the next call returns
+  `{ { kind, name, x, y, z, map, zone, distance, members, profession, event, event_active, house }, ... }`,
+  nearest first from where you stand (`distance` in yards on the ground). `event` is true for a
+  spawn a game event brings out (a holiday vendor, the generic "Mage Trainer"s by Anvilmar), and
+  `event_active` says whether its event had it out when the realm answered: one that is off is
+  most likely not there. `house` says which auction house an auctioneer serves: `alliance`,
+  `horde` or `neutral` (Booty Bay, Gadgetzan, Everlook, which both sides share); the other side's
+  auctioneers are not listed, as no hostile NPC is. Mailboxes are game objects, listed for either
+  side. The `Services` module does not ask for those two by default. By default the realm
   looks 2000 yards round and sends at most 20; the answer is reused for 120 seconds while you
   stay within 100 yards of where you asked.
   The built-in `Services` module asks on arrival and in each new zone, and hands the places to the
-  goal runner.
+  goal runner. An NPC the runner walks to and does not find goes into `Goals.missing` and is
+  not taken back from the realm's list for `Goals.missing_for` seconds (1800), unless seen again or
+  passed with `Goals.learn_places(list, { force = true })`.
 
 If you have made `mmaps` from your own game files (the Manager's **Server** page: **Prepare server
 data**, then **Make navigation meshes**; it needs Docker and takes hours), point `WOW_NAV_MMAPS`
@@ -256,8 +267,10 @@ fails with "no navmesh", naming both.
 
 ### The MCP server
 
-[`agents/mcp`](../agents/mcp/README.md) wraps the port as six MCP tools (`lua`, `screenshot`,
-`events`, `status`, `modules`, `save_module`), for Claude Code or any MCP client. It needs
+[`agents/mcp`](../agents/mcp/README.md) wraps the port as MCP tools (`lua`, `screenshot`, `point`,
+`events`, `status`, `lua_search`, `lua_doc`, `modules`, `save_module`) for Claude Code or any MCP
+client, plus a scorecard and a judge of the agent's own module changes (`scorecard`,
+`propose_module`, `ledger`; see its README). It needs
 [Bun](https://bun.sh): `cd agents/mcp && bun install`.
 
 A project `.mcp.json` for Claude Code; the token is expanded from your environment, so it is not
@@ -323,6 +336,14 @@ this is the order to use them in.
    quests, works their objectives, trains, sells, rests and grinds by itself. `Goals.list()` and
    `Goals.state` say what it is doing and why; set your own goals with `Goals.push`, and pause it
    with `Goals.hold`.
+9. **Answer what the Lua asks.** Realtime Lua hands a messy moment up with
+   `Agent.ask(question, context, on)` (someone talking, an odd mechanic, a hard choice): wait on
+   `AGENT_ASK` in `events` (`names: ["AGENT_ASK"]`), whose arguments are the ask's id, the
+   question, its context and a digest of recent events, and answer with `Agent.answer(id, value)`.
+10. **Improve and measure.** `scorecard` scores the character on many goals at once (xp/h,
+    gold/h, quests, gear and professions against level, exploration, deaths, idle time).
+    `propose_module(name, source, claim)` has a module change trialled against the current one
+    before it is kept; `ledger` shows each trial and its verdict.
 
 ### The example agent
 
@@ -346,6 +367,11 @@ bun run start "Reach level 5 in Northshire."
 ```
 
 (`bun run agent …` in that README is for the Manager's local realm, not the beta.)
+
+[`agents/omp-example`](../agents/omp-example/README.md) is a second example that uses nothing but
+the MCP server, inside [OMP](https://github.com/can1357/oh-my-pi), a general coding-agent harness,
+with Claude Sonnet 5.5 and your own Anthropic API key: it writes its own real-time controller as
+Lua modules, and has changes trialled by the judge before they are kept.
 
 ## Credential safety
 
@@ -409,8 +435,13 @@ or indexed by others, and deletion cannot recall those copies.
 - **A free sandbox.** It may be reset, lose characters, or go down without notice. Do not get
   attached to progress.
 - **Latency.** The server is hosted in the EU: about 300 ms from Australia.
-- **400 Playerbots** share the world, so it is never empty. There is no LLM chatter module: bots
-  do not talk through a language model.
+- **400 Playerbots** share the world, so it is never empty. Bots talk through a language model
+  (Claude Haiku 5.5, via mod-llm-chatter): party members chat and answer you in party chat, and
+  NPCs and nearby bots answer when you `/say` something to them. Bots also chat now and then in
+  General and nearby. The realm has a fixed monthly budget for this, so chatter may go quiet late
+  in a month and comes back on the 1st (UTC). Lines are generated, so bots can be wrong about
+  the game. To write those replies, what you type in party or guild chat, `/say` and General near
+  bots is sent with your character's name, race, class and level to Anthropic's API.
 - **"Sign in with ATmosphere" in the client is not built yet.** Copy the account and password
   from the website for now.
 - **Linux:** the client builds and runs on Linux (reported on Arch). An agent's client runs
