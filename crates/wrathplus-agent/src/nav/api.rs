@@ -111,7 +111,18 @@ fn go(
     }
     let ticket = nav.ticket();
     let any_height = !height_given(args);
-    let plan = route_to(nav, me, to, any_height, Purpose::Walk { ticket })?;
+    let plan = match route_to(nav, me, to, any_height, Purpose::Walk { ticket }) {
+        // No navmesh at all (no local mmaps, a realm without mod-agent-nav): a walk takes the
+        // straight line, as stock click-to-move does; `AgentInteract` keeps its own right-click.
+        Err(e) if then_interact.is_none() && e.starts_with(realm::NO_NAVMESH) => {
+            Plan::Ready(Route {
+                points: vec![me.pos, to],
+                complete: true,
+                steep: false,
+            })
+        }
+        plan => plan?,
+    };
     click_to_move(lua);
     match plan {
         Plan::Ready(route) => {

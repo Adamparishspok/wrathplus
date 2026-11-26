@@ -49,6 +49,9 @@ pub(crate) enum Source {
 }
 
 /// Local mmaps first (no latency, no load on the realm); the realm when it answers.
+/// How [`Remote::no_navmesh`] opens: nothing can route on this map.
+pub(crate) const NO_NAVMESH: &str = "no navmesh";
+
 pub(crate) fn choose(local: bool, realm: &Realm) -> Source {
     match realm {
         _ if local => Source::Local,
@@ -177,7 +180,7 @@ impl Remote {
             Realm::Unknown => "the realm is only asked for routes once in the world",
             _ => "this realm does not answer route requests (it has no mod-agent-nav)",
         };
-        format!("no navmesh: {realm}, and {local}")
+        format!("{NO_NAVMESH}: {realm}, and {local}")
     }
 
     /// Queue a route request, replacing one of the same kind still waiting.

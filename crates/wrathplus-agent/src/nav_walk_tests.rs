@@ -456,3 +456,21 @@ fn a_walk_held_by_a_cinematic_carries_on_after_it() {
     assert_eq!(rig.status(), "arrived");
     assert_eq!(rig.events(), ["AGENT_WALK_DONE [\"arrived\"]"]);
 }
+
+#[test]
+fn with_no_navmesh_anywhere_a_walk_takes_the_straight_line() {
+    let mut rig = Rig::new();
+    assert_eq!(rig.realm(&[]), ["H 1"]);
+    // Our own probe delivered back: this realm has no route service, and no local mmaps are set.
+    rig.realm(&["H 1"]);
+    let route: mlua::Table = rig
+        .lua
+        .load("return AgentMoveTo(150, 260, 31)")
+        .eval()
+        .unwrap();
+    assert_eq!(route.get::<bool>("complete").unwrap(), true);
+    assert_eq!(rig.status(), "walking");
+    rig.walk();
+    assert_eq!(rig.feet.clicks, [[150.0, 260.0, 31.0]]);
+    assert_eq!(rig.status(), "arrived");
+}

@@ -955,7 +955,9 @@ pub(super) fn drive_animations(
                 wrathplus_assets::trace::line(
                     "fct",
                     &format!(
-                        "anim play unit={entity} id={id} masked={masked_played} base={base_played} under={special:?}"
+                        "anim play unit={entity} id={id} seq={:?} masked={masked_played} base={base_played} under={special:?}",
+                        // The rolled variation's M2 sequence index (Attack2H's two variations).
+                        picked.map(|(c, _)| c.seq_index)
                     ),
                 );
             }
