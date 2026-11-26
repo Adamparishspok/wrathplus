@@ -716,7 +716,7 @@ fn reputation_visible(list_id: u32, reputations: &mut Reputations) {
 }
 
 /// A wire `repListId` as a store index, or `None` (logged) past the `FACTION_LIST_LEN` array
-/// (vmangos `MAX_FACTION_COUNT` 64); unchecked, `0xFFFF_FFFF` would resize the store to 34 GB.
+/// (128 on 3.3.5a); unchecked, `0xFFFF_FFFF` would resize the store to 34 GB.
 fn reputation_slot(list_id: u32, opcode: &str) -> Option<usize> {
     let i = usize::try_from(list_id).ok()?;
     if i >= wrathplus_protocol::types::FACTION_LIST_LEN {
@@ -754,6 +754,15 @@ fn packet_dropped(opcode: u16, unparseable: bool, dropped: &mut DroppedOpcodes) 
 #[cfg(test)]
 mod transfer_tests {
     use super::*;
+
+    #[test]
+    fn reputation_slot_takes_the_wrath_128_slot_list() {
+        // A custom faction at reputationIndex 120 (past vanilla's 64) must update live.
+        assert_eq!(reputation_slot(120, "test"), Some(120));
+        assert_eq!(reputation_slot(127, "test"), Some(127));
+        assert_eq!(reputation_slot(128, "test"), None);
+        assert_eq!(reputation_slot(u32::MAX, "test"), None);
+    }
 
     /// The worldport sweep keeps a transport whose path touches the destination
     /// ([`crate::app_core::movement::TransportMaps`]) and despawns everything else, a lift too.
