@@ -513,6 +513,7 @@ pub(super) fn spawn_glue_booth(
             snap: None,
             shown: false,
             show_rev: 0,
+            glue_look: None,
             // `gate_booth_cameras` keeps the glue camera live while a scene shows.
             wake: 0,
             live: false,
@@ -1043,6 +1044,24 @@ fn resize_target(images: &mut Assets<Image>, target: &Handle<Image>, w: u32, h: 
     );
 }
 
+/// Whether the glue booth's image currently shows a look: its bake committed and every texture and
+/// pipeline it waited on has drawn (the settle window is over), so no earlier look is left in it.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct GlueShown<'w> {
+    booths: Res<'w, Booths>,
+}
+
+impl GlueShown<'_> {
+    pub fn shows(&self, look: &GlueLook) -> bool {
+        self.booths.0.get(GLUE_SLOT).is_some_and(|b| {
+            b.glue_look.as_ref() == Some(look)
+                && b.wake == 0
+                && b.pending.is_empty()
+                && !b.pipes_settling
+        })
+    }
+}
+
 /// Re-bake the glue booth when the parts or the scene's rig change, relit onto the scene's rig
 /// (the reference's glue character is scene-lit) or the studio buffer, and spin it to the yaw.
 pub(super) fn sync_glue_booth(
@@ -1094,6 +1113,7 @@ pub(super) fn sync_glue_booth(
             super::clear_booth_rig(&mut commands, booth.root);
             booth.rigged = false;
             booth.parked = false;
+            booth.glue_look = None;
             *last = Some((bake.revision, preview.yaw, scene_rev));
             apply_yaw(
                 &mut commands,
@@ -1290,6 +1310,9 @@ pub(super) fn sync_glue_booth(
         stage_scale,
         preview.yaw,
     );
+    if rebake {
+        booth.glue_look = bake.look;
+    }
     // A yaw-only pass must not record revisions it did not commit, or a held pair never retries.
     *last = Some((
         if rebake { bake.revision } else { last_rev },

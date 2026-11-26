@@ -127,6 +127,7 @@ pub(super) fn spawn_dressup_booth(
             snap: None,
             shown: false,
             show_rev: 0,
+            glue_look: None,
             wake: 0,
             live: false,
             pending: Vec::new(),

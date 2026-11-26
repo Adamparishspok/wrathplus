@@ -58,8 +58,9 @@ mod dressup;
 pub use dressup::{DressUpBake, DressUpLook, DressUpPreview};
 mod glue_booth;
 pub use glue_booth::{
-    CreateLook, GhostKit, GlueLook, GluePetBake, GluePreview, GluePreviewBake, GlueScene, PetLook,
-    PreviewBillboard, PreviewEffects, PreviewPart, PreviewRider, SelectLook, GLUE_SLOT,
+    CreateLook, GhostKit, GlueLook, GluePetBake, GluePreview, GluePreviewBake, GlueScene,
+    GlueShown, PetLook, PreviewBillboard, PreviewEffects, PreviewPart, PreviewRider, SelectLook,
+    GLUE_SLOT,
 };
 mod glue_stage;
 pub use glue_stage::{glue_stage, stage_from_path};
@@ -415,6 +416,8 @@ struct Booth {
     /// The pane was drawn last frame: the edge detector for the show override (`0x505d00`).
     shown: bool,
     show_rev: u32,
+    /// The glue booth only: the look its last committed bake stands for ([`GlueShown`]).
+    glue_look: Option<GlueLook>,
     /// Frames the camera stays active after a content edge; at 0 with nothing pending it sleeps
     /// and the target keeps the last render.
     wake: u32,
@@ -1010,6 +1013,7 @@ fn setup_booths(
                 snap: None,
                 shown: false,
                 show_rev: 0,
+                glue_look: None,
                 wake: 0,
                 live: false,
                 pending: Vec::new(),
@@ -1075,6 +1079,7 @@ fn setup_booths(
                 snap: None,
                 shown: false,
                 show_rev: 0,
+                glue_look: None,
                 wake: 0,
                 live: false,
                 pending: Vec::new(),
