@@ -899,7 +899,12 @@ pub(crate) fn step_up(
     }
     // Advance: along the input dir, swept at the raised height.
     let raised = center + Vec3::Y * up;
-    let fwd = cast(raised, dir_h * advance).map_or(advance, |h| h.distance);
+    // Deviation: a clipped sweep settles from a skin back off the face that clipped it. The
+    // reference's certify distance is only a sweep length (`ebx` at `0x636193`, fed to `0x632ba0`),
+    // so its resolver never settles against the face; ours, cast from touching it, reads that face
+    // at distance 0 as a steep floor, and on 0.4 / 0.5 yd stairs the riser two treads up clipped
+    // every advance, a stalled frame the approach's stuck test (`0x80c4dc`) ends.
+    let fwd = cast(raised, dir_h * advance).map_or(advance, |h| (h.distance - SKIN_WIDTH).max(0.0));
     let over = raised + dir_h * fwd;
     // Settle: the rise undone plus the snap's reach, onto a walkable floor only.
     let reach = up + advance * STEP_SLOPE_RATIO + STEP_SNAP_SLACK;
@@ -1091,6 +1096,47 @@ mod tests {
     fn world_with_vertical_step() -> App {
         const PROFILE: [(f32, f32); 4] = [(-2.0, 0.0), (0.30, 0.0), (0.302, 0.40), (3.0, 1.48)];
         world_from_profile(&PROFILE)
+    }
+
+    #[test]
+    fn stairs_never_stall_a_frame() {
+        // The walk-in inn's stairs (lab tools/inn_dims.py): 0.4 yd risers, 0.5 yd treads.
+        let mut p = vec![(-2.0, 0.0)];
+        for i in 0..15 {
+            let (x, y) = (i as f32 * 0.5, i as f32 * 0.4);
+            p.extend([(x, y), (x + 0.002, y + 0.4)]);
+        }
+        p.push((10.0, 6.0));
+        for fps in [60.0_f32, 30.0, 10.0] {
+            let mut app = world_from_profile(&p);
+            let rows = app
+                .world_mut()
+                .run_system_once(move |world: wrathplus_world::collision::WorldCollision| {
+                    let capsule = player_capsule();
+                    let mut center = Vec3::new(-1.0, CAPSULE_HEIGHT * 0.5, 0.0);
+                    let dt = std::time::Duration::from_secs_f32(1.0 / fps);
+                    let mut support = Support::default();
+                    let mut rows = Vec::new();
+                    while center.x < 7.0 && rows.len() < 600 {
+                        let g = grounded_step(&world, &capsule, center, Vec3::X * 7.0, dt, support);
+                        rows.push((center, g.center));
+                        center = g.center;
+                        support.steep = g.steep_support;
+                    }
+                    rows
+                })
+                .unwrap();
+            let stalls: Vec<_> = rows
+                .iter()
+                .filter(|(a, b)| a.distance(*b) < 1.0 / 360.0)
+                .collect();
+            assert!(
+                stalls.is_empty(),
+                "{fps} fps: {} stalled frames, first {:?}",
+                stalls.len(),
+                stalls.first()
+            );
+        }
     }
 
     #[test]
