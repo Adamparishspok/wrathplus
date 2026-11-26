@@ -101,6 +101,22 @@ pub const fn handles(opcode: u16) -> bool {
     )
 }
 
+/// Length of the `packed guid + MovementInfo` part of a relay body, before any echo tail.
+///
+/// The knockback echo appends `sin, cos, xy, z` (already in the fall tail) and the collision
+/// echo the new height (AzerothCore `Unit::SetCollisionHeight`, sent on mount/dismount): framed
+/// and dropped. Callers that re-read the raw movement must slice to this length.
+pub fn movement_len(opcode: u16, body: &[u8]) -> Result<usize, CodecError> {
+    let extra = match opcode {
+        MSG_MOVE_KNOCK_BACK => 16,
+        MSG_MOVE_SET_COLLISION_HGT => 4,
+        _ => 0,
+    };
+    body.len()
+        .checked_sub(extra)
+        .ok_or(CodecError::InvalidFlags("relay shorter than its echo tail"))
+}
+
 /// Decode one already-framed Wrath movement relay.
 ///
 /// AzerothCore writes the fall tail as positive-up `zspeed, sin, cos, xyspeed`; the shared
@@ -123,16 +139,7 @@ pub fn decode(opcode: u16, body: &[u8]) -> Result<SessionEvent, CodecError> {
             lag_ms: u32::from_le_bytes([a, b, c, d]),
         });
     }
-    // The knockback echo appends `sin, cos, xy, z` (already in the fall tail) and the collision
-    // echo the new height: framed and dropped.
-    let extra = match opcode {
-        MSG_MOVE_KNOCK_BACK => 16,
-        MSG_MOVE_SET_COLLISION_HGT => 4,
-        _ => 0,
-    };
-    let Some(split) = body.len().checked_sub(extra) else {
-        return Err(CodecError::InvalidFlags("relay shorter than its echo tail"));
-    };
+    let split = movement_len(opcode, body)?;
     if body[split..]
         .chunks(4)
         .any(|w| !f32::from_le_bytes(w.try_into().expect("whole words")).is_finite())
@@ -538,6 +545,16 @@ mod tests {
             &[height.as_slice(), &[0]].concat()
         )
         .is_err());
+        // The raw movement a consumer re-reads stops before the echo tail (mount-time height).
+        let len = movement_len(MSG_MOVE_SET_COLLISION_HGT, &height).unwrap();
+        assert_eq!(len, base.len());
+        assert!(OutboundMovement::from_bytes(&height[..len]).is_ok());
+        assert!(OutboundMovement::from_bytes(&height).is_err());
+        assert_eq!(
+            movement_len(MSG_MOVE_KNOCK_BACK, &knock).unwrap(),
+            base.len()
+        );
+        assert_eq!(movement_len(MSG_MOVE_HEARTBEAT, &base).unwrap(), base.len());
         let mut skipped = vec![0x01, 0x05];
         skipped.extend(250u32.to_le_bytes());
         assert!(matches!(
