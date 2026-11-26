@@ -14,13 +14,21 @@
     pbr_functions::alpha_discard,
     pbr_bindings,
     forward_io::VertexOutput,
-    mesh_view_bindings::{view, lights},
-    shadows::fetch_directional_shadow,
+    mesh_view_bindings::view,
     mesh_bindings::mesh,
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
-    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
     mesh_functions,
 }
+
+// The camera-normal lane runs in the normal prepass, whose view group holds only `view`,
+// `globals` and the previous view: `lights` (binding 1) and the shadow maps would alias them.
+#ifndef WOW_CAMERA_NORMAL
+#import bevy_pbr::{
+    mesh_view_bindings::lights,
+    shadows::fetch_directional_shadow,
+    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
+}
+#endif
 
 #ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
 #import bevy_pbr::mesh_view_bindings::screen_space_ambient_occlusion_texture
@@ -735,12 +743,14 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     // World buffer only. Booth buffers keep this spare lane zero; interior probes remain intact.
     if (wow_light.sh_c16.w > 0.5 && m.model_flags.z < 0.5 &&
         (mesh[in.instance_index].flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u) {
+#ifndef WOW_CAMERA_NORMAL
         let view_z = (view.view_from_world * in.world_position).z;
         for (var i = 0u; i < lights.n_directional_lights; i += 1u) {
             if ((lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
                 sun_visibility *= fetch_directional_shadow(i, in.world_position, n_lit, view_z);
             }
         }
+#endif
     }
     var ao = 1.0;
 #ifdef SCREEN_SPACE_AMBIENT_OCCLUSION

@@ -535,6 +535,10 @@ mod tests {
         assert!(forward.contains("if (m.stage2.x > 0.5 && m.stage2.z > 2.0)"));
         assert!(specialization.contains("descriptor.vertex.shader = CAMERA_NORMAL_SHADER"));
         assert!(!forward.contains("WOW_SHADOW_EXCLUDE"));
+        // The normal prepass's view group has no `lights` or shadow maps: both stay out of the lane.
+        let guarded = forward.split("#ifndef WOW_CAMERA_NORMAL").count() - 1;
+        assert!(guarded >= 2, "lights import and shadow loop are camera-normal guarded");
+        assert!(!forward.contains("mesh_view_bindings::{view, lights}"));
     }
 
     #[test]
