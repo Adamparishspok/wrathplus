@@ -121,6 +121,8 @@ const CURSOR_STEMS: &[&str] = &[
     "GatherHerbs",
     "UnableGatherHerbs",
     "PickLock",
+    // The bobber's (LockType 19).
+    "FishingCursor",
     // The spell-targeting pair (`0x4820f0`): Cast(2) and UnableCast(22).
     "Cast",
     "UnableCast",

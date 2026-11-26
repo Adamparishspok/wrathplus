@@ -46,6 +46,8 @@ pub enum CursorKind {
     /// PickLock(14): the same, for Pick Lock (1); never grayed, since `0x5f3070` skips the usable
     /// gate for `LockType.Id == 1`.
     PickLock,
+    /// FishingCursor: the bobber (FISHINGNODE), LockType 19's CursorName; never grayed.
+    Fishing,
     /// Cast(2): the spell-targeting cursor (`0x4820f0`), which pre-empts the whole object
     /// classifier while a spell awaits a target; the classifier here never sets it.
     Cast,
@@ -71,6 +73,7 @@ impl CursorKind {
             CursorKind::Mine => "Mine",
             CursorKind::GatherHerbs => "GatherHerbs",
             CursorKind::PickLock => "PickLock",
+            CursorKind::Fishing => "FishingCursor",
             CursorKind::Cast => "Cast",
         }
     }
@@ -439,6 +442,7 @@ fn cursor_kind_from_lock_name(name: &str) -> Option<CursorKind> {
         "PickLock" => Some(CursorKind::PickLock),
         "GatherHerbs" => Some(CursorKind::GatherHerbs),
         "Mine" => Some(CursorKind::Mine),
+        "FishingCursor" => Some(CursorKind::Fishing),
         _ => None,
     }
 }
@@ -465,6 +469,8 @@ fn go_cursor_kind(type_id: i32, lock_cursor: Option<CursorKind>) -> CursorKind {
     match type_id {
         GO_TYPE_TEXT => CursorKind::Inspect,
         GO_TYPE_RITUAL | GO_TYPE_MAILBOX | GO_TYPE_28 => CursorKind::Mail,
+        // The bobber template carries no lock row, so its cursor cannot come from LockType.
+        GO_TYPE_FISHINGNODE => CursorKind::Fishing,
         _ => lock_cursor.unwrap_or(CursorKind::Interact),
     }
 }
@@ -706,7 +712,7 @@ pub(super) fn classify(
                 )
                 .blocks_usable(facts.flag_locked)
             });
-        let unable = kind != CursorKind::PickLock
+        let unable = !matches!(kind, CursorKind::PickLock | CursorKind::Fishing)
             && (lock_unmet || dist_sq > go_interact_range_sq(store.0.gameobject_type_id()));
         Some((kind, unable))
     };
@@ -1352,6 +1358,7 @@ mod tests {
         assert_eq!(go_cursor_kind(18, None), CursorKind::Mail);
         assert_eq!(go_cursor_kind(28, Some(CursorKind::Mine)), CursorKind::Mail);
         assert_eq!(go_cursor_kind(9, None), CursorKind::Inspect); // TEXT
+        assert_eq!(go_cursor_kind(GO_TYPE_FISHINGNODE, None), CursorKind::Fishing);
         for t in [0, 1, 3, 10, 6, 24] {
             assert_eq!(go_cursor_kind(t, None), CursorKind::Interact);
         }
