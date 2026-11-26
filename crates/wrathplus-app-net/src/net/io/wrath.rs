@@ -671,8 +671,11 @@ fn dispatch_packet(
             Err(error) => return Err(error).context("Wrath on-foot movement relay"),
         };
         if let SessionEvent::UnitMove { guid, .. } = &event {
-            let raw =
-                wrathplus_protocol::wrath_gameplay::OutboundMovement::from_bytes(&packet.body)?;
+            // The collision-height echo (mounting) carries a 4-byte tail after the movement.
+            let len = wrathplus_protocol::wrath_relay::movement_len(packet.opcode, &packet.body)?;
+            let raw = wrathplus_protocol::wrath_gameplay::OutboundMovement::from_bytes(
+                &packet.body[..len],
+            )?;
             authority.observe_server_pose(*guid, &raw.movement)?;
             let seat = movement_seat(&raw.movement);
             if let Some(change) = authority.observe_seat(*guid, seat) {
