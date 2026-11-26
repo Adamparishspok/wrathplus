@@ -216,15 +216,20 @@ struct Prop {
     /// a trimesh collider from their own mesh so the body can climb onto them.
     #[serde(default)]
     kind: String,
+    /// A building's indoor box in its own frame: half x, half z, y from, y to (a multi-floor inn
+    /// with a cellar); absent: a square of half-width `radius`, y -1..8.
+    #[serde(default)]
+    room: Option<[f32; 4]>,
 }
 
 #[derive(Component)]
 struct PlacedProp;
 
-/// A walk-in building's square footprint (half-width in yards, yaw about Y), centred on its origin.
+/// A walk-in building's indoor box (half x and z, y range in yards; yaw about Y), centred on its origin.
 #[derive(Component)]
 struct Building {
-    half: f32,
+    half: Vec2,
+    y: (f32, f32),
     yaw: f32,
 }
 
@@ -248,7 +253,7 @@ fn indoors(
             let d = pl.pos - t.translation();
             let (s, c) = b.yaw.sin_cos();
             let (x, z) = (d.x * c - d.z * s, d.x * s + d.z * c);
-            x.abs() < b.half && z.abs() < b.half && d.y > -1.0 && d.y < 8.0
+            x.abs() < b.half.x && z.abs() < b.half.y && d.y > b.y.0 && d.y < b.y.1
         })
     });
     if state.0 != inside {
@@ -318,14 +323,20 @@ fn place_props(
         if p.kind == "building" {
             // A walk-in glTF building: its floor, walls and roof are one trimesh, and its footprint
             // (square, half-width = radius) is the "indoors" test of [`indoors`].
-            // The forge's fire and a dim ceiling fill, in the smithy's own frame (tools/smithy_shell.py: forge at Blender (2.08, 2.7)).
+            // The forge's fire and a dim ceiling fill, in the smithy's own frame (tools/smithy_shell.py: forge at Blender (1.68, 2.5)).
+            // Other buildings carry their lights in the glb (KHR_lights_punctual, tools/inn_build.py).
+            let smithy = p.model.contains("smithy");
             e.with_children(|c| {
+                if !smithy {
+                    return;
+                }
                 c.spawn((PointLight { intensity: 50_000.0, color: Color::srgb(1.0, 0.55, 0.25), range: 14.0, shadows_enabled: false, ..default() },
                     Transform::from_xyz(1.68, 1.4, -2.5)));
                 c.spawn((PointLight { intensity: 30_000.0, color: Color::srgb(1.0, 0.85, 0.65), range: 14.0, shadows_enabled: false, ..default() },
                     Transform::from_xyz(0.0, 3.0, -0.4)));
             });
-            e.insert(Building { half: p.radius, yaw: p.yaw }).insert(
+            let [hx, hz, y0, y1] = p.room.unwrap_or([p.radius, p.radius, -1.0, 8.0]);
+            e.insert(Building { half: Vec2::new(hx, hz), y: (y0, y1), yaw: p.yaw }).insert(
                 avian3d::prelude::ColliderConstructorHierarchy::new(avian3d::prelude::ColliderConstructor::TrimeshFromMesh),
             )
             .observe(own_static_bodies);
