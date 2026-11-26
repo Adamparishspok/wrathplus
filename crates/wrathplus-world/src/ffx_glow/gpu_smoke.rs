@@ -131,7 +131,7 @@ fn ffx_plus_gpu_smoke() {
         descriptors.push((cache.get_render_pipeline_descriptor(id).clone(), false));
     }
     // Every feature subset, wet/dry and gamma encoding, through production specialization.
-    for bits in 1..8 {
+    for bits in 1..16 {
         for wave in [false, true] {
             for gamma_out in [false, true] {
                 descriptors.push((
@@ -140,7 +140,7 @@ fn ffx_plus_gpu_smoke() {
                         gamma_out,
                         inside_2d: None,
                         wave,
-                        plus: [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0],
+                        plus: [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0],
                     }),
                     true,
                 ));

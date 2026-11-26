@@ -13,7 +13,7 @@ struct SkyColors {
     sky3: vec4<f32>, // 3.7°
     sky4: vec4<f32>, // 1.8°
     fog: vec4<f32>,  // horizon (0°) and below: LightIntBand row 7
-    warp: vec4<f32>, // x = dawn/dusk warp strength S (0 = off), y = sun azimuth (rad), zw reserved
+    warp: vec4<f32>, // x = dawn/dusk warp strength S (0 = off), y = sun azimuth (rad), z = linear-HDR lane, w reserved
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> sky: SkyColors;
 
@@ -83,6 +83,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Raw gamma out: the reference draws the sky as raw DBC bytes, sRGB off (`0x6d4940`).
-    let rgb = col;
+    var rgb = col;
+    if (sky.warp.z > 0.5) {
+        // The linear-HDR lane (`ModernLighting::linear_hdr`): decode to linear light at the exit.
+        let g = max(rgb, vec3<f32>(0.0));
+        rgb = select(pow((g + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), g / 12.92, g <= vec3<f32>(0.04045));
+    }
     return vec4<f32>(rgb, 1.0);
 }

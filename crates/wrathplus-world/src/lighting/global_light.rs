@@ -266,7 +266,8 @@ fn build_light_data(
         .collect();
     pts.sort_by(|a, b| a.0.total_cmp(&b.0));
     pts.truncate(MAX_POINT_LIGHTS);
-    fresh.rows[20] = [pts.len() as f32, 0.0, 0.0, 0.0];
+    // Only `.x`: `.y` is the linear-HDR lane `pack_fog` already wrote this frame.
+    fresh.rows[20][0] = pts.len() as f32;
     for (i, (_, p, range, rgb)) in pts.iter().enumerate() {
         fresh.points[2 * i] = [p.x, p.y, p.z, *range];
         fresh.points[2 * i + 1] = [rgb[0], rgb[1], rgb[2], 0.0];

@@ -244,6 +244,7 @@ fn apply_sky_visibility(
 /// Push the time-of-day sky stops and fog colour (`WowLighting`) into the dome material.
 fn update_sky_colors(
     light: Res<WowLighting>,
+    modern: Option<Res<crate::modern_lighting::ModernLighting>>,
     dome: Query<&MeshMaterial3d<SkyMaterial>, With<Sky>>,
     mut materials: ResMut<Assets<SkyMaterial>>,
 ) {
@@ -267,7 +268,8 @@ fn update_sky_colors(
     let warp = Vec4::new(
         wrathplus_assets::quantize(light.sky_warp, 4096.0),
         wrathplus_assets::quantize(sun_az, 4096.0),
-        0.0,
+        // The linear-HDR lane (`ModernLighting::linear_hdr`): the shader decodes its gamma out.
+        if modern.is_some_and(|m| m.linear_hdr) { 1.0 } else { 0.0 },
         0.0,
     );
     wrathplus_assets::write_gated(

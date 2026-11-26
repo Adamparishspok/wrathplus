@@ -137,6 +137,27 @@ struct WowLight {
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(90) var<storage, read> wow_light: WowLight;
 
+// The linear-HDR lane (`ModernLighting::linear_hdr`, row 20.y): the gamma result above decodes to
+// linear light at the exit, so the frame holds linear values for the camera's Bevy tonemapper.
+// Off (Classic and default Plus), the raw gamma bytes pass through untouched.
+fn linear_frame_on() -> bool {
+    return wow_light.point_count.y > 0.5;
+}
+fn frame_rgb(c: vec3<f32>) -> vec3<f32> {
+    if (!linear_frame_on()) {
+        return c;
+    }
+    let g = max(c, vec3<f32>(0.0));
+    return select(pow((g + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), g / 12.92, g <= vec3<f32>(0.04045));
+}
+// A Mod2x source: the blend is `2 × src × dst`, so the decoded multiplier is `decode(2g) / 2`.
+fn frame_rgb_mod2x(c: vec3<f32>) -> vec3<f32> {
+    if (!linear_frame_on()) {
+        return c;
+    }
+    return frame_rgb(c * 2.0) * 0.5;
+}
+
 // The M2 cutout alpha-test reference, 224/255; in sync with `materials::VANILLA_ALPHA_KEY_REF`.
 const VANILLA_ALPHA_KEY: f32 = 0.8784314;
 
@@ -983,7 +1004,8 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     let is_additive = (u32(m.clutter_fade.z) & 4u) != 0u;
     var out_rgb = rgb;
     if (is_additive) {
-        out_rgb = out_rgb * faded_alpha;
+        // Decode before the weight: the linear lane sums linear light, `decode(rgb) × α`.
+        out_rgb = frame_rgb(out_rgb) * faded_alpha;
     }
     // Mod (bit 7) and Mod2x (bit 8) read no source alpha, so the fade rides the colour as in the
     // reference: texenv preset 5, `mix(prev.rgb, tex.rgb, prev.a)`, with the primary colour forced
@@ -992,6 +1014,13 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     if (is_mod || is_mod2x) {
         let identity = select(vec3<f32>(1.0), vec3<f32>(0.5), is_mod2x);
         out_rgb = mix(identity, out_rgb, obj_fade);
+    }
+    // The linear lane: a Mod multiplier decodes as itself (power law), a Mod2x one through its
+    // doubling; every other blend decodes its colour. The additive arm decoded above.
+    if (is_mod2x) {
+        out_rgb = frame_rgb_mod2x(out_rgb);
+    } else if (!is_additive) {
+        out_rgb = frame_rgb(out_rgb);
     }
     // Raw gamma out: blending happens in gamma like the reference's byte framebuffer; the frame
     // decodes once, in the FFXGlow combine.

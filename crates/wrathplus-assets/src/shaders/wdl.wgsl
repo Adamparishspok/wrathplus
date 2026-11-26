@@ -34,8 +34,31 @@ struct WowLight {
     _light_spec: vec4<f32>,    // 3
     fog_color: vec4<f32>,      // 4 rgb = Light.dbc row 7 (gamma 0..1); w = enable (>0.5 ⇒ blend)
     fog_params: vec4<f32>,     // 5 xy = scene fog start/end (unread); w = farclip wall (0 = off)
+    _rows_6_19: array<vec4<f32>, 14>,
+    point_count: vec4<f32>,    // 20 y = the linear-HDR lane
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(90) var<storage, read> w: WowLight;
+
+// The linear-HDR lane (`ModernLighting::linear_hdr`, row 20.y): the gamma result above decodes to
+// linear light at the exit, so the frame holds linear values for the camera's Bevy tonemapper.
+// Off (Classic and default Plus), the raw gamma bytes pass through untouched.
+fn linear_frame_on() -> bool {
+    return w.point_count.y > 0.5;
+}
+fn frame_rgb(c: vec3<f32>) -> vec3<f32> {
+    if (!linear_frame_on()) {
+        return c;
+    }
+    let g = max(c, vec3<f32>(0.0));
+    return select(pow((g + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), g / 12.92, g <= vec3<f32>(0.04045));
+}
+// A Mod2x source: the blend is `2 × src × dst`, so the decoded multiplier is `decode(2g) / 2`.
+fn frame_rgb_mod2x(c: vec3<f32>) -> vec3<f32> {
+    if (!linear_frame_on()) {
+        return c;
+    }
+    return frame_rgb(c * 2.0) * 0.5;
+}
 
 struct WdlVsOut {
     @builtin(position) clip_position: vec4<f32>,
@@ -79,7 +102,7 @@ fn fragment(in: WdlVsOut) -> WdlFsOut {
 
     var out: WdlFsOut;
     // Raw gamma out; the frame decodes once, in the FFXGlow combine.
-    out.color = vec4<f32>(rgb, 1.0);
+    out.color = vec4<f32>(frame_rgb(rgb), 1.0);
     // The depth clamp. `view_z_to_depth_ndc` takes view-space z, negative in front of the camera,
     // so the wall is at `-farclip`.
     var depth = in.clip_position.z;

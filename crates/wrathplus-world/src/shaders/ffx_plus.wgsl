@@ -22,7 +22,12 @@ struct FfxCombine {
 // Plus filters operate in linear light, never on UI or booth targets.
 fn decode_sample(uv: vec2<f32>) -> vec4<f32> {
     let c = textureSample(in_tex, in_samp, uv);
+#ifdef LINEAR_IN
+    // A linear HDR world frame (`ModernLighting::linear_hdr`): already linear light.
+    return vec4<f32>(max(c.rgb, vec3<f32>(0.0)), c.a);
+#else
     return vec4<f32>(srgb_to_linear(max(c.rgb, vec3<f32>(0.0))), c.a);
+#endif
 }
 
 @fragment
@@ -98,7 +103,12 @@ fn filmic(c: vec3<f32>) -> vec3<f32> {
 
 fn combine_body(uv: vec2<f32>, frag_coord: vec2<f32>) -> vec4<f32> {
     let scene = textureSample(in_tex, in_samp, uv);
+#ifdef LINEAR_IN
+    // Already linear, and already through the camera's Bevy tonemapper when it has one.
+    let source = max(scene.rgb, vec3<f32>(0.0));
+#else
     let source = srgb_to_linear(max(scene.rgb, vec3<f32>(0.0)));
+#endif
     let blur = max(textureSample(blur_tex, in_samp, uv).rgb, vec3<f32>(0.0));
     var colour = mix(source, blur, ffx.lane.z);
 #ifdef PLUS_BLOOM

@@ -11,11 +11,15 @@ pub struct ModernLighting {
     pub bloom: bool,
     pub tone_mapping: bool,
     pub colour_grading: bool,
+    /// Linear HDR frame: every world shader decodes its gamma result to linear light at its exit
+    /// (row 20.y), the Plus combine skips its decode (`LINEAR_IN`), and the camera's own Bevy
+    /// tonemapper may run. Off, the frame holds gamma bytes as before.
+    pub linear_hdr: bool,
 }
 
 impl ModernLighting {
     pub fn post_process(self) -> bool {
-        self.bloom || self.tone_mapping || self.colour_grading
+        self.bloom || self.tone_mapping || self.colour_grading || self.linear_hdr
     }
 }
 
@@ -30,6 +34,9 @@ pub(crate) fn pack_fog(rows: &mut [[f32; 4]; 21], policy: ModernLighting, eye_y:
         rows[5][2] = 1.0;
         rows[19][2] = eye_y - 8.0;
         rows[19][3] = 0.025;
+    }
+    if policy.linear_hdr {
+        rows[20][1] = 1.0;
     }
 }
 
@@ -81,5 +88,19 @@ mod tests {
         rows[19][2] = 0.0;
         rows[19][3] = 0.0;
         assert_eq!(rows, [[0.0; 4]; 21]);
+    }
+
+    #[test]
+    fn linear_hdr_uses_only_row_20_y_and_switches_the_plus_combine() {
+        let mut rows = [[0.0; 4]; 21];
+        let policy = ModernLighting {
+            linear_hdr: true,
+            ..default()
+        };
+        pack_fog(&mut rows, policy, 100.0);
+        assert_eq!(rows[20], [0.0, 1.0, 0.0, 0.0]);
+        rows[20][1] = 0.0;
+        assert_eq!(rows, [[0.0; 4]; 21]);
+        assert!(policy.post_process());
     }
 }

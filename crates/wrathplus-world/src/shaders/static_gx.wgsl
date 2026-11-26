@@ -37,6 +37,27 @@ struct WowLight {
 }
 @group(0) @binding(1) var<storage, read> wow_light: WowLight;
 
+// The linear-HDR lane (`ModernLighting::linear_hdr`, row 20.y): the gamma result above decodes to
+// linear light at the exit, so the frame holds linear values for the camera's Bevy tonemapper.
+// Off (Classic and default Plus), the raw gamma bytes pass through untouched.
+fn linear_frame_on() -> bool {
+    return wow_light.point_count.y > 0.5;
+}
+fn frame_rgb(c: vec3<f32>) -> vec3<f32> {
+    if (!linear_frame_on()) {
+        return c;
+    }
+    let g = max(c, vec3<f32>(0.0));
+    return select(pow((g + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), g / 12.92, g <= vec3<f32>(0.04045));
+}
+// A Mod2x source: the blend is `2 × src × dst`, so the decoded multiplier is `decode(2g) / 2`.
+fn frame_rgb_mod2x(c: vec3<f32>) -> vec3<f32> {
+    if (!linear_frame_on()) {
+        return c;
+    }
+    return frame_rgb(c * 2.0) * 0.5;
+}
+
 // Per-cell state (static_gx/render.rs `cell_layout`).
 struct GxCell {
     origin: vec4<f32>, // xyz = the bake's recentring origin
@@ -442,6 +463,6 @@ fn fragment(in: GxVsOut) -> @location(0) vec4<f32> {
         }
         rgb = mix(fog_color.xyz, rgb, factor);
     }
-    // Gamma-space output; alpha pinned 1.0, every draw here is opaque.
-    return vec4<f32>(rgb, 1.0);
+    // Gamma-space output (linear on the linear-HDR lane); alpha pinned 1.0, every draw is opaque.
+    return vec4<f32>(frame_rgb(rgb), 1.0);
 }

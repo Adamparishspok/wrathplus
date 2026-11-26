@@ -59,8 +59,30 @@ struct WowLight {
     _grade: vec4<f32>,             // 17
     wmo_fog_color: vec4<f32>,      // 18 rgb = interior fog (block 2); w = enable
     wmo_fog_params: vec4<f32>,     // 19 x = start yd; y = end yd
+    point_count: vec4<f32>,        // 20 y = the linear-HDR lane
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(90) var<storage, read> wow_light: WowLight;
+
+// The linear-HDR lane (`ModernLighting::linear_hdr`, row 20.y): the gamma result above decodes to
+// linear light at the exit, so the frame holds linear values for the camera's Bevy tonemapper.
+// Off (Classic and default Plus), the raw gamma bytes pass through untouched.
+fn linear_frame_on() -> bool {
+    return wow_light.point_count.y > 0.5;
+}
+fn frame_rgb(c: vec3<f32>) -> vec3<f32> {
+    if (!linear_frame_on()) {
+        return c;
+    }
+    let g = max(c, vec3<f32>(0.0));
+    return select(pow((g + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), g / 12.92, g <= vec3<f32>(0.04045));
+}
+// A Mod2x source: the blend is `2 × src × dst`, so the decoded multiplier is `decode(2g) / 2`.
+fn frame_rgb_mod2x(c: vec3<f32>) -> vec3<f32> {
+    if (!linear_frame_on()) {
+        return c;
+    }
+    return frame_rgb(c * 2.0) * 0.5;
+}
 
 struct LiquidVsOut {
     @builtin(position) clip_position: vec4<f32>,
@@ -290,8 +312,14 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     return vec4<f32>(rgb, clamp(alpha, 0.0, 1.0));
 }
 
+// Every arm below writes gamma under straight alpha; the exit decodes once on the linear lane.
 @fragment
 fn fragment(in: LiquidVsOut) -> @location(0) vec4<f32> {
+    let c = fragment_gamma(in);
+    return vec4<f32>(frame_rgb(c.rgb), c.a);
+}
+
+fn fragment_gamma(in: LiquidVsOut) -> vec4<f32> {
     // The far-clip wall, as terrain and models: discard beyond `fog_params.w` (0 disables it).
     if (wow_light.fog_params.w > 0.0) {
         let clip_z = -(view.view_from_world * vec4<f32>(in.world_position.xyz, 1.0)).z;

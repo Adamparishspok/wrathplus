@@ -82,7 +82,26 @@ impl Plugin for SunPlugin {
                 apply_celestial_visibility
                     .after(crate::skybox::SkyboxResolve)
                     .after(crate::liquid::SubmersionVerdict),
-            );
+            )
+            .add_systems(Update, sync_celestial_linear);
+    }
+}
+
+/// The linear-HDR lane on every disc and glare (`CelestialExt::span.z`), on a policy change.
+fn sync_celestial_linear(
+    modern: Option<Res<crate::modern_lighting::ModernLighting>>,
+    mut materials: ResMut<Assets<CelestialMaterial>>,
+) {
+    let lane = if modern.as_ref().is_some_and(|m| m.linear_hdr) { 1.0 } else { 0.0 };
+    let stale: Vec<_> = materials
+        .iter()
+        .filter(|(_, m)| m.extension.span.z != lane)
+        .map(|(id, _)| id)
+        .collect();
+    for id in stale {
+        if let Some(m) = materials.get_mut(id) {
+            m.extension.span.z = lane;
+        }
     }
 }
 

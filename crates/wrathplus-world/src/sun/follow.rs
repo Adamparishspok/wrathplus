@@ -312,12 +312,14 @@ pub(super) fn follow_sun(
                     &mat.0,
                     |m| {
                         m.base.base_color != color
-                            || m.extension.span != span
+                            || m.extension.span.xy() != span.xy()
                             || m.extension.fade.w != fade_w
                     },
                     |m| {
+                        // Only `.xy`: `.z` is the linear-HDR lane (`sync_celestial_linear`).
                         m.base.base_color = color;
-                        m.extension.span = span;
+                        m.extension.span.x = span.x;
+                        m.extension.span.y = span.y;
                         m.extension.fade.w = fade_w;
                     },
                 );
@@ -416,12 +418,14 @@ pub(super) fn follow_moons(
                     &mat.0,
                     |m| {
                         m.base.base_color != color
-                            || m.extension.span != span
+                            || m.extension.span.xy() != span.xy()
                             || m.extension.fade.w != fade_w
                     },
                     |m| {
+                        // Only `.xy`: `.z` is the linear-HDR lane (`sync_celestial_linear`).
                         m.base.base_color = color;
-                        m.extension.span = span;
+                        m.extension.span.x = span.x;
+                        m.extension.span.y = span.y;
                         m.extension.fade.w = fade_w;
                     },
                 );

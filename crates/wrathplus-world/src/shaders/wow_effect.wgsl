@@ -32,12 +32,34 @@ struct WowLight {
     grade: vec4<f32>,
     wmo_fog_color: vec4<f32>,
     wmo_fog_params: vec4<f32>, // zw Plus height base/falloff; Classic zero
+    point_count: vec4<f32>,    // row 20: y = the linear-HDR lane
 };
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var effect_texture: texture_2d<f32>;
 @group(1) @binding(1) var effect_sampler: sampler;
 @group(1) @binding(2) var<storage, read> wow_light: WowLight;
+
+// The linear-HDR lane (`ModernLighting::linear_hdr`, row 20.y): the gamma result above decodes to
+// linear light at the exit, so the frame holds linear values for the camera's Bevy tonemapper.
+// Off (Classic and default Plus), the raw gamma bytes pass through untouched.
+fn linear_frame_on() -> bool {
+    return wow_light.point_count.y > 0.5;
+}
+fn frame_rgb(c: vec3<f32>) -> vec3<f32> {
+    if (!linear_frame_on()) {
+        return c;
+    }
+    let g = max(c, vec3<f32>(0.0));
+    return select(pow((g + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), g / 12.92, g <= vec3<f32>(0.04045));
+}
+// A Mod2x source: the blend is `2 × src × dst`, so the decoded multiplier is `decode(2g) / 2`.
+fn frame_rgb_mod2x(c: vec3<f32>) -> vec3<f32> {
+    if (!linear_frame_on()) {
+        return c;
+    }
+    return frame_rgb(c * 2.0) * 0.5;
+}
 // Per-draw params. `fog`: x the fog colour policy, `0x70baf0`'s per-blend table (0 off for file
 // flag 0x8, 1 scene, 2 black for Add, 3 white for Mod, 4 grey for Mod2x); y rain's forced fog, zw
 // its start and end. `clip`: the target rect in pixels (min.xy, max.xy), the whole target when
@@ -167,8 +189,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let factor = clamp((wow_params.fog.w - in.view_z) / denom, 0.0, 1.0);
         rgb = mix(RAIN_FOG_GREY, rgb, factor);
     }
+#ifdef BLEND_MOD2X
+    rgb = frame_rgb_mod2x(rgb);
+#else
+    rgb = frame_rgb(rgb);
+#endif
 #ifdef BLEND_ADD
-    // Premultiplied in gamma, so stacked quads sum like the reference's bytes.
+    // Premultiplied in gamma (linear light on the linear-HDR lane), so stacked quads sum like the
+    // reference's bytes.
     return vec4<f32>(rgb * c.a, 0.0);
 #else
 #ifdef BLEND_OPAQUE

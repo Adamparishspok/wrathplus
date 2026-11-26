@@ -53,8 +53,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         }
     }
 
-    // `base.rgb` arrives linear (Bevy decodes the sRGB texture); the target takes gamma values.
-    let gamma = linear_to_srgb(base.rgb);
+    // `base.rgb` arrives linear (Bevy decodes the sRGB texture); the target takes gamma values,
+    // or linear ones on the linear-HDR lane (`span.z`).
+    let gamma = select(linear_to_srgb(base.rgb), base.rgb, span.z > 0.5);
     if celestial.z >= 0.5 {
         // Glare: alpha 0 under `AlphaMode::Add` gives `dst + gamma * a`, `a` the flare envelope.
         return vec4<f32>(gamma * a * celestial.y, 0.0);

@@ -167,6 +167,31 @@ pub(super) fn setup_cloud_layer(
     commands.insert_resource(CloudLayer { image, material });
 }
 
+/// The linear-HDR lane (`ModernLighting::linear_hdr`): the same gamma bytes sampled through the
+/// sRGB view decode to linear light, which the premultiplied blend then sums in linear.
+pub(super) fn sync_cloud_linear(
+    modern: Option<Res<crate::modern_lighting::ModernLighting>>,
+    layer: Option<Res<CloudLayer>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let Some(layer) = layer else {
+        return;
+    };
+    let want = if modern.is_some_and(|m| m.linear_hdr) {
+        TextureFormat::Rgba8UnormSrgb
+    } else {
+        TextureFormat::Rgba8Unorm
+    };
+    let stale = images
+        .get(&layer.image)
+        .is_some_and(|img| img.texture_descriptor.format != want);
+    if stale {
+        if let Some(img) = images.get_mut(&layer.image) {
+            img.texture_descriptor.format = want;
+        }
+    }
+}
+
 /// Hides the dome with the rest of the sky: under a WMO skybox past weight 0.99, as `CSky::Render`
 /// skips all six sky elements on one flag (`0x6d4a3b`), and while submerged, as the scene skips
 /// `CSky::Render` (`0x6812a4`).

@@ -28,10 +28,12 @@ pub enum Feature {
     ColourGrading,
     ReadableText,
     AmbientOcclusion,
+    /// A linear HDR world frame (`ModernLighting::linear_hdr`); opt-in, off by default in Plus.
+    LinearHdr,
 }
 
 impl Feature {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::AssetOverrides,
         Self::Shadows,
         Self::Fog,
@@ -40,10 +42,14 @@ impl Feature {
         Self::ColourGrading,
         Self::ReadableText,
         Self::AmbientOcclusion,
+        Self::LinearHdr,
     ];
 
     pub const fn plus_default(self) -> bool {
-        !matches!(self, Self::ReadableText | Self::AmbientOcclusion)
+        !matches!(
+            self,
+            Self::ReadableText | Self::AmbientOcclusion | Self::LinearHdr
+        )
     }
 
     /// The config spelling (`[experience.features]` keys).
@@ -57,6 +63,7 @@ impl Feature {
             Self::ColourGrading => "colour_grading",
             Self::ReadableText => "readable_text",
             Self::AmbientOcclusion => "ambient_occlusion",
+            Self::LinearHdr => "linear_hdr",
         }
     }
 
@@ -330,6 +337,7 @@ fn lighting_policy(experience: &Experience) -> wrathplus_world::modern_lighting:
         bloom: experience.enabled(Feature::Bloom),
         tone_mapping: experience.enabled(Feature::ToneMapping),
         colour_grading: experience.enabled(Feature::ColourGrading),
+        linear_hdr: experience.enabled(Feature::LinearHdr),
     }
 }
 

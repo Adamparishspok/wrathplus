@@ -27,7 +27,8 @@ pub type CelestialMaterial = ExtendedMaterial<StandardMaterial, CelestialExt>;
 pub struct CelestialExt {
     #[uniform(100)]
     pub(super) fade: Vec4,
-    /// The disc quad's bottom (`.x`) and top (`.y`) edges in sin-elevation, written each frame.
+    /// The disc quad's bottom (`.x`) and top (`.y`) edges in sin-elevation, written each frame;
+    /// `.z` the linear-HDR lane (`super::sync_celestial_linear`): no gamma encode at the exit.
     #[uniform(101)]
     pub(super) span: Vec4,
 }

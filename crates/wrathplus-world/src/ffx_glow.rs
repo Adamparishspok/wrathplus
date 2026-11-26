@@ -371,6 +371,7 @@ struct FfxGlowPipelines {
     gauss_h: CachedRenderPipelineId,
     gauss_v: CachedRenderPipelineId,
     plus_downsample: CachedRenderPipelineId,
+    plus_linear_downsample: CachedRenderPipelineId,
     plus_gauss_h: CachedRenderPipelineId,
     plus_gauss_v: CachedRenderPipelineId,
     combine: FfxCombinePipeline,
@@ -396,7 +397,7 @@ struct FfxCombineKey {
     inside_2d: Option<u32>,
     /// The underwater entry (`fs_combine_wave`), its own pipeline so a dry frame pays nothing.
     wave: bool,
-    plus: [bool; 3],
+    plus: [bool; 4],
 }
 
 impl SpecializedRenderPipeline for FfxCombinePipeline {
@@ -417,7 +418,7 @@ impl SpecializedRenderPipeline for FfxCombinePipeline {
         for (enabled, name) in
             key.plus
                 .into_iter()
-                .zip(["PLUS_BLOOM", "PLUS_TONE_MAPPING", "PLUS_COLOUR_GRADING"])
+                .zip(["PLUS_BLOOM", "PLUS_TONE_MAPPING", "PLUS_COLOUR_GRADING", "LINEAR_IN"])
         {
             if enabled {
                 defs.push(name.into());
@@ -569,6 +570,14 @@ fn init_pipelines(
         pipeline_cache.queue_render_pipeline(descriptor)
     };
     let plus_downsample = plus_filter("ffx_plus_downsample", "fs_downsample");
+    // A linear HDR frame (`ModernLighting::linear_hdr`) is already decoded: no `srgb_to_linear`.
+    let plus_linear_downsample = {
+        let mut descriptor = pipeline("ffx_plus_linear_downsample", &layout_filter, "fs_downsample");
+        let fragment = descriptor.fragment.as_mut().unwrap();
+        fragment.shader = plus_shader.clone();
+        fragment.shader_defs.push("LINEAR_IN".into());
+        pipeline_cache.queue_render_pipeline(descriptor)
+    };
     let plus_gauss_h = plus_filter("ffx_plus_h", "fs_gauss_h");
     let plus_gauss_v = plus_filter("ffx_plus_v", "fs_gauss_v");
     let combine = FfxCombinePipeline {
@@ -587,6 +596,7 @@ fn init_pipelines(
         gauss_h,
         gauss_v,
         plus_downsample,
+        plus_linear_downsample,
         plus_gauss_h,
         plus_gauss_v,
         combine,
@@ -609,7 +619,7 @@ struct FfxGlowTextures {
     /// This view's combine pair, keyed on its camera's output (`FinalPassTarget::format`), or
     /// `None` while an [`FfxBackdrop`] claims the view.
     combine: Option<FfxCombinePair>,
-    plus: [bool; 3],
+    plus: [bool; 4],
 }
 
 /// One view's dry and underwater combine pipelines, and the key they were specialised on.
@@ -620,7 +630,7 @@ struct FfxCombinePair {
     format: TextureFormat,
     /// 1 for the combine's own pass, the view's count for a backdrop draw inside a 2D main pass.
     samples: u32,
-    plus: [bool; 3],
+    plus: [bool; 4],
 }
 
 impl FfxCombinePair {
@@ -644,7 +654,7 @@ struct CombineSpecializer<'w> {
 
 impl CombineSpecializer<'_> {
     /// The combine's own pass: colour only, the decode at its exit.
-    fn pair(&mut self, format: TextureFormat, plus: [bool; 3]) -> FfxCombinePair {
+    fn pair(&mut self, format: TextureFormat, plus: [bool; 4]) -> FfxCombinePair {
         self.pair_for(format, false, None, plus)
     }
 
@@ -653,7 +663,7 @@ impl CombineSpecializer<'_> {
         &mut self,
         format: TextureFormat,
         samples: u32,
-        plus: [bool; 3],
+        plus: [bool; 4],
     ) -> FfxCombinePair {
         self.pair_for(format, true, Some(samples), plus)
     }
@@ -663,7 +673,7 @@ impl CombineSpecializer<'_> {
         format: TextureFormat,
         gamma_out: bool,
         inside_2d: Option<u32>,
-        plus: [bool; 3],
+        plus: [bool; 4],
     ) -> FfxCombinePair {
         let mut key = |wave| {
             self.cache.specialize(
@@ -893,7 +903,11 @@ impl ViewNode for FfxGlowNode {
         let plus = textures.plus.iter().any(|enabled| *enabled);
         let filters = if plus {
             [
-                pipelines.plus_downsample,
+                if textures.plus[3] {
+                    pipelines.plus_linear_downsample
+                } else {
+                    pipelines.plus_downsample
+                },
                 pipelines.plus_gauss_h,
                 pipelines.plus_gauss_v,
             ]
@@ -1699,11 +1713,16 @@ mod tests {
 }
 
 /// Explicit view identity, never inferred from player state (WOW_NO_FFX clears that state).
-fn postprocess_key(policy: ModernLighting, world: bool) -> [bool; 3] {
+fn postprocess_key(policy: ModernLighting, world: bool) -> [bool; 4] {
     if world {
-        [policy.bloom, policy.tone_mapping, policy.colour_grading]
+        [
+            policy.bloom,
+            policy.tone_mapping,
+            policy.colour_grading,
+            policy.linear_hdr,
+        ]
     } else {
-        [false; 3]
+        [false; 4]
     }
 }
 

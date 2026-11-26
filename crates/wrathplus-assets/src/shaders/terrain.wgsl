@@ -58,6 +58,27 @@ struct WowLight {
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(90) var<storage, read> wow_light: WowLight;
 
+// The linear-HDR lane (`ModernLighting::linear_hdr`, row 20.y): the gamma result above decodes to
+// linear light at the exit, so the frame holds linear values for the camera's Bevy tonemapper.
+// Off (Classic and default Plus), the raw gamma bytes pass through untouched.
+fn linear_frame_on() -> bool {
+    return wow_light.point_count.y > 0.5;
+}
+fn frame_rgb(c: vec3<f32>) -> vec3<f32> {
+    if (!linear_frame_on()) {
+        return c;
+    }
+    let g = max(c, vec3<f32>(0.0));
+    return select(pow((g + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), g / 12.92, g <= vec3<f32>(0.04045));
+}
+// A Mod2x source: the blend is `2 × src × dst`, so the decoded multiplier is `decode(2g) / 2`.
+fn frame_rgb_mod2x(c: vec3<f32>) -> vec3<f32> {
+    if (!linear_frame_on()) {
+        return c;
+    }
+    return frame_rgb(c * 2.0) * 0.5;
+}
+
 // The vertex-to-fragment payload; `specular` is clamped per vertex, then Gouraud-interpolated.
 struct TerrainVsOut {
     @builtin(position) clip_position: vec4<f32>,
@@ -283,5 +304,5 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
 
     // Raw gamma out: the framebuffer holds gamma bytes and blends in gamma like the reference's;
     // the frame's one decode is the FFXGlow combine.
-    return vec4<f32>(tuned, 1.0);
+    return vec4<f32>(frame_rgb(tuned), 1.0);
 }

@@ -2,18 +2,24 @@ use super::*;
 
 #[test]
 fn all_plus_switches_are_independent_and_booths_never_opt_in() {
-    for bits in 0..8 {
+    for bits in 0..16 {
         let policy = ModernLighting {
             shadows: true,
             fog: true,
             bloom: bits & 1 != 0,
             tone_mapping: bits & 2 != 0,
             colour_grading: bits & 4 != 0,
+            linear_hdr: bits & 8 != 0,
         };
-        assert_eq!(postprocess_key(policy, false), [false; 3]);
+        assert_eq!(postprocess_key(policy, false), [false; 4]);
         assert_eq!(
             postprocess_key(policy, true),
-            [policy.bloom, policy.tone_mapping, policy.colour_grading]
+            [
+                policy.bloom,
+                policy.tone_mapping,
+                policy.colour_grading,
+                policy.linear_hdr
+            ]
         );
     }
 }
@@ -57,5 +63,5 @@ fn plus_bloom_soft_knee_is_continuous_monotonic_and_bounded() {
 
 #[test]
 fn classic_postprocess_key_is_the_original_variant() {
-    assert_eq!(postprocess_key(ModernLighting::default(), true), [false; 3]);
+    assert_eq!(postprocess_key(ModernLighting::default(), true), [false; 4]);
 }
