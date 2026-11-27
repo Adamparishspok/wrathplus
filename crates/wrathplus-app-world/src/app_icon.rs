@@ -10,6 +10,11 @@ use bevy::window::PrimaryWindow;
 /// The 256-pixel render of the icon, embedded so the bare binary needs no file beside it.
 const ICON_PNG: &[u8] = include_bytes!("../../../packaging/icon/wrathplus-icon-256.png");
 
+/// A launcher's own icon PNG in place of ours (any square RGBA size), inserted before the first
+/// frame.
+#[derive(Resource, Clone, Copy)]
+pub struct AppIconPng(pub &'static [u8]);
+
 pub struct AppIconPlugin;
 
 impl Plugin for AppIconPlugin {
@@ -25,6 +30,7 @@ impl Plugin for AppIconPlugin {
 /// Main-thread only (`NonSendMarker`): winit's `set_window_icon` and AppKit both require it.
 fn set_app_icon(
     window: Query<Entity, With<PrimaryWindow>>,
+    own: Option<Res<AppIconPng>>,
     mut done: Local<bool>,
     _main: NonSendMarker,
 ) {
@@ -34,7 +40,8 @@ fn set_app_icon(
     let Ok(entity) = window.single() else {
         return;
     };
-    let rgba = match image::load_from_memory_with_format(ICON_PNG, image::ImageFormat::Png) {
+    let png = own.map_or(ICON_PNG, |o| o.0);
+    let rgba = match image::load_from_memory_with_format(png, image::ImageFormat::Png) {
         Ok(img) => img.to_rgba8(),
         Err(e) => {
             warn!("app icon: the embedded PNG did not decode ({e}); keeping the default");
@@ -56,7 +63,7 @@ fn set_app_icon(
         return;
     }
     #[cfg(target_os = "macos")]
-    macos::set_dock_icon(ICON_PNG);
+    macos::set_dock_icon(png);
     *done = true;
     info!("app icon: set ({w}x{h})");
 }

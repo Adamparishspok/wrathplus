@@ -71,6 +71,14 @@ pub(crate) fn lab_screens() -> bool {
     *ON
 }
 
+/// Whether a launcher also hosts the login (`WRATHPLUS_LAB_LOGIN=1` with [`lab_screens`]): it
+/// passed the credentials on the command line and shows its own screen while they connect.
+pub(crate) fn lab_login() -> bool {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("WRATHPLUS_LAB_LOGIN").as_deref() == Ok("1"));
+    lab_screens() && *ON
+}
+
 /// The run condition of a native glue screen's systems: the stock screens are off.
 pub(crate) fn native_glue() -> bool {
     !stock_glue_active()
@@ -229,6 +237,17 @@ pub(crate) fn enter_stock_login(world: &mut World) {
     if let Some(mut script) = world.get_non_send_resource_mut::<UiScript>() {
         script.set_glue_connection(false, &address);
         script.set_glue_server_type(false, false);
+    }
+    // `WRATHPLUS_LAB_LOGIN=1` (with the lab screens): a launcher already took the credentials and
+    // draws its own connecting screen, so no stock login frame shows, nor the booth behind it.
+    if lab_login() {
+        set_glue_screen(world, "lab");
+        if let Some(mut preview) = world.get_resource_mut::<crate::portrait::GluePreview>() {
+            preview.scene = None;
+            preview.look = None;
+        }
+        info!("ui_script: stock glue: AccountLogin handed to the launcher's own screen");
+        return;
     }
     set_glue_screen(world, "login");
     // `--fill-only`: the launch's credentials wait in the boxes for the player's Login.
