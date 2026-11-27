@@ -35,6 +35,7 @@
 
 use std::path::Path;
 
+mod gameobjects;
 mod spells;
 
 use bevy::asset::io::AssetSourceBuilder;
@@ -147,6 +148,10 @@ impl Plugin for CustomGltfPlugin {
             app.add_systems(Update, sync_model_light);
         }
         app.add_systems(Update, sync_fog);
+        let dressing_gos = std::env::var_os(gameobjects::GO_DISPLAYS_ENV).is_some();
+        if dressing_gos {
+            app.add_systems(Update, gameobjects::dress_gameobjects);
+        }
         app.init_resource::<CustomIndoors>();
         if std::env::var_os(PROPS_ENV).is_some() {
             app.init_resource::<wrathplus_world::weather::ForcedIndoors>();
@@ -181,7 +186,7 @@ impl Plugin for CustomGltfPlugin {
                 PostUpdate,
                 hide_dressed_m2.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             );
-        } else if std::env::var_os(PROPS_ENV).is_none() {
+        } else if std::env::var_os(PROPS_ENV).is_none() && !dressing_gos {
             app.add_systems(Update, spawn_once);
         }
     }

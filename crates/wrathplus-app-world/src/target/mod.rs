@@ -316,6 +316,12 @@ impl Plugin for TargetPlugin {
             .add_message::<click::DeselectGuid>()
             .add_message::<Interact>()
             .add_systems(
+                PreUpdate,
+                hover_probe::click
+                    .before(bevy::input::InputSystems)
+                    .run_if(hover_probe::click_wanted),
+            )
+            .add_systems(
                 Startup,
                 (
                     ring::setup_ring,

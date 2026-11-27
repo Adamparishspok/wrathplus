@@ -142,6 +142,54 @@ impl LockedAim {
     }
 }
 
+/// `WOW_HOVER_PROBE_CLICK=<entry>`, with the probe armed: the first time the pick holds a
+/// GameObject of that template entry, one right click on it, sent as the window's own
+/// `MouseButtonInput` (press, release the next frame), so it takes a person's path: the press
+/// latch (last frame's pick, this one), the click test, the dispatcher.
+fn click_entry() -> Option<u64> {
+    static ENTRY: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *ENTRY.get_or_init(|| {
+        std::env::var("WOW_HOVER_PROBE_CLICK")
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    })
+}
+
+pub(super) fn click_wanted() -> bool {
+    armed() && click_entry().is_some()
+}
+
+pub(super) fn click(
+    object: Res<super::HoveredObject>,
+    windows: Query<Entity, With<bevy::window::PrimaryWindow>>,
+    mut out: MessageWriter<bevy::input::mouse::MouseButtonInput>,
+    mut step: Local<u8>,
+) {
+    use bevy::input::{mouse::MouseButtonInput, ButtonState};
+    let Ok(window) = windows.single() else { return };
+    let state = match *step {
+        // A GameObject guid's entry is bits 24..48 (`HIGHGUID_GAMEOBJECT`).
+        0 if object.guid.map(|g| (g >> 24) & 0xFF_FFFF) == click_entry() => {
+            info!(
+                "hover probe: right click on {:?} (guid {:#x})",
+                object.target,
+                object.guid.unwrap_or(0)
+            );
+            ButtonState::Pressed
+        }
+        1 => ButtonState::Released,
+        _ => return,
+    };
+    *step += 1;
+    out.write(MouseButtonInput {
+        button: MouseButton::Right,
+        state,
+        window,
+    });
+}
+
 /// One log line per change: what the pick found, and the GameObject tooltip ladder's terms
 /// (eligibility, the published mouseover, the ask-once template).
 #[derive(Default)]
