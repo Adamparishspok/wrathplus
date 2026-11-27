@@ -33,7 +33,12 @@ fn the_showlist_row_carries_a_required_count_and_the_query_ends_with_the_type() 
         query.extend(w(word));
     }
     query.extend(0u16.to_le_bytes());
-    for word in [0, 0, 0, 0, 0] {
+    for word in [0, 0, 0] {
+        query.extend(w(word));
+    }
+    // AC's ten empty choice strings, then the default choice and the type.
+    query.extend([0u8; 10]);
+    for word in [0, 0] {
         query.extend(w(word));
     }
     let SessionEvent::PetitionQueryResponse(q) = decode(0x1c7, &query).unwrap() else {
