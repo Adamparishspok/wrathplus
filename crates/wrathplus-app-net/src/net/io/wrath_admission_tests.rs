@@ -1501,6 +1501,7 @@ fn every_wrath_writer_route_is_admitted() {
             },
         ),
         ("RequestRaidInfo", ClientCommand::RequestRaidInfo),
+        ("ResetInstances", ClientCommand::ResetInstances),
         (
             "GuildBankQuery",
             ClientCommand::GuildBankQuery(
