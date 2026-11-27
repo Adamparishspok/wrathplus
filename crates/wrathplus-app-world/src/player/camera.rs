@@ -1458,7 +1458,11 @@ fn apply_self_fade_to_descendants(
 
 /// True if the OS pointer is over the world camera's viewport (the whole window when it has none).
 fn cursor_in_viewport(window: &Window, camera: &Camera) -> bool {
-    let Some(cursor) = window.physical_cursor_position() else {
+    // A cursorless (headless) window points where the hover probe aims, so the probe's synthetic
+    // press is a world press like a person's; without it `WOW_HOVER_PROBE_CLICK` never clicks.
+    let Some(cursor) = window.physical_cursor_position().or_else(|| {
+        crate::target::hover_probe_point().map(|p| p * window.scale_factor())
+    }) else {
         return false;
     };
     match &camera.viewport {

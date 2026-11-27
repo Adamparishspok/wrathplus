@@ -142,8 +142,9 @@ impl LockedAim {
     }
 }
 
-/// `WOW_HOVER_PROBE_CLICK=<entry>`, with the probe armed: the first time the pick holds a
-/// GameObject of that template entry, one right click on it, sent as the window's own
+/// `WOW_HOVER_PROBE_CLICK=<entry>`, with the probe armed: whenever the pick holds a GameObject of
+/// that template entry, a right click on it, at most one per [`CLICK_EVERY`] frames (one fired
+/// under the login cover is lost, so it retries), sent as the window's own
 /// `MouseButtonInput` (press, release the next frame), so it takes a person's path: the press
 /// latch (last frame's pick, this one), the click test, the dispatcher.
 fn click_entry() -> Option<u64> {
@@ -155,6 +156,22 @@ fn click_entry() -> Option<u64> {
             .parse()
             .ok()
     })
+}
+
+/// Frames between two probe clicks: 5 s at the headless 10 fps.
+const CLICK_EVERY: u8 = 50;
+
+/// The probe click's frame step: press on a hit, release the next frame, then wait out
+/// [`CLICK_EVERY`] before the next press.
+fn click_step(step: u8, hit: bool) -> (u8, Option<bevy::input::ButtonState>) {
+    use bevy::input::ButtonState;
+    match step {
+        0 if hit => (1, Some(ButtonState::Pressed)),
+        0 => (0, None),
+        1 => (2, Some(ButtonState::Released)),
+        n if n >= CLICK_EVERY => (0, None),
+        n => (n + 1, None),
+    }
 }
 
 pub(super) fn click_wanted() -> bool {
@@ -169,20 +186,18 @@ pub(super) fn click(
 ) {
     use bevy::input::{mouse::MouseButtonInput, ButtonState};
     let Ok(window) = windows.single() else { return };
-    let state = match *step {
-        // A GameObject guid's entry is bits 24..48 (`HIGHGUID_GAMEOBJECT`).
-        0 if object.guid.map(|g| (g >> 24) & 0xFF_FFFF) == click_entry() => {
-            info!(
-                "hover probe: right click on {:?} (guid {:#x})",
-                object.target,
-                object.guid.unwrap_or(0)
-            );
-            ButtonState::Pressed
-        }
-        1 => ButtonState::Released,
-        _ => return,
-    };
-    *step += 1;
+    // A GameObject guid's entry is bits 24..48 (`HIGHGUID_GAMEOBJECT`).
+    let hit = object.guid.map(|g| (g >> 24) & 0xFF_FFFF) == click_entry();
+    let (next, state) = click_step(*step, hit);
+    *step = next;
+    let Some(state) = state else { return };
+    if state == ButtonState::Pressed {
+        info!(
+            "hover probe: right click on {:?} (guid {:#x})",
+            object.target,
+            object.guid.unwrap_or(0)
+        );
+    }
     out.write(MouseButtonInput {
         button: MouseButton::Right,
         state,
@@ -261,6 +276,22 @@ mod tests {
         assert_eq!(now(), Some(Vec2::new(3.0, 4.0)));
         publish(None);
         assert_eq!(now(), None);
+    }
+
+    #[test]
+    fn the_probe_click_presses_releases_then_waits_to_retry() {
+        use bevy::input::ButtonState::{Pressed, Released};
+        assert_eq!(click_step(0, false), (0, None));
+        assert_eq!(click_step(0, true), (1, Some(Pressed)));
+        assert_eq!(click_step(1, true), (2, Some(Released)));
+        let mut step = 2;
+        for _ in 2..CLICK_EVERY {
+            let (next, state) = click_step(step, true);
+            assert_eq!(state, None, "no press inside the cooldown");
+            step = next;
+        }
+        assert_eq!(click_step(step, true), (0, None));
+        assert_eq!(click_step(0, true), (1, Some(Pressed)), "the retry");
     }
 
     #[test]
