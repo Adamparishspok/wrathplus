@@ -15,7 +15,9 @@ mod wrath_layouts;
 mod wrath_layouts_installed_tests;
 pub use overrides::{AssetOverrides, BuiltinPack};
 mod chain;
-pub use chain::{Chain, ChainEntry, NONSTOCK_PATCHES_ENV, STOCK_MAX_PATCH};
+pub use chain::{
+    own_data_only, Chain, ChainEntry, NONSTOCK_PATCHES_ENV, OWN_DATA_ENV, STOCK_MAX_PATCH,
+};
 mod profile;
 pub use profile::DataProfile;
 mod tga;

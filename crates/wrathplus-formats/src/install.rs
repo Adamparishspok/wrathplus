@@ -53,7 +53,17 @@ fn wrathplus_checkout() -> Option<&'static Path> {
 
 /// The vanilla `Data` directory, or `None` when there is no install. Uncached, so a `$WOW_DATA`
 /// change is seen.
+///
+/// In own-data mode ([`crate::own_data_only`]) this is a placeholder directory (`$WRATHPLUS_HOME`, else the temp
+/// dir) so every boot path still opens its chain; [`crate::Chain::open_wrath`] then mounts no MPQs from it.
 pub fn wow_data() -> Option<PathBuf> {
+    if crate::own_data_only() {
+        return Some(
+            std::env::var_os("WRATHPLUS_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        );
+    }
     candidates().into_iter().find(|c| c.is_dir())
 }
 

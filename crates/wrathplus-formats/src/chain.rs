@@ -27,6 +27,15 @@ pub struct Chain {
 static LOG_STOCK_READS: std::sync::LazyLock<bool> =
     std::sync::LazyLock::new(|| std::env::var("WRATHPLUS_LOG_STOCK_READS").is_ok_and(|v| v == "1"));
 
+/// `WRATHPLUS_OWN_DATA=1` (or `[data] own_only = true`): the shipped tester mode. Every chain opens with no MPQs
+/// ([`Chain::from_overrides`]), reads come from the mod packs only, and every miss logs at warn as "own-data missing".
+pub const OWN_DATA_ENV: &str = "WRATHPLUS_OWN_DATA";
+
+/// Whether [`OWN_DATA_ENV`] is on. Uncached so `data_config` can set it at boot before any chain opens.
+pub fn own_data_only() -> bool {
+    std::env::var(OWN_DATA_ENV).is_ok_and(|v| v == "1")
+}
+
 const WRATH_ROOT_BASE_ORDER: &[&str] = &[
     "common.MPQ",
     "common-2.MPQ",
@@ -215,6 +224,15 @@ impl Chain {
     /// Base archives mount root-first then locale-specific; root and locale patch families follow,
     /// each in numeric order, stock numbers only unless `WOW_NONSTOCK_PATCHES=1`. Archive and locale-directory names are resolved case-insensitively.
     pub fn open_wrath(path: &Path, locale: &str) -> Result<Self> {
+        if own_data_only() {
+            tracing::info!("{OWN_DATA_ENV}=1: no MPQs, packs only");
+            return Ok(Self::from_overrides(
+                crate::AssetOverrides::default(),
+                crate::DataProfile::Wrath {
+                    locale: locale.into(),
+                },
+            ));
+        }
         let nonstock = std::env::var(NONSTOCK_PATCHES_ENV).is_ok_and(|v| v == "1");
         let plan = wrath_mount_plan(path, locale, nonstock)?;
         if plan.is_empty() {
@@ -248,7 +266,9 @@ impl Chain {
             || self
                 .resolve(name)
                 .is_some_and(|a| !a.is_delete_marker(name));
-        if !found && *LOG_STOCK_READS {
+        if !found && own_data_only() {
+            tracing::warn!(path = name, "own-data missing (probe)");
+        } else if !found && *LOG_STOCK_READS {
             tracing::info!(path = name, "asset missing (probe)");
         }
         found
@@ -280,7 +300,9 @@ impl Chain {
     /// looks the file up under it and reads (`Archive::open_file`) after releasing it. No I/O.
     pub fn archive_for(&self, name: &str) -> Result<Archive> {
         let resolved = self.resolve(name);
-        if *LOG_STOCK_READS {
+        if resolved.is_none() && own_data_only() {
+            tracing::warn!(path = name, "own-data missing");
+        } else if *LOG_STOCK_READS {
             match resolved {
                 Some(a) => tracing::info!(path = name, source = %a.path().display(), "asset stock"),
                 None => tracing::info!(path = name, "asset missing"),
