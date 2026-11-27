@@ -20,6 +20,8 @@ pub(super) struct Feet {
     /// Key chunks run, when there is a VM to run them (`vm`).
     pub(super) vm: bool,
     pub(super) keys: Vec<&'static str>,
+    /// The map the player is on; `None` leaves the walk's own.
+    pub(super) map: Option<u32>,
 }
 
 impl Mover for Feet {
@@ -28,6 +30,9 @@ impl Mover for Feet {
     }
     fn position(&self) -> Vec3 {
         to_bevy(self.at)
+    }
+    fn map(&self) -> Option<u32> {
+        self.map
     }
     fn walk_to_ground(&mut self, to: Vec3) -> bool {
         if self.refuse > 0 {

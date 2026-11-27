@@ -81,6 +81,8 @@ pub(super) const SETTLE: u8 = 30;
 pub(crate) trait Mover {
     fn walking(&self) -> bool;
     fn position(&self) -> Vec3;
+    /// The map the player is on now, `None` before the world knows it.
+    fn map(&self) -> Option<u32>;
     fn walk_to_ground(&mut self, to: Vec3) -> bool;
     /// Run a key verb chunk ([`PUSH`], [`PUSH_END`]); false when there is no VM to run it in.
     fn keys(&mut self, chunk: &str) -> bool;
@@ -89,6 +91,7 @@ pub(crate) trait Mover {
 struct Click<'a, 'w, 's> {
     auto: &'a mut AutoMove<'w, 's>,
     script: Option<&'a wrathplus_ui::script::UiScript>,
+    map: Option<u32>,
 }
 
 impl Mover for Click<'_, '_, '_> {
@@ -97,6 +100,9 @@ impl Mover for Click<'_, '_, '_> {
     }
     fn position(&self) -> Vec3 {
         self.auto.position()
+    }
+    fn map(&self) -> Option<u32> {
+        self.map
     }
     fn walk_to_ground(&mut self, to: Vec3) -> bool {
         self.auto.walk_to_ground(to)
@@ -111,10 +117,12 @@ pub(crate) fn walk(
     mut auto: AutoMove,
     script: Option<NonSend<wrathplus_ui::script::UiScript>>,
     cinematic: Option<Res<wrathplus_app_world::cinematic::Cinematic>>,
+    map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
 ) {
     let mut click = Click {
         auto: &mut auto,
         script: script.as_deref(),
+        map: map.map(|m| m.0),
     };
     let held = cinematic.is_some_and(|c| c.is_active());
     step(&link.0, &mut click, held);
@@ -169,6 +177,29 @@ pub(crate) fn step(nav: &Handles, mover: &mut impl Mover, held: bool) {
     let walk = &mut *walk;
     if std::mem::take(&mut walk.failed) {
         nav.walk_done("failed");
+    }
+    // A teleport to another map (an instance portal, a hearth) ends the walk: its corners are the
+    // old map's coordinates, and walking them on, or a push toward one, carries the player
+    // wherever they lie on the new map (out of a raid and straight back into its entrance).
+    if let Some(now) = mover
+        .map()
+        .filter(|&m| m != walk.map && matches!(walk.status, "walking" | "routing"))
+    {
+        if walk.pushing.is_some() && mover.keys(PUSH_END) {
+            walk.pushing = None;
+        }
+        end(
+            walk,
+            "stopped",
+            format!(
+                "the map changed ({} to {now}): a teleport ends the walk",
+                walk.map
+            ),
+        );
+        // A route still on its way from the realm is for the old map.
+        walk.ticket = 0;
+        nav.walk_done("stopped");
+        return;
     }
     if let Some(until) = walk.pushing {
         // The push ends when its time is up, or with the walk.

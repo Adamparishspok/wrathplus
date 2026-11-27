@@ -474,3 +474,41 @@ fn with_no_navmesh_anywhere_a_walk_takes_the_straight_line() {
     assert_eq!(rig.feet.clicks, [[150.0, 260.0, 31.0]]);
     assert_eq!(rig.status(), "arrived");
 }
+
+/// A walk into an instance's exit trigger: the server teleports the player to another map mid
+/// push. The walk ends there, the push let go, so the old map's corner is not walked on the new
+/// map (which carried the lab's raid bot back into the raid's entrance portal).
+#[test]
+fn a_teleport_to_another_map_ends_the_walk_and_its_push() {
+    let mut rig = Rig::in_world();
+    rig.feet.vm = true;
+    rig.lua.load("AgentMoveTo(150, 260, 31)").exec().unwrap();
+    rig.realm(&[]);
+    rig.feet.wall = Some([150.0, 260.0, 31.0]);
+    rig.realm(&["r 1 1 1 c 1000,2000,300 100,100,0 400,500,10"]);
+    rig.walk();
+    assert_eq!(rig.feet.keys, ["push"]);
+    let clicks = rig.feet.clicks.len();
+    rig.feet.map = Some(451);
+    rig.walk();
+    assert_eq!(rig.feet.keys, ["push", "let go"]);
+    assert_eq!(
+        rig.feet.clicks.len(),
+        clicks,
+        "no corner clicked on the new map"
+    );
+    assert_eq!(
+        rig.walk_status(),
+        (
+            "stopped".into(),
+            Some("the map changed (0 to 451): a teleport ends the walk".into())
+        )
+    );
+    assert_eq!(rig.events(), ["AGENT_WALK_DONE [\"stopped\"]"]);
+    // A new walk on the new map walks.
+    rig.feet.wall = None;
+    rig.world.snapshot.lock().unwrap().me.as_mut().unwrap().map = 451;
+    rig.later(1.0);
+    rig.lua.load("AgentMoveTo(150, 260, 31)").exec().unwrap();
+    assert_eq!(rig.nav.walk.lock().unwrap().map, 451);
+}
