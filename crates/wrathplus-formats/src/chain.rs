@@ -22,6 +22,11 @@ pub struct Chain {
     profile: crate::DataProfile,
 }
 
+/// `WRATHPLUS_LOG_STOCK_READS=1`: log every read served by an MPQ ("asset stock") and every miss ("asset missing"),
+/// so a headless run lists what still comes from WoW data (pack hits already log "asset override").
+static LOG_STOCK_READS: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("WRATHPLUS_LOG_STOCK_READS").is_ok_and(|v| v == "1"));
+
 const WRATH_ROOT_BASE_ORDER: &[&str] = &[
     "common.MPQ",
     "common-2.MPQ",
@@ -239,10 +244,14 @@ impl Chain {
 
     /// Whether `name` (`/` or `\`, any case) is a readable file, not a delete marker.
     pub fn contains(&self, name: &str) -> bool {
-        self.overrides.resolve(name).is_some()
+        let found = self.overrides.resolve(name).is_some()
             || self
                 .resolve(name)
-                .is_some_and(|a| !a.is_delete_marker(name))
+                .is_some_and(|a| !a.is_delete_marker(name));
+        if !found && *LOG_STOCK_READS {
+            tracing::info!(path = name, "asset missing (probe)");
+        }
+        found
     }
 
     /// The path of the archive `name` resolves to, for debugging and extraction.
@@ -270,9 +279,14 @@ impl Chain {
     /// The archive `name` reads from, as a cheap handle: a caller holding the chain behind a lock
     /// looks the file up under it and reads (`Archive::open_file`) after releasing it. No I/O.
     pub fn archive_for(&self, name: &str) -> Result<Archive> {
-        let archive = self
-            .resolve(name)
-            .ok_or_else(|| anyhow!("file not in patch chain: {name}"))?;
+        let resolved = self.resolve(name);
+        if *LOG_STOCK_READS {
+            match resolved {
+                Some(a) => tracing::info!(path = name, source = %a.path().display(), "asset stock"),
+                None => tracing::info!(path = name, "asset missing"),
+            }
+        }
+        let archive = resolved.ok_or_else(|| anyhow!("file not in patch chain: {name}"))?;
         // A tombstone deletes the path from the composite: not found, never a stale lower copy.
         if archive.is_delete_marker(name) {
             bail!(
