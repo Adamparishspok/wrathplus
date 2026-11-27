@@ -1920,6 +1920,7 @@ fn route(command: &ClientCommand) -> WrathRoute {
         | ClientCommand::GetMailList { .. }
         | ClientCommand::SetChannelWatch { .. }
         | ClientCommand::RequestRaidInfo
+        | ClientCommand::ResetInstances
         | ClientCommand::GuildBankQuery(_)
         | ClientCommand::LfgRequestPlayerLockInfo
         | ClientCommand::LfgRequestPartyLockInfo
@@ -3284,6 +3285,9 @@ pub(super) fn session_packet(command: ClientCommand) -> (u32, Vec<u8>) {
         ClientCommand::RequestRaidInfo => (
             wrathplus_protocol::wrath_instance::CMSG_REQUEST_RAID_INFO,
             Vec::new(),
+        ),
+        ClientCommand::ResetInstances => wrathplus_protocol::wrath_instance_control::encode(
+            &wrathplus_protocol::wrath_instance_control::Command::ResetInstances,
         ),
         ClientCommand::LfgRequestPlayerLockInfo => {
             let command = wrathplus_protocol::wrath_lfg::Command::RequestPlayerLockInfo;
@@ -4914,6 +4918,18 @@ mod saved_instance_command_tests {
         assert_eq!(
             session_packet(ClientCommand::RequestRaidInfo),
             (0x02cd, Vec::new())
+        );
+    }
+
+    #[test]
+    fn reset_instances_reaches_the_wire_as_cmsg_reset_instances() {
+        assert_eq!(
+            route(&ClientCommand::ResetInstances),
+            WrathRoute::NativeSession
+        );
+        assert_eq!(
+            session_packet(ClientCommand::ResetInstances),
+            (0x031d, Vec::new())
         );
     }
 }
