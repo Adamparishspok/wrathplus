@@ -418,6 +418,11 @@ impl RigPalettes {
         self.origin_mirror_generation += 1;
     }
 
+    /// Whether a slot is a booth rig, whose rows reach a mirror buffer ([`Self::mark_mirrored`]).
+    pub fn is_mirrored(&self, slot: u16) -> bool {
+        self.mirrored.get(slot as usize).copied().unwrap_or(false)
+    }
+
     /// The mouseover picker's read: the slot's world-space palette, origin added back.
     pub fn world_palette(&self, slot: u16, bones: usize) -> Option<Vec<Mat4>> {
         let o = *self.origins.get(slot as usize)?;

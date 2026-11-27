@@ -851,10 +851,11 @@ fn step_turn(
     }
 }
 
-/// Faces each [`BoothBillboard`] to the booth camera sharing its render layer: the local rotation
-/// cancels the joint's world rotation, which is read one frame stale.
+/// Faces each [`BoothBillboard`] to the camera sharing its render layer (a booth's, or the scene
+/// camera a [`super::GlueFigure`] stands under): the local rotation cancels the joint's world
+/// rotation, which is read one frame stale.
 pub(super) fn face_booth_billboards(
-    cams: Query<(&GlobalTransform, &RenderLayers, &Camera), With<super::BoothCam>>,
+    cams: Query<(&GlobalTransform, &RenderLayers, &Camera)>,
     joints: Query<&GlobalTransform>,
     mut cards: Query<(&BoothBillboard, &ChildOf, &RenderLayers, &mut Transform)>,
 ) {
@@ -1216,6 +1217,94 @@ mod tests {
                 .contains::<bevy::camera::visibility::NoFrustumCulling>()),
             "…and the static twin keeps the ordinary test — its own box IS where it draws"
         );
+    }
+
+    /// Two figures under parents at different places: each rig's palette rows and parts follow its
+    /// own parent (the camp stands a roster row per `GlueFigure`), never one shared spot.
+    #[test]
+    fn booth_figures_under_different_parents_stand_at_their_own_parents() {
+        let mut app = App::new();
+        app.add_plugins(TransformPlugin);
+        app.init_resource::<wrathplus_world::rig_palette::RigPalettes>();
+        app.init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>();
+        app.add_systems(
+            PostUpdate,
+            wrathplus_world::rig_anim::finalize_rig_worlds.after(TransformSystems::Propagate),
+        );
+        let joint = |parent, y| wrathplus_assets::ModelJoint {
+            parent,
+            local_translation: Vec3::Y * y,
+            billboard: None,
+            parent_arm: None,
+        };
+        let skeleton = wrathplus_assets::ModelSkeleton {
+            joints: vec![joint(-1, 0.0), joint(0, 1.0)],
+            spine_bone: None,
+            head_bone: None,
+        };
+        let ibp = app
+            .world_mut()
+            .resource_mut::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+            .add(bevy::mesh::skinning::SkinnedMeshInverseBindposes::from(vec![
+                Mat4::IDENTITY,
+                Mat4::IDENTITY,
+            ]));
+        let parts = vec![BoothPart {
+            skinned: Some(Handle::default()),
+            static_mesh: Handle::default(),
+            material: Handle::default(),
+            alpha_anim: None,
+            twins: BoothTwins::default(),
+            mat_anim: false,
+        }];
+        let spots = [Vec3::new(-3.0, 0.0, 1.0), Vec3::new(4.0, 0.0, -2.0)];
+        let mut palettes = app
+            .world_mut()
+            .remove_resource::<wrathplus_world::rig_palette::RigPalettes>()
+            .expect("just inserted");
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut roots = Vec::new();
+        for at in spots {
+            let parent = app.world_mut().spawn(Transform::from_translation(at)).id();
+            let root = app.world_mut().spawn((Transform::IDENTITY, ChildOf(parent))).id();
+            let mut commands = Commands::new(&mut queue, app.world());
+            spawn_booth_model(
+                &mut commands,
+                &mut palettes,
+                root,
+                RenderLayers::layer(9),
+                &parts,
+                &[],
+                Some((&skeleton, &ibp, None)),
+                None,
+                BoothMotion::Frozen,
+                [false, false],
+                &[],
+                BoothInstance::default(),
+            )
+            .finish(&mut commands);
+            roots.push(root);
+        }
+        queue.apply(app.world_mut());
+        app.world_mut().insert_resource(palettes);
+        app.update();
+        // The camp bakes a row where it spawned, then steps it onto its slot: the origin follows.
+        let parents: Vec<Entity> = roots.iter().map(|r| app.world().entity(*r).get::<ChildOf>().unwrap().parent()).collect();
+        let spots = spots.map(|p| p + Vec3::new(0.5, 0.0, 0.25));
+        for (parent, at) in parents.iter().zip(spots) {
+            app.world_mut().entity_mut(*parent).get_mut::<Transform>().unwrap().translation = at;
+        }
+        app.update();
+        let palettes = app.world().resource::<wrathplus_world::rig_palette::RigPalettes>();
+        for (root, at) in roots.iter().zip(spots) {
+            let slot = app.world().entity(*root).get::<wrathplus_world::rig_palette::RigSkin>().unwrap().slot;
+            // The rows are absolute (origin zero), so the bind pose sits at the parent's place.
+            let rows = palettes.world_palette(slot, 2).expect("rows written");
+            assert!((rows[0].w_axis.truncate() - at).length() < 1e-4, "{at}: {:?}", rows[0].w_axis);
+            let part = app.world().entity(*root).get::<Children>().unwrap().iter().next().unwrap();
+            let g = app.world().entity(part).get::<GlobalTransform>().unwrap().translation();
+            assert!((g - at).length() < 1e-4, "part follows its parent: {g} vs {at}");
+        }
     }
 
     /// World parts carry `MatAnim` too; their alpha belongs to the world's visibility pass.

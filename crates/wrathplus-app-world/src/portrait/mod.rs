@@ -62,6 +62,9 @@ pub use glue_booth::{
     GlueShown, PetLook, PreviewBillboard, PreviewEffects, PreviewPart, PreviewRider, SelectLook,
     GLUE_SLOT,
 };
+mod glue_figures;
+pub use glue_figures::GlueFigure;
+pub(crate) use glue_figures::{GlueFigureBake, GlueFigureStood};
 mod glue_stage;
 pub use glue_stage::{glue_stage, stage_from_path};
 mod light;
@@ -813,6 +816,8 @@ impl Plugin for PortraitPlugin {
             )
             // Re-face each booth's eye-glow cards to its own camera.
             .add_systems(Update, booth::face_booth_billboards)
+            // The roster figures a caller's own scene stands ([`GlueFigure`]).
+            .add_systems(Update, glue_figures::stand_glue_figures)
             // Push each booth part's sampled `MatAnim` alpha, after the sampler.
             .add_systems(
                 Update,

@@ -182,7 +182,13 @@ pub fn finalize_rig_worlds(
             };
             // Rig-relative, which translation-equivariant steps allow: at ~9.5 k yards an f32 ULP
             // (~1 mm) per matmul, fresh each frame, shimmers. `WOW_NO_RIG_REBASE=1` turns it off.
-            let origin = crate::rig_palette::rebase_origin(root_g.translation());
+            // A booth rig (a roster figure stood in a caller's scene) keeps absolute rows: the
+            // rebase's origin rides a light-buffer table the booth mirrors must keep in step, and
+            // a booth is near the map origin, where the f32 grid is fine.
+            let origin = match skin {
+                Some(s) if palettes.is_mirrored(s.slot) => Vec3::ZERO,
+                _ => crate::rig_palette::rebase_origin(root_g.translation()),
+            };
             let root_rel = crate::rig_palette::rebase_global(root_g, origin);
             let (worlds, touched) = rig_worlds(rig, root_rel, cam_basis);
             if let Some(skin) = skin {

@@ -277,6 +277,80 @@ pub(in crate::entities) fn build_glue_preview(
     state.built = true;
 }
 
+/// Assemble every [`crate::portrait::GlueFigure`] not yet built, as the select arm of
+/// [`build_glue_preview`] does; a figure whose models are still loading retries next frame.
+/// shortcut: no ghost kit, so a ghost roster row stands solid; add it if a caller shows ghosts.
+pub(in crate::entities) fn build_glue_figures(
+    mut commands: Commands,
+    figures: Query<
+        (Entity, &crate::portrait::GlueFigure),
+        (
+            Without<crate::portrait::GlueFigureBake>,
+            Without<crate::portrait::GlueFigureStood>,
+        ),
+    >,
+    creatures: Option<Res<Creatures>>,
+    characters: Option<Res<Characters>>,
+    char_create: Option<Res<CharCreate>>,
+    mut displays: Option<ResMut<ItemDisplays>>,
+    mut glows: Option<ResMut<ItemGlows>>,
+    sections: Option<Res<SkinSections>>,
+    mut images: ResMut<Assets<Image>>,
+    mut skin_composites: ResMut<SkinComposites>,
+    asset_server: Res<AssetServer>,
+    mut mats: wrathplus_world::model_render::M2BatchMaterials,
+) {
+    let (Some(creatures), Some(char_create)) = (creatures.as_deref(), char_create.as_deref())
+    else {
+        return;
+    };
+    for (e, fig) in &figures {
+        let l = fig.0;
+        let Some(display_id) = char_create.0.body_display(l.race, l.sex) else {
+            continue; // a non-playable race: nothing to stand
+        };
+        let spec = PreviewSpec {
+            class: l.class,
+            display_id,
+            race: l.race,
+            sex: l.sex,
+            skin: l.skin,
+            face: l.face,
+            hair_style: l.hair_style,
+            hair_color: l.hair_color,
+            facial_hair: l.facial_hair,
+            equipment: l.equipment,
+            emblem: None,
+            flags: l.flags,
+            ranged_in_hand: false,
+        };
+        let Some(a) = assemble(
+            &spec,
+            &mut PreviewCtx {
+                creatures,
+                characters: characters.as_deref(),
+                displays: displays.as_deref_mut(),
+                glows: glows.as_deref_mut(),
+                sections: sections.as_deref(),
+                images: &mut images,
+                skin_composites: &mut skin_composites,
+                asset_server: &asset_server,
+                mats: &mut mats,
+            },
+        ) else {
+            continue;
+        };
+        commands.entity(e).insert(crate::portrait::GlueFigureBake {
+            display_id,
+            parts: a.parts,
+            riders: a.riders,
+            effects: a.effects,
+            billboards: a.billboards,
+            grip: a.grip,
+        });
+    }
+}
+
 /// Assemble the dressing room's look, whose equipment [`crate::ui_dressup`] composed from the
 /// player's worn items and the try-ons; retries while an item model loads.
 pub(in crate::entities) fn build_dressup_preview(

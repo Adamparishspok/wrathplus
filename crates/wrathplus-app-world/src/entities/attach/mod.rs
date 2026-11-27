@@ -36,7 +36,9 @@ use dress::{spawn_group, PartDress};
 pub(super) use merge::MergedFormsCache;
 mod preview;
 pub use preview::equip_slot;
-pub(super) use preview::{build_dressup_preview, build_glue_pet, build_glue_preview};
+pub(super) use preview::{
+    build_dressup_preview, build_glue_figures, build_glue_pet, build_glue_preview,
+};
 #[cfg(test)]
 mod arrival_tests;
 mod redress;

@@ -27,7 +27,10 @@ use display::{
 
 /// Attaching a visual to each net entity: skeleton, animation, character geosets and skin, fade.
 mod attach;
-use attach::{attach_entity_visuals, build_dressup_preview, build_glue_pet, build_glue_preview};
+use attach::{
+    attach_entity_visuals, build_dressup_preview, build_glue_figures, build_glue_pet,
+    build_glue_preview,
+};
 
 /// Composited body skins by look, built off the main thread.
 mod skin_composite;
@@ -646,8 +649,9 @@ impl Plugin for EntitiesPlugin {
                 // The dest-anchored lane's three independent producers also create entries.
                 (arm_ground_effects, spawn_ground_bursts, tick_shard_emitters),
                 update_display_models.in_set(DisplayBuildSet),
-                // The glue screens' character, assembled from the display built just above.
-                build_glue_preview,
+                // The glue screens' character, assembled from the display built just above, and
+                // the roster figures a caller's own scene stands.
+                (build_glue_preview, build_glue_figures),
                 // The select screen's pet, on its own latch so a slow pet model never holds the
                 // character back.
                 build_glue_pet,
@@ -970,12 +974,14 @@ fn update_display_models(
     offline: (
         Option<Res<crate::portrait::StableBooth>>,
         Option<Res<showcase::RequestedDisplays>>,
+        // The roster figures a caller's own scene stands, with no wire entity either.
+        Query<&crate::portrait::GlueFigure>,
     ),
 ) {
     if !mats.ready() {
         return; // no lighting yet → no materials to build
     }
-    let (stable_booth, showcase) = offline;
+    let (stable_booth, showcase, figures) = offline;
     let (m2s, wmos) = (&model_assets.0, &model_assets.1);
     // Shared per display, so the materials belong to the batch; a GameObject that needs its own
     // clones them at spawn (`attach::dress`).
@@ -1014,6 +1020,14 @@ fn update_display_models(
                 actives.push((EntityKind::Player, disp));
             }
         }
+    }
+    if let Some(cc) = char_create.as_deref() {
+        actives.extend(
+            figures
+                .iter()
+                .filter_map(|f| cc.0.body_display(f.0.race, f.0.sex))
+                .map(|d| (EntityKind::Player, d)),
+        );
     }
     // The select screen's pet, a plain creature: its triple carries a `CreatureDisplayInfo` id.
     if let Some(preview) = glue_preview.as_deref() {
