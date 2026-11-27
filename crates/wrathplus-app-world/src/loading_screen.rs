@@ -54,6 +54,9 @@ const CLEAR_AFTER_READY_FRAMES: u32 = 3;
 /// [`WAIT_LOG_EVERY`] seconds.
 const WAIT_LOG_AFTER: f32 = 3.0;
 const WAIT_LOG_EVERY: f32 = 2.0;
+/// Seconds into a wait before the destination map's terrain is checked; a map whose WDT no pack or
+/// archive has never becomes resident, so the screen gives up with an error instead of hanging.
+const MISSING_MAP_CHECK_AFTER: f32 = 5.0;
 /// How far (yd) a same-map snap must move the body to count as a load. It clears every combat
 /// relocation (charge and intercept 25 yd, blink 20, knockbacks under 30), which also ends in a
 /// server teleport and must never black out the screen.
@@ -166,6 +169,8 @@ pub struct LoadingScreen {
     /// `Time::elapsed_secs` at the last raise and at the last wait log line.
     active_since: f32,
     last_wait_log: f32,
+    /// This raise's missing-map check ran ([`MISSING_MAP_CHECK_AFTER`]).
+    map_checked: bool,
     /// The avatar's position last frame, to measure a snap (applied in `Input`, a stage earlier).
     last_pos: Option<Vec3>,
 }
@@ -226,6 +231,7 @@ impl LoadingScreen {
         self.displayed = 0.0; // restart the fill for the new load
         self.active_since = now;
         self.last_wait_log = now;
+        self.map_checked = false;
         info!("loading screen: up ({reason}, map {map:?})");
     }
 
@@ -416,6 +422,24 @@ fn setup_loading_screen(
 /// Per frame: observe the lifecycle edges, run the raise and clear rules, resolve the backdrop and
 /// set the bar.
 #[allow(clippy::type_complexity)]
+/// Whether `map` can ever become resident: it has a Map.dbc directory and that directory's WDT is in
+/// the data. `Err` names what is missing, for the give-up error.
+fn map_terrain_present(
+    map: u32,
+    directory: Option<&str>,
+    contains: impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    let dir = directory.ok_or_else(|| format!("map {map} has no Map.dbc row"))?;
+    let wdt = format!("World\\Maps\\{dir}\\{dir}.wdt");
+    if contains(&wdt) {
+        Ok(())
+    } else {
+        Err(format!(
+            "map {map} ({dir}) is missing its terrain: no pack or archive has {wdt}"
+        ))
+    }
+}
+
 fn drive_loading_screen(
     mut screen: ResMut<LoadingScreen>,
     // Bundled to stay under Bevy's 16-parameter ceiling.
@@ -588,7 +612,25 @@ fn drive_loading_screen(
             }
         } else {
             screen.ready_frames = 0;
-            if now - screen.active_since > WAIT_LOG_AFTER
+            if !screen.map_checked && now - screen.active_since > MISSING_MAP_CHECK_AFTER {
+                screen.map_checked = true;
+                if let (Some(map), Some(maps), Some(assets)) =
+                    (screen.map.or(map_id), maps.as_ref(), assets.as_ref())
+                {
+                    let chain = assets.chain.lock_recover();
+                    if let Err(why) =
+                        map_terrain_present(map, maps.0.directory(map), |p| chain.contains(p))
+                    {
+                        error!(
+                            "loading screen: giving up after {:.1}s — {why}",
+                            now - screen.active_since
+                        );
+                        screen.dismiss();
+                    }
+                }
+            }
+            if screen.active
+                && now - screen.active_since > WAIT_LOG_AFTER
                 && now - screen.last_wait_log >= WAIT_LOG_EVERY
             {
                 screen.last_wait_log = now;
@@ -689,3 +731,20 @@ fn drive_loading_screen(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod missing_map_tests {
+    use super::map_terrain_present;
+
+    #[test]
+    fn a_map_without_its_wdt_or_row_is_named_missing() {
+        assert!(
+            map_terrain_present(451, Some("Lab"), |p| p == "World\\Maps\\Lab\\Lab.wdt").is_ok()
+        );
+        let err = map_terrain_present(901, Some("MonasteryInstances"), |_| false).unwrap_err();
+        assert!(err.contains("MonasteryInstances.wdt"), "{err}");
+        assert!(map_terrain_present(7, None, |_| true)
+            .unwrap_err()
+            .contains("no Map.dbc row"));
+    }
+}
