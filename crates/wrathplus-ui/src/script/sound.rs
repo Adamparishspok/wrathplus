@@ -23,6 +23,9 @@ pub enum SoundRequest {
     KitId(u32),
     /// `PlaySoundFile("path")`: a file path, no kit.
     File(String),
+    /// `StopSound()`: stop every `PlaySoundFile` channel still playing (a lab extension: 3.3.5
+    /// has no stop; the voiceover addon needs a new line to cut the last one).
+    StopFiles,
 }
 
 /// One queued `PlayMusic` or `StopMusic`, for the app's Lua music slot.
@@ -70,6 +73,18 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             let mut model = lua.app_data_mut::<Model>().expect("model app_data");
             model.sound_queue.push(SoundRequest::File(path));
             Ok(1)
+        })?,
+    )?;
+    lua.globals().set(
+        "StopSound",
+        // Not in 3.3.5 (retail's takes a handle; `PlaySoundFile` answers 1, so there is none):
+        // any argument is ignored and every playing file sound stops.
+        lua.create_function(|lua, _args: mlua::MultiValue| {
+            lua.app_data_mut::<Model>()
+                .expect("model app_data")
+                .sound_queue
+                .push(SoundRequest::StopFiles);
+            Ok(())
         })?,
     )?;
     lua.globals().set(
@@ -215,6 +230,24 @@ mod tests {
         );
         assert!(s.take_music().is_empty());
         assert!(s.take_sounds().is_empty());
+    }
+
+    /// `StopSound` queues a stop of the file channels and answers nothing, in call order.
+    #[test]
+    fn stopsound_queues_a_file_stop_in_call_order() {
+        let mut s = UiScript::new().unwrap();
+        assert_eq!(s.arity("StopSound(1)").unwrap(), 0);
+        s.run(r#"PlaySoundFile("a.mp3") StopSound() PlaySoundFile("b.mp3")"#)
+            .unwrap();
+        assert_eq!(
+            s.take_sounds(),
+            vec![
+                SoundRequest::StopFiles,
+                SoundRequest::File("a.mp3".into()),
+                SoundRequest::StopFiles,
+                SoundRequest::File("b.mp3".into()),
+            ]
+        );
     }
 
     #[test]

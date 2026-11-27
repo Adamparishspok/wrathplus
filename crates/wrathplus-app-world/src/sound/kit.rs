@@ -697,6 +697,18 @@ pub(super) fn stop_source(out: &mut SoundOutput, source: Entity) -> usize {
     before - out.channels.len()
 }
 
+/// `StopSound()`: stop the channels [`play_file`] started (kit 0, no source).
+pub(crate) fn stop_files(out: &mut SoundOutput) {
+    out.channels.retain_mut(|c| {
+        if c.kit == 0 && c.source.is_none() && !c.looping {
+            c.handle.stop(mixer::declick());
+            false
+        } else {
+            true
+        }
+    });
+}
+
 /// The `PlaySoundFile` path: a raw file with no gates and no variation, volume 1.0, 2D on the
 /// caller's category, through the kit decode cache. Kit id 0 keeps it out of kit dedupe.
 pub(crate) fn play_file(

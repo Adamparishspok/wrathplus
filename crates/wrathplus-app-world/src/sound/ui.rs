@@ -50,6 +50,10 @@ fn drain_ui_sounds(
         let kit_ref = match &req {
             SoundRequest::KitName(name) => KitRef::Name(name),
             SoundRequest::KitId(id) => KitRef::Id(*id),
+            SoundRequest::StopFiles => {
+                kit::stop_files(&mut out);
+                continue;
+            }
             SoundRequest::File(path) => {
                 // `PlaySoundFile`: by path, with no kit gates or variation.
                 if let Err(e) = kit::play_file(
