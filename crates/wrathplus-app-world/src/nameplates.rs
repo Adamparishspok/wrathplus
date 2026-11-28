@@ -159,6 +159,16 @@ pub(crate) struct NameSubject {
     pub(crate) creator_flag_200: bool,
 }
 
+/// Camera distance (world units, yards) past which another unit's overhead name hides. The camera sits a few yards behind
+/// the player, so this is about 25 yd from the player at the default zoom.
+const NAME_RANGE: f32 = 35.0;
+
+/// Whether another unit's overhead name is in range: the own unit, the target and the mouseover show at any distance,
+/// everything else within [`NAME_RANGE`] of the camera.
+fn name_in_range(is_self: bool, targeted_or_hovered: bool, camera_distance: f32) -> bool {
+    is_self || targeted_or_hovered || camera_distance <= NAME_RANGE
+}
+
 /// The a1-a3 prefix slots of the line stack (`0x608f50`), CGPlayer vtable `+0x7c/+0x80/+0x84`
 /// (`0x5ec9e0`, `0x5eca40`, `0x5eca80`): each set `PLAYER_FLAGS` bit (vmangos `Player.h:316-318`)
 /// stacks in slot order with no space before the name; the base CGUnit slots are stubs, so NPCs
@@ -390,6 +400,8 @@ pub(crate) fn drive_nameplates(
         crate::target::RelationInputs,
         // `IsSelectable`'s pet slot; `Option` for harnesses without the pet bar.
         Option<Res<crate::app_core::state::PetBar>>,
+        // The unit under the cursor: its name shows whatever the range.
+        Option<Res<crate::target::Hovered>>,
     ),
     names: Res<NameCache>,
     // The guild cache, the a5 line's text; `ResMut` because a miss sends `CMSG_GUILD_QUERY`.
@@ -411,7 +423,7 @@ pub(crate) fn drive_nameplates(
         Query<(), With<crate::entities::mount::MountChild>>,
     ),
 ) {
-    let (selection, flash, rig, vplates, bubbles, group, name_cfg, relations, pet_bar) = gates;
+    let (selection, flash, rig, vplates, bubbles, group, name_cfg, relations, pet_bar, hovered) = gates;
     let pet_guid = pet_bar
         .as_deref()
         .map_or(0, crate::app_core::state::PetBar::guid);
@@ -528,6 +540,14 @@ pub(crate) fn drive_nameplates(
                     })
                 })
         };
+        // Deviation (our UI pass): the reference compares no distance, so a row of NPCs stacks dozens of names into one
+        // unreadable band. Names beyond NAME_RANGE of the camera hide; the own unit and the target always show.
+        let show = show
+            && name_in_range(
+                is_self,
+                selection.target == Some(entity) || hovered.as_ref().is_some_and(|h| h.target == Some(entity)),
+                tf.translation.distance(cam_tf.translation),
+            );
         if !show {
             continue;
         }
@@ -821,6 +841,15 @@ mod ladder_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_range_gate() {
+        assert!(name_in_range(false, false, 20.0), "near NPC shows");
+        assert!(name_in_range(false, false, NAME_RANGE), "the edge is inclusive");
+        assert!(!name_in_range(false, false, NAME_RANGE + 0.1), "far NPC hides");
+        assert!(name_in_range(false, true, 200.0), "target or mouseover shows at any range");
+        assert!(name_in_range(true, false, 200.0), "own name is the CVar's business, not the range's");
+    }
 
     /// `>` not `>=` at the knee and `0.075*d` beyond: the jump at the knee is the reference's.
     #[test]
