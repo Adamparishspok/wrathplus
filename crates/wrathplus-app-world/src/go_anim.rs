@@ -133,13 +133,13 @@ const GO_TYPE_DOOR: i32 = 0;
 
 /// Types whose collider follows the state: DOOR and BUTTON. The static hull cannot swing with the
 /// mesh, so an open one disables it; a chest keeps its collider in every state.
-fn collision_follows_state(type_id: i32) -> bool {
+pub(crate) fn collision_follows_state(type_id: i32) -> bool {
     matches!(type_id, 0 | 1)
 }
 
 /// An absent wire state is `0`, ACTIVE, open: vmangos omits zero-valued fields, so a door that
 /// spawns open (Zul'Gurub's Forcefield 180497) sends none.
-fn collider_is_solid(wire_state: Option<u32>) -> bool {
+pub(crate) fn collider_is_solid(wire_state: Option<u32>) -> bool {
     wire_state.unwrap_or(GO_STATE_ACTIVE) == GO_STATE_READY
 }
 

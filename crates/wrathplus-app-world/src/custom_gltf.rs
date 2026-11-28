@@ -158,7 +158,7 @@ impl Plugin for CustomGltfPlugin {
         app.add_systems(Update, sync_fog);
         let dressing_gos = std::env::var_os(gameobjects::GO_DISPLAYS_ENV).is_some();
         if dressing_gos {
-            app.add_systems(Update, gameobjects::dress_gameobjects);
+            app.add_systems(Update, (gameobjects::dress_gameobjects, gameobjects::door_art_follows_state).chain());
         }
         app.init_resource::<CustomIndoors>();
         if std::env::var_os(PROPS_ENV).is_some() {

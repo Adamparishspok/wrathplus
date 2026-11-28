@@ -6,6 +6,8 @@
 //! the glTF is then all there is, and its meshes are the object's pick geometry (`GoPickPart`), so
 //! hovering and right-clicking it reach the object as a stock model would. `+solid` adds a static
 //! convex-hull collider per mesh (a mailbox, an anvil); without it the body walks through (a portal).
+//! A DOOR or BUTTON's glTF follows the object's state: shown (and solid, with `+solid`) while
+//! READY (closed), hidden and passable once the server opens it, as a battleground gate does.
 
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
@@ -92,6 +94,45 @@ pub(super) fn dress_gameobjects(
     }
 }
 
+/// Show a door's glTF only while it is closed: a static glTF cannot swing open as a door M2 does,
+/// so an opened DOOR or BUTTON (`GO_STATE_ACTIVE`) hides it and disables its `+solid` colliders.
+/// Other types keep their art in every state.
+pub(super) fn door_art_follows_state(
+    mut commands: Commands,
+    gos: Query<&crate::app_core::session::ObjectStore, With<GoDressed>>,
+    mut art: Query<(Entity, &ChildOf, &mut Visibility), With<GoArt>>,
+    children: Query<&Children>,
+    colliders: Query<Has<avian3d::prelude::ColliderDisabled>, With<avian3d::prelude::Collider>>,
+) {
+    for (e, parent, mut vis) in &mut art {
+        let Ok(store) = gos.get(parent.parent()) else {
+            continue;
+        };
+        let shown = art_shown(store.0.gameobject_type_id(), store.0.gameobject_state());
+        let want = if shown { Visibility::Inherited } else { Visibility::Hidden };
+        if *vis == want {
+            continue;
+        }
+        *vis = want;
+        for c in children.iter_descendants(e) {
+            match colliders.get(c) {
+                Ok(true) if shown => {
+                    commands.entity(c).remove::<avian3d::prelude::ColliderDisabled>();
+                }
+                Ok(false) if !shown => {
+                    commands.entity(c).insert(avian3d::prelude::ColliderDisabled);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Whether a dressed GameObject's glTF is drawn: always, except a DOOR or BUTTON that is open.
+fn art_shown(type_id: i32, wire_state: Option<u32>) -> bool {
+    !crate::go_anim::collision_follows_state(type_id) || crate::go_anim::collider_is_solid(wire_state)
+}
+
 /// Make the glTF's meshes the GameObject's pick geometry: the hover pick casts against every
 /// `GoPickPart` and walks the hit up to the object's guid, as it does a stock model's parts.
 /// shortcut: each mesh picks by its bounding box (`PickBox`), not its triangles; build a `PickMesh`
@@ -128,7 +169,7 @@ fn mark_pick_parts(
 
 #[cfg(test)]
 mod tests {
-    use super::{mark_pick_parts, parse_entry};
+    use super::{art_shown, mark_pick_parts, parse_entry};
     use bevy::prelude::*;
     use wrathplus_world::interact::{GoPickPart, PickBox};
 
@@ -175,5 +216,14 @@ mod tests {
         );
         assert_eq!(parse_entry("x=a.glb"), None);
         assert_eq!(parse_entry("7=a.glb@k"), None);
+    }
+
+    #[test]
+    fn a_door_gltf_hides_once_open() {
+        assert!(art_shown(0, Some(1)), "a closed door shows its gate");
+        assert!(!art_shown(0, Some(0)), "an open door hides it");
+        assert!(!art_shown(0, None), "no wire state is ACTIVE, open");
+        assert!(!art_shown(1, Some(0)), "a pressed button too");
+        assert!(art_shown(24, Some(0)) && art_shown(5, None), "a flag stand or generic object keeps its art");
     }
 }
