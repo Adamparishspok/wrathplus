@@ -3,8 +3,9 @@
 //! instead of an `.mdx`; every kit consumer that goes through [`super::resolve_spell_fx`] (precast,
 //! cast, impact, state and channel kits, melee spurts, loot art, level-up) then plays it at the
 //! same attach point and on the same lifecycle. Each emitter becomes a [`ParticleEmitterDef`] with
-//! constant tracks, so the M2 particle lane simulates and draws it. A path without `.vfx` never
-//! reaches this module, so stock rows behave as before.
+//! constant tracks, so the M2 particle lane simulates and draws it. Each mesh ([`MeshSpec`]) is a
+//! shape built here, drawn unlit with a scrolling texture by [`tick_own_meshes`]. A path without
+//! `.vfx` never reaches this module, so stock rows behave as before.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -36,7 +37,11 @@ pub struct VfxDef {
     /// stock M2 carried its own sound event (the level-up pillar's `$SND`).
     #[serde(default)]
     pub sound: Option<u32>,
+    #[serde(default)]
     pub emitters: Vec<EmitterSpec>,
+    /// Textured effect meshes ([`MeshSpec`]): rune discs, light columns, shield bubbles.
+    #[serde(default)]
+    pub meshes: Vec<MeshSpec>,
 }
 
 fn one() -> f32 {
@@ -200,11 +205,268 @@ impl EmitterSpec {
     }
 }
 
+/// A mesh effect's geometry, built here (no model file), in the attach frame: +Z up, base at 0.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum MeshShape {
+    /// A flat ground quad, `2·radius` square, the texture laid on it as painted (rune circles).
+    #[default]
+    Disc,
+    /// A flat band from `inner·radius` to `radius`; U runs around, V outward (ripples).
+    Ring,
+    /// An open tube of `radius` and `height`; U around, V down from the top (light columns).
+    Cylinder,
+    /// An open tube from `inner·radius` at the base to `radius` at `height` (whirlwinds).
+    Cone,
+    /// A sphere of `radius` centred on the origin; U around, V pole to pole (shield bubbles).
+    Sphere,
+    /// A ribbon `width` tall winding `turns` times up a helix of `radius` and `height`; U along it.
+    Spiral,
+    /// An upright quad, `2·radius` wide and `height` tall, across the host's forward axis.
+    Plane,
+}
+
+/// One textured effect mesh: the WoW way of drawing shields, beams, whirlwinds and ground runes, a
+/// procedural shape with its texture scrolling over it.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields, default)]
+pub struct MeshSpec {
+    pub shape: MeshShape,
+    /// Texture name, `<texture>.blp` beside the `.vfx` file, sampled with wrap so it can scroll.
+    pub texture: String,
+    pub blend: Blend,
+    /// Seconds of one pass of the over-life keys; 0 takes the effect's `life`. A persistent
+    /// instance (an aura) loops its following meshes on this period.
+    pub life: f32,
+    pub radius: f32,
+    pub height: f32,
+    /// Ring and cone: the inner (base) radius as a fraction of `radius`.
+    pub inner: f32,
+    /// Spiral: windings, and the ribbon's height in yards.
+    pub turns: f32,
+    pub width: f32,
+    /// Uniform scale at birth, `mid` and death.
+    pub sizes: [f32; 3],
+    /// RGBA at birth, `mid` and death; it multiplies the texture (A is opacity).
+    pub colors: [[f32; 4]; 3],
+    pub mid: f32,
+    /// Spin about the up axis, rad/s.
+    pub spin: f32,
+    /// UV scroll, texture widths per second, `[u, v]`.
+    pub scroll: [f32; 2],
+    /// UV tiling, `[u, v]`.
+    pub repeat: [f32; 2],
+    pub offset: [f32; 3],
+    /// Rides the host; off, it stays where it was born and ends after one `life`.
+    pub follow: bool,
+}
+
+impl Default for MeshSpec {
+    fn default() -> Self {
+        Self {
+            shape: MeshShape::Disc,
+            texture: String::new(),
+            blend: Blend::Add,
+            life: 0.0,
+            radius: 1.0,
+            height: 1.0,
+            inner: 0.5,
+            turns: 2.0,
+            width: 0.3,
+            sizes: [1.0; 3],
+            colors: [[1.0; 4]; 3],
+            mid: 0.5,
+            spin: 0.0,
+            scroll: [0.0; 2],
+            repeat: [1.0; 2],
+            offset: [0.0; 3],
+            follow: true,
+        }
+    }
+}
+
+/// A three-key over-life ramp (birth, `mid`, death), as the particle lane's `OverLife`.
+fn ramp<const N: usize>(keys: &[[f32; N]; 3], mid: f32, t: f32) -> [f32; N] {
+    let (a, b, f) = if t < mid {
+        (&keys[0], &keys[1], t / mid.max(1e-4))
+    } else {
+        (&keys[1], &keys[2], (t - mid) / (1.0 - mid).max(1e-4))
+    };
+    let f = f.clamp(0.0, 1.0);
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * f)
+}
+
+impl MeshSpec {
+    /// The shape as a Bevy mesh: WoW-frame vertices through [`wrathplus_assets::coords::wow_to_bevy`],
+    /// a `(cols + 1)·(rows + 1)` grid, both faces drawn by the material.
+    pub fn mesh(&self) -> Mesh {
+        use std::f32::consts::{PI, TAU};
+        let (r, h) = (self.radius, self.height);
+        let (cols, rows) = match self.shape {
+            MeshShape::Disc | MeshShape::Plane => (1, 1),
+            MeshShape::Ring | MeshShape::Cylinder | MeshShape::Cone => (32, 1),
+            MeshShape::Sphere => (32, 16),
+            MeshShape::Spiral => (64, 1),
+        };
+        let at = |u: f32, v: f32| -> [f32; 3] {
+            match self.shape {
+                MeshShape::Disc => [(v * 2.0 - 1.0) * r, (u * 2.0 - 1.0) * r, 0.0],
+                MeshShape::Ring => {
+                    let rr = r * (self.inner + (1.0 - self.inner) * v);
+                    [rr * (u * TAU).cos(), rr * (u * TAU).sin(), 0.0]
+                }
+                MeshShape::Cylinder | MeshShape::Cone => {
+                    let base = if self.shape == MeshShape::Cone {
+                        self.inner
+                    } else {
+                        1.0
+                    };
+                    let rr = r * (1.0 + (base - 1.0) * v);
+                    [rr * (u * TAU).cos(), rr * (u * TAU).sin(), h * (1.0 - v)]
+                }
+                MeshShape::Sphere => {
+                    let lat = PI * (0.5 - v);
+                    let rr = r * lat.cos();
+                    [rr * (u * TAU).cos(), rr * (u * TAU).sin(), r * lat.sin()]
+                }
+                MeshShape::Spiral => {
+                    let a = u * self.turns * TAU;
+                    [r * a.cos(), r * a.sin(), h * u + self.width * (0.5 - v)]
+                }
+                MeshShape::Plane => [0.0, (u * 2.0 - 1.0) * r, h * (1.0 - v)],
+            }
+        };
+        let mut pos = Vec::new();
+        let mut uv = Vec::new();
+        for j in 0..=rows {
+            for i in 0..=cols {
+                let (u, v) = (i as f32 / cols as f32, j as f32 / rows as f32);
+                pos.push(wrathplus_assets::coords::wow_to_bevy(at(u, v)).to_array());
+                uv.push([u, v]);
+            }
+        }
+        let mut idx = Vec::new();
+        for j in 0..rows {
+            for i in 0..cols {
+                let a = (j * (cols + 1) + i) as u32;
+                let b = a + cols as u32 + 1;
+                idx.extend([a, b, a + 1, a + 1, b, b + 1]);
+            }
+        }
+        let n = pos.len();
+        Mesh::new(
+            bevy::mesh::PrimitiveTopology::TriangleList,
+            bevy::asset::RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(bevy::mesh::Indices::U32(idx))
+    }
+}
+
+/// A loaded mesh effect: its spec, its built shape and its texture.
+pub struct OwnMesh {
+    pub spec: Arc<MeshSpec>,
+    /// The resolved pass length (the spec's, else the effect's `life`).
+    pub life: f32,
+    pub mesh: Handle<Mesh>,
+    pub texture: Handle<Image>,
+}
+
+/// A live effect mesh. Its material is made on first sight by [`tick_own_meshes`], which then
+/// drives scale, spin, tint and UV scroll on its own clock and despawns it after one pass (a
+/// persistent following one loops until its instance root goes).
+#[derive(Component)]
+pub struct OwnMeshLive {
+    spec: Arc<MeshSpec>,
+    life: f32,
+    texture: Handle<Image>,
+    persistent: bool,
+    born: Option<f32>,
+}
+
+/// Drive every live effect mesh ([`OwnMeshLive`]).
+pub fn tick_own_meshes(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut meshes: Query<(
+        Entity,
+        &mut OwnMeshLive,
+        &mut Transform,
+        Option<&MeshMaterial3d<StandardMaterial>>,
+        Has<ChildOf>,
+    )>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let now = time.elapsed_secs();
+    for (e, mut live, mut tf, mat, parented) in &mut meshes {
+        let born = *live.born.get_or_insert(now);
+        let age = now - born;
+        let s = &live.spec;
+        // A non-following mesh lets go once its parent's frame has propagated (a frame on).
+        if !s.follow && parented && age > 0.0 {
+            commands.entity(e).remove_parent_in_place();
+        }
+        let looping = live.persistent && s.follow;
+        let life = live.life.max(1e-3);
+        let t = if looping {
+            (age % life) / life
+        } else {
+            age / life
+        };
+        if t >= 1.0 {
+            commands.entity(e).despawn();
+            continue;
+        }
+        if parented || s.follow {
+            *tf = Transform {
+                translation: wrathplus_assets::coords::wow_to_bevy(s.offset),
+                rotation: Quat::from_rotation_y(s.spin * age),
+                scale: Vec3::splat(ramp(&s.sizes.map(|v| [v]), s.mid, t)[0]),
+            };
+        } else {
+            // Detached: keep the world spot, still sized and spun.
+            tf.scale = Vec3::splat(ramp(&s.sizes.map(|v| [v]), s.mid, t)[0]);
+        }
+        let c = ramp(&s.colors, s.mid, t);
+        let uv = bevy::math::Affine2::from_translation(Vec2::from(s.scroll) * age)
+            * bevy::math::Affine2::from_scale(Vec2::from(s.repeat));
+        let color = Color::srgba(c[0], c[1], c[2], c[3]);
+        match mat.and_then(|m| materials.get_mut(&m.0)) {
+            Some(m) => {
+                m.base_color = color;
+                m.uv_transform = uv;
+            }
+            None => {
+                let handle = materials.add(StandardMaterial {
+                    base_color: color,
+                    base_color_texture: Some(live.texture.clone()),
+                    uv_transform: uv,
+                    // Effect light: unlit, both faces, no depth write (`Add` and `Blend` both
+                    // sort as transparent), as the raid marks draw.
+                    unlit: true,
+                    cull_mode: None,
+                    double_sided: true,
+                    alpha_mode: match s.blend {
+                        Blend::Add => AlphaMode::Add,
+                        Blend::Alpha => AlphaMode::Blend,
+                    },
+                    ..default()
+                });
+                commands.entity(e).insert(MeshMaterial3d(handle));
+            }
+        }
+    }
+}
+
 /// A loaded effect, its emitters ready for [`particles::spawn_emitter`].
 pub struct OwnEffect {
+    /// A one-shot's span: the file's `life`, or its longest following mesh, whichever is longer.
     pub life: f32,
     pub sound: Option<u32>,
     pub emitters: Vec<ModelEmitter>,
+    pub meshes: Vec<OwnMesh>,
 }
 
 /// Loaded effects by lowercased path; `None` caches a file that failed, so it warns once.
@@ -275,16 +537,56 @@ fn build(path: &str, def: &VfxDef, asset_server: &AssetServer) -> OwnEffect {
             idle_seq: 0,
         })
         .collect();
+    let meshes: Vec<OwnMesh> = def
+        .meshes
+        .iter()
+        .map(|m| OwnMesh {
+            spec: Arc::new(m.clone()),
+            life: if m.life > 0.0 { m.life } else { def.life },
+            mesh: asset_server.add(m.mesh()),
+            // Wrapped both ways: the texture scrolls.
+            texture: asset_server.load(wrathplus_assets::texture_url(
+                &texture_path(path, &m.texture),
+                (true, true),
+            )),
+        })
+        .collect();
+    let life = meshes
+        .iter()
+        .filter(|m| m.spec.follow)
+        .fold(def.life, |a, m| a.max(m.life));
     OwnEffect {
-        life: def.life,
+        life,
         sound: def.sound,
         emitters,
+        meshes,
     }
 }
 
-/// Hang `fx`'s emitters on an instance root. Its particles drain when the root goes, as the M2
-/// lane's teardown drains them.
-pub fn spawn_own(commands: &mut Commands, root: Entity, fx: &OwnEffect) {
+/// Hang `fx`'s emitters and meshes on an instance root. Its particles drain when the root goes, as
+/// the M2 lane's teardown drains them; its following meshes go with it.
+pub fn spawn_own(commands: &mut Commands, root: Entity, fx: &OwnEffect, persistent: bool) {
+    for m in &fx.meshes {
+        let e = commands
+            .spawn((
+                Mesh3d(m.mesh.clone()),
+                Transform::from_translation(wrathplus_assets::coords::wow_to_bevy(m.spec.offset))
+                    .with_scale(Vec3::splat(m.spec.sizes[0])),
+                Visibility::default(),
+                bevy::light::NotShadowCaster,
+                // A spun or scaled shape outgrows a bind-time bound; effects are few.
+                bevy::camera::visibility::NoFrustumCulling,
+                OwnMeshLive {
+                    spec: m.spec.clone(),
+                    life: m.life,
+                    texture: m.texture.clone(),
+                    persistent,
+                    born: None,
+                },
+            ))
+            .id();
+        commands.entity(root).add_child(e);
+    }
     for em in &fx.emitters {
         particles::spawn_emitter(
             commands,
@@ -340,6 +642,47 @@ mod tests {
     }
 
     #[test]
+    fn meshes_parse_and_build_their_shapes() {
+        let def: VfxDef = serde_json::from_str(
+            r#"{"life": 1, "meshes": [
+                {"shape": "disc", "texture": "rune_circle", "radius": 1.5, "spin": 0.8},
+                {"shape": "cylinder", "texture": "holy_rays", "blend": "alpha", "height": 4,
+                 "scroll": [0, -1.2], "repeat": [3, 1], "follow": false, "life": 0.6},
+                {"shape": "spiral", "texture": "wind_streak", "turns": 3},
+                {"shape": "sphere", "texture": "shield_rim"}, {"shape": "ring", "texture": "a"},
+                {"shape": "cone", "texture": "a"}, {"shape": "plane", "texture": "a"}]}"#,
+        )
+        .unwrap();
+        assert!(def.emitters.is_empty());
+        let m = &def.meshes;
+        assert_eq!(
+            (m[0].shape, m[0].radius, m[0].spin),
+            (MeshShape::Disc, 1.5, 0.8)
+        );
+        assert_eq!(
+            (m[1].blend, m[1].scroll, m[1].repeat),
+            (Blend::Alpha, [0.0, -1.2], [3.0, 1.0])
+        );
+        assert!(!m[1].follow && m[0].follow);
+        let verts = |s: &MeshSpec| s.mesh().count_vertices();
+        assert_eq!(verts(&m[0]), 4);
+        assert_eq!(verts(&m[1]), 33 * 2);
+        assert_eq!(verts(&m[3]), 33 * 17);
+        // The cylinder stands 4 yd up Bevy's +Y; the disc lies flat.
+        let ys = |s: &MeshSpec| match s.mesh().attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) => p
+                .iter()
+                .map(|v| v[1])
+                .fold((f32::MAX, f32::MIN), |a, y| (a.0.min(y), a.1.max(y))),
+            _ => unreachable!(),
+        };
+        assert_eq!(ys(&m[1]), (0.0, 4.0));
+        assert_eq!(ys(&m[0]), (0.0, 0.0));
+        assert!(serde_json::from_str::<VfxDef>(r#"{"meshes": [{"shape": "torus"}]}"#).is_err());
+        assert_eq!(ramp(&[[0.0], [1.0], [0.0]], 0.25, 0.25), [1.0]);
+    }
+
+    #[test]
     fn an_unknown_field_is_an_error_not_a_silent_default() {
         let bad = r#"{"emitters": [{"texture": "a", "colour": [1,1,1,1]}]}"#;
         assert!(serde_json::from_str::<VfxDef>(bad).is_err());
@@ -378,7 +721,11 @@ mod tests {
         paths.sort();
         paths.dedup();
         assert!(paths.len() >= 30, "kit slots naming ours: {}", paths.len());
-        for name in ["HARDCODED Unit Level Up", "HARDCODED Loot Art"] {
+        for name in [
+            "HARDCODED Unit Level Up",
+            "HARDCODED Loot Art",
+            "HARDCODED Mount Poof",
+        ] {
             let (_, p) = cat.hardcoded_effect(name).unwrap();
             assert!(is_vfx_path(p), "{name} -> {p}");
             paths.push(p.to_string());
@@ -389,6 +736,9 @@ mod tests {
             for em in &def.emitters {
                 chain.read_file(&texture_path(p, &em.texture)).unwrap();
                 assert!(em.emitter_def().timing.peak_rate() > 0.0, "{p} emits");
+            }
+            for m in &def.meshes {
+                chain.read_file(&texture_path(p, &m.texture)).unwrap();
             }
         }
     }

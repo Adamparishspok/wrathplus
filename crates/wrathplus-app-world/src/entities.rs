@@ -671,7 +671,7 @@ impl Plugin for EntitiesPlugin {
                     spell_fx::tend_world_plants,
                 ),
                 // After attach, so a tint clone's first drawn frame is on its own clock.
-                spell_fx::tick_fx_tint,
+                (spell_fx::tick_fx_tint, spell_fx::own_vfx::tick_own_meshes),
                 // Event keyframes and completion callbacks, after attach so a just-spawned
                 // instance's first window `[0, cur]` fires this frame.
                 (spell_fx::fire_fx_anim_events, spell_fx::advance_fx_anim),

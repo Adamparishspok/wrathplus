@@ -914,7 +914,7 @@ pub(super) fn attach_spell_fx(
             };
             let Some(dm) = dm else {
                 let own = own.expect("no model means ours");
-                own_vfx::spawn_own(&mut commands, root, &own);
+                own_vfx::spawn_own(&mut commands, root, &own, inst.persistent);
                 inst.root = Some(root);
                 if !inst.persistent {
                     inst.expires = Some(now + own.life);

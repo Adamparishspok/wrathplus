@@ -354,6 +354,7 @@ fn an_own_vfx_instance_spawns_particle_emitters_instead_of_a_model() {
                     idle_seq: 0,
                 })
                 .collect(),
+            meshes: Vec::new(),
         },
     );
     app.insert_resource(fx);
@@ -381,4 +382,89 @@ fn an_own_vfx_instance_spawns_particle_emitters_instead_of_a_model() {
         .filter(|e| e.anchor() == Some(root))
         .collect();
     assert_eq!(anchored.len(), 1, "one emitter on the instance root");
+}
+
+/// A `.vfx` with a mesh spawns a textured mesh under the instance root, which gets its unlit
+/// material on first sight and despawns after its own life; the one-shot root outlives the
+/// file's shorter `life` to the mesh's.
+#[test]
+fn an_own_vfx_mesh_spawns_under_the_root_and_ends_after_its_life() {
+    let (mut app, unit, roots) = standing(&[false]);
+    app.world_mut().entity_mut(roots[0]).despawn();
+    app.init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<Image>()
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ))
+        .add_systems(Update, own_vfx::tick_own_meshes.after(attach_spell_fx));
+    let path = "Spells\\Lab\\level_up.vfx";
+    {
+        let world = app.world_mut();
+        let mut att = world.entity_mut(unit);
+        let mut att = att.get_mut::<FxAttached>().unwrap();
+        att.instances[0] = FxInstance {
+            spell_id: 0,
+            persistent: false,
+            class: FxClass::Hold,
+            stage: FxStage::OneShot,
+            tag: 0x13,
+            effect: 21,
+            path: path.into(),
+            root: None,
+            expires: None,
+            decaying: false,
+        };
+    }
+    let def: own_vfx::VfxDef = serde_json::from_str(
+        r#"{"life": 0.2, "meshes": [{"shape": "cylinder", "texture": "holy_rays",
+            "life": 0.45, "radius": 0.8, "height": 4, "scroll": [0, -1.5]}]}"#,
+    )
+    .unwrap();
+    let spec = std::sync::Arc::new(def.meshes[0].clone());
+    let mesh = app
+        .world_mut()
+        .resource_mut::<Assets<Mesh>>()
+        .add(spec.mesh());
+    let mut fx = own_vfx::OwnVfx::default();
+    fx.insert(
+        path,
+        own_vfx::OwnEffect {
+            life: 0.45,
+            sound: None,
+            emitters: Vec::new(),
+            meshes: vec![own_vfx::OwnMesh {
+                spec,
+                life: 0.45,
+                mesh,
+                texture: Handle::default(),
+            }],
+        },
+    );
+    app.insert_resource(fx);
+    app.world_mut()
+        .entity_mut(unit)
+        .insert(crate::entities::VisualAttached);
+    app.update();
+    app.update();
+    let root = app
+        .world()
+        .entity(unit)
+        .get::<FxAttached>()
+        .unwrap()
+        .instances[0]
+        .root
+        .expect("spawned");
+    let mut q = app.world_mut().query::<(
+        &ChildOf,
+        &own_vfx::OwnMeshLive,
+        &MeshMaterial3d<StandardMaterial>,
+    )>();
+    let live: Vec<_> = q.iter(app.world()).map(|(p, ..)| p.parent()).collect();
+    assert_eq!(live, vec![root], "one mesh on the root, with its material");
+    for _ in 0..6 {
+        app.update();
+    }
+    let mut q = app.world_mut().query::<&own_vfx::OwnMeshLive>();
+    assert_eq!(q.iter(app.world()).count(), 0, "gone after its 0.45 s");
 }
