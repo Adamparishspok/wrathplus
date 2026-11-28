@@ -42,6 +42,7 @@ use crate::app_core::movement::move_flags;
 use crate::app_core::movement::swim_enter_depth;
 use crate::app_core::session::ObjectStore;
 use crate::app_core::state::CollisionHeight;
+use crate::custom_gltf::{Dressed, GLTF_STEP};
 use crate::creature_anim::{is_footstep_sound, AnimSoundEvent, MovementState};
 use crate::entities::Creatures;
 use crate::items::Items;
@@ -61,6 +62,9 @@ pub(crate) struct Footsteps(pub(crate) FootstepCatalog);
 /// The foley's height above the unit's origin (`0x45851d fadd [0x801628]`), a fixed lift, not
 /// model-derived; WoW's Z is Bevy's Y.
 const FOLEY_HEIGHT: f32 = 2.0;
+
+/// The footstep class of a player-sized body (the stock player rows' `CreatureSoundData.FootstepID`).
+const PLAYER_CLASS: u32 = 7;
 
 fn load_footsteps(mut commands: Commands, assets: Option<Res<WorldAssets>>) {
     let Some(assets) = assets else { return };
@@ -84,7 +88,9 @@ fn footstep_sounds(
     units: Query<(&NetEntity, &GlobalTransform, Option<&CollisionHeight>)>,
     // The state gates read the root unit: `0x623390`'s `this` is the unit the mount model's
     // events are registered against (`0x607a00`), the rider.
-    parents: Query<&ChildOf>,
+    // And, with it, the glTF-dressed units: their steps come from the glTF gait ([`GLTF_STEP`]) and
+    // the hidden M2's keys are muted. One tuple for the 16-param ceiling.
+    (parents, dressed): (Query<&ChildOf>, Query<(), With<Dressed>>),
     root_state: Query<(Option<&ObjectStore>, Option<&MovementState>)>,
     footsteps: Option<Res<Footsteps>>,
     // The foley's material table and creature catalog, one tuple for the 16-param ceiling.
@@ -117,6 +123,10 @@ fn footstep_sounds(
         let Ok((net, transform, collision)) = units.get(ev.entity) else {
             continue;
         };
+        let gltf = ev.anim_id == GLTF_STEP;
+        if !gltf && dressed.contains(ev.entity) {
+            continue;
+        }
         // The state gates on the root unit: hover, stealth, player ghost.
         let mut root = ev.entity;
         while let Ok(child_of) = parents.get(root) {
@@ -165,6 +175,8 @@ fn footstep_sounds(
         // The voice row's class; zero or no row is silent (`0x6233ec`), with no default.
         let class = match net.display_id.and_then(|d| voices.0.for_display(d)) {
             Some(v) if v.footstep_class != 0 => v.footstep_class,
+            // A glTF unit on a display with no voice row steps as a player-sized one.
+            None if gltf => PLAYER_CLASS,
             _ => continue,
         };
         // Wading picks the splash slot; swimming (deeper than the wade ceiling) is silent.

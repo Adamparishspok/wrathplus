@@ -51,6 +51,7 @@ use bevy::scene::SceneInstanceReady;
 
 use wrathplus_world::view::WorldCamera;
 
+use crate::app_core::movement::move_flags;
 use crate::app_core::player::Player;
 
 const ENV: &str = "WRATHPLUS_CUSTOM_GLTF";
@@ -817,6 +818,7 @@ fn sync_doll(
                 cer: [None, None],
                 rear: None,
                 left_arm: Vec::new(),
+                step: None,
             },
             SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(real.src.clone()))),
             Transform::default(),
@@ -827,7 +829,7 @@ fn sync_doll(
 
 /// On a unit: it has a glTF follower, chosen for this display (a GM `.npc set model` changes it).
 #[derive(Component)]
-struct Dressed(Option<u32>);
+pub(crate) struct Dressed(Option<u32>);
 
 /// On a follower: the unit it follows, its `AnimationPlayer` once the scene is ready, and the clip
 /// playing.
@@ -863,6 +865,29 @@ struct Follower {
     rear: Option<f32>,
     /// The left shoulder's joints, which a right-arm ceremony clip leaves to the left arm's own ([`LEFT_ARM`]).
     left_arm: Vec<AnimationTargetId>,
+    /// The gait clip and half-cycle (0 or 1) last stepped on: each change is one footstep ([`step_edge`]).
+    step: Option<(&'static str, u8)>,
+}
+
+/// The `anim_id` of a footstep this module fires itself. A dressed unit's hidden M2 may have no `$FSD` keys
+/// or no model at all, and its clock is not the glTF's feet, so [`crate::sound`] hears only these from it.
+pub(crate) const GLTF_STEP: u16 = u16::MAX;
+
+/// A gait clip's two footfalls per cycle: true when the unit crossed into the other half of `name`'s cycle
+/// (`seek` seconds into a `dur` s clip). `name` None (not walking on the ground) forgets the phase.
+fn step_edge(
+    last: &mut Option<(&'static str, u8)>,
+    name: Option<&'static str>,
+    seek: f32,
+    dur: f32,
+) -> bool {
+    let Some(name) = name.filter(|_| dur > 0.0) else {
+        *last = None;
+        return false;
+    };
+    let half = ((seek / dur * 2.0).floor() as i64).rem_euclid(2) as u8;
+    // A clip switch (Walk to Run) restarts the phase without a step.
+    last.replace((name, half)).is_some_and(|(n, h)| n == name && h != half)
 }
 
 /// A glTF file's clips as one graph: each clip twice, a full-body node for the driver's base and
@@ -875,6 +900,8 @@ struct ClipGraph {
     /// The upper-body clips again, without the left arm's joints: a right-arm ceremony beside a left-arm one.
     upper_nl: std::collections::HashMap<String, AnimationNodeIndex>,
     left_masked: bool,
+    /// Each clip's length in seconds.
+    dur: std::collections::HashMap<String, f32>,
 }
 
 /// Per glTF file: its handle and, once it loads, its [`ClipGraph`].
@@ -964,6 +991,7 @@ fn dress_units(
                     cer: [None, None],
                     rear: None,
                     left_arm: Vec::new(),
+                step: None,
                 },
                 SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(src))),
                 Transform::default(),
@@ -1618,6 +1646,8 @@ fn drive_clips(
     assets: Res<AssetServer>,
     gltfs: Res<Assets<bevy::gltf::Gltf>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
+    anim_clips: Res<Assets<AnimationClip>>,
+    mut steps: MessageWriter<crate::creature_anim::AnimSoundEvent>,
     mut followers: Query<(&mut Follower, &Transform, Has<PaperDollBody>)>,
     units: Query<(
         Option<&crate::creature_anim::AnimDriver>,
@@ -1644,7 +1674,9 @@ fn drive_clips(
             let mut full = std::collections::HashMap::new();
             let mut upper = std::collections::HashMap::new();
             let mut upper_nl = std::collections::HashMap::new();
+            let mut dur = std::collections::HashMap::new();
             for (n, h) in &g.named_animations {
+                dur.insert(n.to_string(), anim_clips.get(h).map_or(0.0, |c| c.duration()));
                 full.insert(n.to_string(), anim.add_clip(h.clone(), 1.0, root));
                 upper.insert(
                     n.to_string(),
@@ -1663,6 +1695,7 @@ fn drive_clips(
                 masked: false,
                 upper_nl,
                 left_masked: false,
+                dur,
             });
         }
         let Some(cg) = graph.as_mut() else { continue };
@@ -1877,6 +1910,28 @@ fn drive_clips(
                 gait_node = Some(node);
             }
         }
+        // Footsteps: two per gait cycle while the unit walks or runs on the ground (not mounted: its
+        // clip is Mount; not swimming or falling). The M2's own `$FSD` keys are muted for a dressed unit.
+        let on_foot = motion.is_some_and(|m| {
+            m.speed > 0.5 && m.flags & (move_flags::FALLING | move_flags::SWIMMING) == 0 && !m.flying
+        });
+        let gait = f
+            .base
+            .filter(|n| on_foot && matches!(*n, "Walk" | "Walking_A" | "Run" | "Running_A"));
+        let seek = gait
+            .and_then(|n| player.animation(*cg.full.get(n)?))
+            .map_or(0.0, |a| a.seek_time());
+        let len = gait.and_then(|n| cg.dur.get(n)).copied().unwrap_or(0.0);
+        if step_edge(&mut f.step, gait, seek, len) {
+            steps.write(crate::creature_anim::AnimSoundEvent {
+                entity: f.unit,
+                ident: *b"$FSD",
+                data: 0,
+                anim_id: GLTF_STEP,
+                pos: None,
+            });
+        }
+
         // The global speed multiplier on everything but the gait clip, which carries it above.
         for (&node, a) in player.playing_animations_mut() {
             if Some(node) != gait_node {
@@ -2771,7 +2826,7 @@ fn adopt_skinned_mesh(
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_scale, clip_for, is_hero, parse_entry};
+    use super::{clamp_scale, clip_for, is_hero, parse_entry, step_edge};
 
     #[test]
     fn emote_anim_ids_play_their_own_clips_and_dance_loops() {
@@ -2813,6 +2868,29 @@ mod tests {
             ("Emote", false),
             "unmapped emote ids keep the generic clip"
         );
+    }
+
+    /// Steps counted over `secs` of a `dur` s gait clip played at 60 fps; `None` name is a unit standing still.
+    fn steps_over(name: Option<&'static str>, dur: f32, secs: f32) -> u32 {
+        let (mut last, mut n, mut t) = (None, 0, 0.0f32);
+        while t < secs {
+            n += u32::from(step_edge(&mut last, name, t % dur, dur));
+            t += 1.0 / 60.0;
+        }
+        n
+    }
+
+    #[test]
+    fn a_moving_gltf_unit_steps_twice_per_cycle_and_a_still_one_never() {
+        // 0.8 s cycle: 2 steps per 0.8 s, so 10 s gives 25 (the arming frame is not one).
+        assert!((24..=25).contains(&steps_over(Some("Walk"), 0.8, 10.0)));
+        assert_eq!(steps_over(None, 0.8, 10.0), 0);
+        let mut last = None;
+        assert!(!step_edge(&mut last, Some("Walk"), 0.0, 0.8), "arming is not a step");
+        assert!(!step_edge(&mut last, Some("Run"), 0.5, 0.8), "a clip switch restarts the phase");
+        assert!(step_edge(&mut last, Some("Run"), 0.1, 0.8), "wrapping the cycle is a step");
+        assert!(!step_edge(&mut last, None, 0.0, 0.8));
+        assert!(last.is_none(), "stopping forgets the phase");
     }
 
     #[test]
