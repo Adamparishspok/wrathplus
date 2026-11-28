@@ -3320,6 +3320,10 @@ fn the_interaction_face_me_shuffles_its_feet_for_the_whole_turn() {
     let mut app = app();
     app.init_resource::<crate::net::GuidIndex>()
         .init_resource::<crate::app_core::state::InteractNpc>();
+    // The lab's turn-rate cap would stretch this 2.6 rad turn past the 256 ms the test watches.
+    let mut tuning = crate::tuning::WorldTuning::default();
+    tuning.creature.max_turn_rate = 1000.0;
+    app.insert_resource(tuning);
     app.add_systems(
         Update,
         crate::motion::drive_display_facing.before(drive_animations),
