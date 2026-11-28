@@ -82,6 +82,8 @@ pub(in crate::entities) struct PreviewSpec {
     /// `0x504b44`) and literal sheath 0 (`0x504adc`) put a tried-on ranged weapon in a hand
     /// whatever its SheatheType, as [`placement`]'s ranged arm does: a bow left, the rest right.
     pub(in crate::entities) ranged_in_hand: bool,
+    /// Melee weapons stowed (back, hip, shield back) rather than in hand; the glue camp's unselected rows.
+    pub(in crate::entities) stowed: bool,
 }
 
 /// What [`assemble`] produced: a preview bake's content, in the booth's shape.
@@ -201,6 +203,7 @@ pub(in crate::entities) fn build_glue_preview(
         flags,
         // The select build skips the ranged slot (`0x472bfe`).
         ranged_in_hand: false,
+        stowed: false,
     };
     let Some(a) = assemble(
         &spec,
@@ -323,6 +326,7 @@ pub(in crate::entities) fn build_glue_figures(
             emblem: None,
             flags: l.flags,
             ranged_in_hand: false,
+            stowed: l.stowed,
         };
         let Some(a) = assemble(
             &spec,
@@ -408,6 +412,7 @@ pub(in crate::entities) fn build_dressup_preview(
         // The ranged slot here only holds a try-on: `SetUnit` clones the live model, which shows
         // a ranged weapon only while ranged-drawn, so `crate::ui_dressup` leaves a worn one out.
         ranged_in_hand: true,
+        stowed: false,
     };
     let Some(a) = assemble(
         &spec,
@@ -600,7 +605,7 @@ fn assemble(spec: &PreviewSpec, ctx: &mut PreviewCtx<'_, '_>) -> Option<Assemble
     } else {
         equipment[ENUM_HELM].display_id
     };
-    let mut held = held_wants(&equipment, helm, race, sex, spec.ranged_in_hand);
+    let mut held = held_wants(&equipment, helm, race, sex, spec.ranged_in_hand, spec.stowed);
     // Grip `[right, left]`: a hand whose attach point holds something closes (`0x5059a0`); a
     // shield sits on the forearm point, so its hand stays open.
     let grip = [
@@ -851,6 +856,7 @@ fn held_wants(
     race: u8,
     sex: u8,
     ranged_in_hand: bool,
+    stowed: bool,
 ) -> Vec<HeldWant> {
     let mut wants = Vec::new();
     if helm != 0 {
@@ -886,7 +892,14 @@ fn held_wants(
         } else {
             1
         };
-        let Some(attach) = placement(held_slot, item.inventory_type as u32, 0, unit_sheath) else {
+        // Stowed: sheathed by weight (the roster has no SheatheType): two-handers on the back, shields on the back,
+        // one-handers on the hip; the ranged slot shows nothing.
+        let (item_sheath, unit_sheath) = if stowed {
+            (match item.inventory_type { 17 => 1, 14 => 4, _ => 3 }, 0)
+        } else {
+            (0, unit_sheath)
+        };
+        let Some(attach) = placement(held_slot, item.inventory_type as u32, item_sheath, unit_sheath) else {
             continue;
         };
         let kind = if item.inventory_type == 14 {
@@ -1302,7 +1315,7 @@ mod tests {
             inventory_type: 14, // SHIELD
         };
         for ranged_in_hand in [false, true] {
-            let wants = held_wants(&e, 0, 1, 0, ranged_in_hand);
+            let wants = held_wants(&e, 0, 1, 0, ranged_in_hand, false);
             let at = |display: u32| {
                 wants
                     .iter()

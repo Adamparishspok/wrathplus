@@ -66,6 +66,8 @@ pub struct SelectLook {
     pub(crate) pet_display_id: u32,
     pub(crate) pet_level: u32,
     pub(crate) pet_family: u32,
+    /// Weapons stowed on the back or hip, not in hand (the camp's unselected characters).
+    pub stowed: bool,
 }
 
 /// The select pet, as the booth needs it: which creature, and the two words that size it.
@@ -93,6 +95,7 @@ impl From<&wrathplus_protocol::Character> for SelectLook {
             pet_display_id: c.pet_display_id,
             pet_level: c.pet_level,
             pet_family: c.pet_family,
+            stowed: false,
         }
     }
 }
