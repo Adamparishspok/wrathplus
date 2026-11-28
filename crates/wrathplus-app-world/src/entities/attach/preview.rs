@@ -1291,10 +1291,10 @@ mod tests {
         ] {
             let e = ranged(inv);
             assert!(
-                held_wants(&e, 0, 1, 0, false).is_empty(),
+                held_wants(&e, 0, 1, 0, false, false).is_empty(),
                 "the select mannequin skips the ranged slot ({what})"
             );
-            let wants = held_wants(&e, 0, 1, 0, true);
+            let wants = held_wants(&e, 0, 1, 0, true, false);
             assert_eq!(wants.len(), 1, "the dressing room holds the {what}");
             assert_eq!(wants[0].attach, hand, "{what} rides the right hand point");
             assert_eq!(wants[0].display, 8500);
