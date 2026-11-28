@@ -217,10 +217,13 @@ fn footstep_sounds(
         // Which surface answered: the kit name alone does not tell a WMO floor from the ADT.
         // `self` tags the local player's own steps, so a proof script ignores every other unit's.
         debug!(
-            "footstep: {} terrain {terrain} class {class} kit {kit}{}",
+            "footstep: {} terrain {terrain} class {class} kit {kit} at {:.1},{:.1},{:.1}{}",
             world
                 .room_group(who)
                 .map_or_else(|| "adt".to_string(), |g| format!("wmo g{g}")),
+            wow[0],
+            wow[1],
+            wow[2],
             if embodied.contains(ev.entity) { " self" } else { "" }
         );
         if let Err(e) = play_kit_ext(
