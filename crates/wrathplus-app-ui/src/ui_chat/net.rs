@@ -40,8 +40,13 @@ fn on_chat(
     social: Res<SocialState>,
     commands: Res<NetCommands>,
     mut server_said: MessageWriter<ServerSaidMessage>,
+    mut errors: ResMut<UiErrorTexts>,
 ) {
     if let SessionEvent::Chat(m) = ev {
+        // AC prints an attunement note ("You must earn ...") as a plain system line; WoW shows entry refusals red too.
+        if is_entry_refusal(&m) {
+            errors.error(m.text.clone());
+        }
         chat(m, &mut chat_log, &social, &commands, &mut server_said);
     }
 }
@@ -85,10 +90,14 @@ fn on_broadcast(In(ev): In<SessionEvent>, mut chat_log: ResMut<ChatLog>) {
     broadcast(b, &mut chat_log);
 }
 
-fn on_toast(In(ev): In<SessionEvent>, mut errors: ResMut<UiErrorTexts>) {
+fn on_toast(
+    In(ev): In<SessionEvent>,
+    mut errors: ResMut<UiErrorTexts>,
+    mut chat_log: ResMut<ChatLog>,
+) {
     match ev {
         SessionEvent::Notification { text } => notification(text, &mut errors),
-        SessionEvent::AreaTriggerMessage { text } => area_trigger_message(text, &mut errors),
+        SessionEvent::AreaTriggerMessage { text } => area_trigger_message(text, &mut errors, &mut chat_log),
         _ => {}
     }
 }
@@ -233,9 +242,16 @@ fn notification(text: String, errors: &mut UiErrorTexts) {
 
 /// An area trigger's refusal (`SMSG_AREA_TRIGGER_MESSAGE`, `0x2b8`, arm `0x48f8ff` of
 /// `0x48f690`): the yellow `UIErrorsFrame` line, `UI_INFO_MESSAGE` from `0x4945b0(text, 0)`.
-fn area_trigger_message(text: String, errors: &mut UiErrorTexts) {
+fn area_trigger_message(text: String, errors: &mut UiErrorTexts, chat_log: &mut ChatLog) {
     info!("net: area-trigger message — {text}");
-    errors.info(text);
+    // Red, plus a chat line so the refusal (raid group, level, ...) is not missed or lost.
+    chat_log.push_event(ChatEvent::text_only(ChatEventKind::System, text.clone()));
+    errors.error(text);
+}
+
+/// shortcut: matches AC's access-note wording ("You must ..."), which carries no marker; upgrade if notes change.
+fn is_entry_refusal(m: &ChatMessage) -> bool {
+    m.chat_type == 0x0A && m.text.starts_with("You must ")
 }
 
 /// Park a world broadcast for `ui_chat::broadcast`'s resolve pass, logged: a defense broadcast
@@ -405,18 +421,54 @@ mod tests {
     }
 
     #[test]
-    fn an_area_trigger_refusal_takes_the_yellow_arm() {
+    fn an_area_trigger_refusal_is_red_and_a_chat_line() {
         let mut errors = UiErrorTexts::default();
+        let mut log = ChatLog::default();
         area_trigger_message(
             "You must be at least level 58 to enter.".to_string(),
             &mut errors,
+            &mut log,
         );
         assert_eq!(
             errors.0,
             [(
                 "You must be at least level 58 to enter.".to_string(),
-                wrathplus_ui::messages::MsgKind::Info
+                wrathplus_ui::messages::MsgKind::Error
             )]
         );
+    }
+
+    #[test]
+    fn area_trigger_packet_parses_raid_and_level_refusals() {
+        use wrathplus_protocol::wrath_chat_notices::decode;
+        for text in [
+            "You must be in a raid group to enter this instance.",
+            "You must be at least level 80 to enter.",
+        ] {
+            let mut body = (text.len() as u32 + 1).to_le_bytes().to_vec();
+            body.extend(text.as_bytes());
+            body.push(0);
+            match decode(0x02b8, &body).unwrap().as_slice() {
+                [SessionEvent::AreaTriggerMessage { text: t }] => assert_eq!(t, text),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn only_system_you_must_lines_are_entry_refusals() {
+        let m = |t, s: &str| ChatMessage {
+            chat_type: t,
+            language: 0,
+            sender_guid: 0,
+            target_guid: 0,
+            sender_name: None,
+            channel: None,
+            text: s.into(),
+            chat_tag: 0,
+        };
+        assert!(is_entry_refusal(&m(0x0A, "You must earn the Watch's brand")));
+        assert!(!is_entry_refusal(&m(0x0A, "GM mode is ON")));
+        assert!(!is_entry_refusal(&m(0x01, "You must hurry")));
     }
 }
