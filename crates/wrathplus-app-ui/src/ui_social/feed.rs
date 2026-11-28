@@ -753,7 +753,7 @@ pub mod native_tests {
             .unwrap();
         assert_eq!(
             got,
-            "First:Blood Elf:Death Knight:123|Second:Draenei:Death Knight:456"
+            "First:Aurenai:Death Knight:123|Second:Draenei:Death Knight:456"
         );
         assert!(app
             .world()

@@ -2620,7 +2620,7 @@ mod tests {
     #[test]
     fn race_names_cover_every_12340_race_and_side() {
         for (race, display, file, side) in [
-            (1, "Human", "Human", Some("Alliance")),
+            (1, "Haldfolk", "Human", Some("Alliance")),
             (2, "Orc", "Orc", Some("Horde")),
             (3, "Dwarf", "Dwarf", Some("Alliance")),
             (4, "Night Elf", "NightElf", Some("Alliance")),
@@ -2629,7 +2629,7 @@ mod tests {
             (7, "Gnome", "Gnome", Some("Alliance")),
             (8, "Troll", "Troll", Some("Horde")),
             (9, "Goblin", "Goblin", None),
-            (10, "Blood Elf", "BloodElf", Some("Horde")),
+            (10, "Aurenai", "BloodElf", Some("Horde")),
             (11, "Draenei", "Draenei", Some("Alliance")),
         ] {
             assert_eq!(race_names(race), Some((display, file)), "race {race}");
