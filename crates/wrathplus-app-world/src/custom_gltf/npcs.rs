@@ -5,6 +5,8 @@
 //! is listed is dressed in that body (over its display, so NPCs sharing a display still differ),
 //! wears the look, and wears the gear as a player does. Unset or an unlisted entry: nothing changes.
 //! The body's `wow_model` flag is ignored (it only decides what a player keeps in the world).
+//! `"spell_clips": {"990900": "LedgerSlam"}` plays the body's own clip while the NPC casts that spell (held for
+//! the cast, once for an instant), over the driver's cast anim; a body without the clip keeps `Cast`.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -30,6 +32,12 @@ pub struct Npc {
     pub features: u8,
     #[serde(default)]
     pub gear: Vec<u32>,
+    /// Spell id (as a JSON key) -> clip name in the body's glTF.
+    #[serde(default)]
+    spell_clips: HashMap<String, String>,
+    /// `spell_clips` as clip picks, built once at load.
+    #[serde(skip)]
+    picks: HashMap<u32, super::Pick>,
 }
 
 fn table() -> &'static HashMap<u32, Npc> {
@@ -38,17 +46,35 @@ fn table() -> &'static HashMap<u32, Npc> {
         let Ok(path) = std::env::var(ENV) else {
             return HashMap::new();
         };
-        let read = std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|s| serde_json::from_str::<HashMap<String, Npc>>(&s).map_err(|e| e.to_string()));
-        match read {
-            Ok(m) => m.into_iter().filter_map(|(k, v)| Some((k.parse().ok()?, v))).collect(),
+        match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|s| parse(&s)) {
+            Ok(m) => m,
             Err(e) => {
                 bevy::log::warn!("custom_gltf: {ENV} {path}: {e}");
                 HashMap::new()
             }
         }
     })
+}
+
+/// The file's rows by entry, each with its `spell_clips` as picks. The table lives for the whole run, so each
+/// pick is leaked once, like a `const` Pick.
+fn parse(text: &str) -> Result<HashMap<u32, Npc>, String> {
+    let rows = serde_json::from_str::<HashMap<String, Npc>>(text).map_err(|e| e.to_string())?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(k, mut v)| {
+            v.picks = v
+                .spell_clips
+                .iter()
+                .filter_map(|(id, clip)| {
+                    let name: &'static str = Box::leak(clip.clone().into_boxed_str());
+                    let pick: super::Pick = Box::leak(Box::new([(name, false), ("Cast", false), ("Idle", true)]));
+                    Some((id.parse().ok()?, pick))
+                })
+                .collect();
+            Some((k.parse().ok()?, v))
+        })
+        .collect())
 }
 
 /// The listed NPC a unit is, from its `OBJECT_FIELD_ENTRY`.
@@ -58,6 +84,11 @@ pub fn of(store: Option<&ObjectStore>) -> Option<&'static Npc> {
         return None;
     }
     t.get(&store?.0.get(wrathplus_protocol::types::Field::ObjectEntry)?)
+}
+
+/// The NPC's own clip pick for a spell it casts (`spell_clips`), if it lists one.
+pub fn spell_pick(npc: &Npc, spell: u32) -> Option<super::Pick> {
+    npc.picks.get(&spell).copied()
 }
 
 /// The hero look this NPC wears; `helm` hides the hair.
@@ -74,5 +105,17 @@ pub fn look(npc: &Npc, helm: bool) -> crate::hero_look::HeroLook {
         },
         helm,
         hair_tint: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn spell_clips_become_picks_with_the_cast_fallback() {
+        let t = super::parse(r#"{"990902": {"race": 30, "gender": 0, "spell_clips": {"990900": "LedgerSlam"}}, "990400": {"race": 1, "gender": 0}}"#).unwrap();
+        let n = &t[&990902];
+        assert_eq!(super::spell_pick(n, 990900).unwrap(), &[("LedgerSlam", false), ("Cast", false), ("Idle", true)]);
+        assert!(super::spell_pick(n, 686).is_none());
+        assert!(super::spell_pick(&t[&990400], 990900).is_none());
     }
 }

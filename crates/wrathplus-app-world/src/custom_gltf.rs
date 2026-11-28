@@ -1649,12 +1649,16 @@ fn drive_clips(
     mut graphs: ResMut<Assets<AnimationGraph>>,
     anim_clips: Res<Assets<AnimationClip>>,
     mut steps: MessageWriter<crate::creature_anim::AnimSoundEvent>,
-    mut followers: Query<(&mut Follower, &Transform, Has<PaperDollBody>)>,
+    mut casts: MessageReader<crate::creature_anim::CastEvent>,
+    // A listed NPC's own spell clip playing (npcs.json `spell_clips`): its pick and seconds left, per follower.
+    mut abilities: Local<std::collections::HashMap<Entity, (Pick, f32)>>,
+    mut followers: Query<(Entity, &mut Follower, &Transform, Has<PaperDollBody>)>,
     units: Query<(
         Option<&crate::creature_anim::AnimDriver>,
         Option<&crate::app_core::session::ObjectStore>,
         Option<&crate::creature_anim::MovementState>,
         Option<&crate::entities::mount::MountBody>,
+        Option<&crate::creature_anim::Casting>,
         Has<wrathplus_world::rig_anim::AnimParked>,
     )>,
     mut players: Query<&mut AnimationPlayer>,
@@ -1662,7 +1666,13 @@ fn drive_clips(
 ) {
     let dt = time.delta_secs();
     let anim = crate::tuning::WorldTuning::get(&tuning).anim;
-    for (mut f, ftf, doll) in &mut followers {
+    let cast_edges: Vec<(Entity, u32)> = casts
+        .read()
+        .filter(|e| matches!(e.kind, crate::creature_anim::CastEventKind::Start | crate::creature_anim::CastEventKind::Go))
+        .map(|e| (e.entity, e.spell_id))
+        .collect();
+    abilities.retain(|fe, _| followers.contains(*fe));
+    for (fe, mut f, ftf, doll) in &mut followers {
         let f = &mut *f;
         let (gltf, graph) = clips
             .0
@@ -1718,7 +1728,7 @@ fn drive_clips(
                 cg.left_masked = true;
             }
         }
-        let (Some(pe), Ok((drv, store, mut motion, mount, parked))) = (f.player, units.get(f.unit)) else {
+        let (Some(pe), Ok((drv, store, mut motion, mount, casting, parked))) = (f.player, units.get(f.unit)) else {
             continue;
         };
         // The paper doll only stands: none of the player's movement, combat, death or mount reaches it.
@@ -1756,11 +1766,33 @@ fn drive_clips(
         }
         let started = drv.is_some_and(|d| d.started_anim());
         let dead = store.is_some_and(|s| s.0.unit_is_dead());
+        // A listed NPC's own clip for its spell: held while the cast runs, played through once from a cast edge
+        // (an instant has only the GO); the GO ending a cast does not restart it.
+        if let Some(n) = (!doll).then(|| npcs::of(store)).flatten() {
+            let clip_secs = |p: Pick| cg.dur.get(p[0].0).copied().unwrap_or(1.0);
+            if let Some(p) = casting.and_then(|c| npcs::spell_pick(n, c.spell_id)) {
+                let e = abilities.entry(fe).or_insert((p, clip_secs(p)));
+                e.1 = e.1.max(0.3);
+            }
+            for &(_, spell) in cast_edges.iter().filter(|(u, _)| *u == f.unit) {
+                if let Some(p) = npcs::spell_pick(n, spell) {
+                    if abilities.get(&fe).is_none_or(|a| a.0 != p) {
+                        abilities.insert(fe, (p, clip_secs(p)));
+                    }
+                }
+            }
+        }
+        if let Some(a) = abilities.get_mut(&fe) {
+            a.1 -= dt;
+            if a.1 <= 0.0 || dead {
+                abilities.remove(&fe);
+            }
+        }
+        let pick = abilities.get(&fe).map_or_else(|| clip_for(base, dead, f.swing), |a| a.0);
 
         // Base: full body, cross-faded; a one-shot the driver starts again replays (a new swing
         // flips to the other attack clip).
-        if let Some((mut name, mut looped, mut node)) =
-            resolve(clip_for(base, dead, f.swing), &cg.full)
+        if let Some((mut name, mut looped, mut node)) = resolve(pick, &cg.full)
         {
             let again = |p: &AnimationPlayer, node| {
                 p.animation(node)
