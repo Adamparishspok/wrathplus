@@ -151,7 +151,7 @@ pub use pet_stats::{
     PetPersonalities, PetPersonality, FALLBACK_PERSONALITY,
 };
 mod items;
-pub use items::{load_item_display_catalog, ItemDisplay, ItemDisplayCatalog};
+pub use items::{load_item_display_catalog, ItemDisplay, ItemDisplayCatalog, OwnArtCounts};
 mod item_records;
 pub use item_records::{load_item_records, ItemRecord, ItemRecordCatalog};
 mod item_sounds;

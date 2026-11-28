@@ -750,6 +750,24 @@ impl Plugin for EntitiesPlugin {
     }
 }
 
+/// `WRATHPLUS_OWN_GEAR=<own_remap.json>` (`{"remap": {"<stock display>": <own display>}}`): no stock
+/// item art on any body; a stock display wears the own display it maps to, else nothing
+/// ([`wrathplus_formats::ItemDisplayCatalog::own_art_only`]). An unreadable file still hides it all.
+fn own_gear_remap() -> Option<HashMap<u32, u32>> {
+    #[derive(serde::Deserialize)]
+    struct File {
+        remap: HashMap<u32, u32>,
+    }
+    let path = std::env::var_os("WRATHPLUS_OWN_GEAR")?;
+    let parsed = std::fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| serde_json::from_slice::<File>(&b).map_err(|e| e.to_string()));
+    Some(parsed.map(|f| f.remap).unwrap_or_else(|e| {
+        warn!("own gear: remap {path:?} unreadable, every stock item display hidden: {e}");
+        HashMap::new()
+    }))
+}
+
 /// Build the cube assets and load the display and data catalogs; a failed load leaves its
 /// resource absent, which every reader treats as optional.
 fn setup_entities(
@@ -879,8 +897,18 @@ fn setup_entities(
         Err(e) => warn!("char-create catalog unavailable, the create screen is disabled: {e:#}"),
     }
     match load_item_display_catalog(&mut chain) {
-        Ok(catalog) => {
+        Ok(mut catalog) => {
             info!("item display catalog: {} entries", catalog.len());
+            if let Some(remap) = own_gear_remap() {
+                let n = catalog.own_art_only(&remap);
+                info!(
+                    "own gear: {} item displays remapped to our art, {} hidden, {} already ours ({} remap rows)",
+                    n.remapped,
+                    n.hidden,
+                    n.own,
+                    remap.len()
+                );
+            }
             commands.insert_resource(ItemDisplays {
                 catalog,
                 models: HashMap::new(),

@@ -69,6 +69,42 @@ impl ItemDisplay {
 
 const FLAG_GUILD_EMBLEM_TABARD: u32 = 0x1;
 
+impl ItemDisplay {
+    /// Whether every model and texture the row names is our own (`Lab_` basename, any case); a row
+    /// naming none draws nothing and passes too.
+    pub fn is_own_art(&self) -> bool {
+        self.model
+            .iter()
+            .chain(&self.model_texture)
+            .chain(&self.region_textures)
+            .flatten()
+            .all(|n| n.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("lab_")))
+    }
+
+    /// Take `src`'s look (models, textures, geosets, helm mask, glow, emblem flag); the icon, sounds
+    /// and borrowed spell visual stay this row's.
+    fn wear_art_of(&mut self, src: &ItemDisplay) {
+        self.model = src.model.clone();
+        self.model_texture = src.model_texture.clone();
+        self.geoset_groups = src.geoset_groups;
+        self.region_textures = src.region_textures.clone();
+        self.helmet_vis = src.helmet_vis;
+        self.item_visual = src.item_visual;
+        self.flags = src.flags;
+    }
+}
+
+/// What [`ItemDisplayCatalog::own_art_only`] did, by row.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct OwnArtCounts {
+    /// Already our own art (or bare): untouched.
+    pub own: usize,
+    /// A stock look swapped for the look of the own row the remap names.
+    pub remapped: usize,
+    /// A stock look with no own target: drawn as nothing.
+    pub hidden: usize,
+}
+
 /// `ItemDisplayInfo.dbc` by display id, the id `ItemDisplayInfoID` and
 /// `UNIT_VIRTUAL_ITEM_SLOT_DISPLAY` name.
 pub struct ItemDisplayCatalog {
@@ -91,6 +127,32 @@ impl ItemDisplayCatalog {
 
     pub fn is_empty(&self) -> bool {
         self.displays.is_empty()
+    }
+
+    /// Keep only our own art: a row that is not [`ItemDisplay::is_own_art`] wears the look of
+    /// `remap[id]` when that row is our own, else no look at all, so no stock model, texture or
+    /// geoset reaches a body. Icons and sounds are untouched.
+    pub fn own_art_only(&mut self, remap: &HashMap<u32, u32>) -> OwnArtCounts {
+        let own: HashMap<u32, ItemDisplay> = self
+            .displays
+            .iter()
+            .filter(|(_, d)| d.is_own_art())
+            .map(|(&id, d)| (id, d.clone()))
+            .collect();
+        let bare = ItemDisplay::default();
+        let mut n = OwnArtCounts::default();
+        for (id, d) in &mut self.displays {
+            if own.contains_key(id) {
+                n.own += 1;
+            } else if let Some(target) = remap.get(id).and_then(|t| own.get(t)) {
+                d.wear_art_of(target);
+                n.remapped += 1;
+            } else {
+                d.wear_art_of(&bare);
+                n.hidden += 1;
+            }
+        }
+        n
     }
 
     /// Every `(displayId, row)`, unordered.
@@ -360,5 +422,71 @@ mod tests {
         let catalog = catalog_from_records(rs, &DataProfile::default());
         assert_eq!(catalog.len(), 1);
         assert!(catalog.get(999).is_none());
+    }
+    #[test]
+    fn own_art_only_remaps_stock_rows_to_own_looks_and_hides_the_rest() {
+        let row = |model: &str, tex: &str, region: Option<&str>| ItemDisplay {
+            model: [Some(model.into()), None],
+            model_texture: [Some(tex.into()), None],
+            region_textures: std::array::from_fn(|i| region.filter(|_| i == 3).map(Into::into)),
+            geoset_groups: [1, 0, 0],
+            helmet_vis: [5, 6],
+            icon: Some("Interface\\Icons\\Lab_Item_sword".into()),
+            group_sounds: 7,
+            flags: 1,
+            ..ItemDisplay::default()
+        };
+        let mut cat = ItemDisplayCatalog::from_displays(HashMap::from([
+            (990600, row("lab_sword_01.m2", "Lab_Sword_01", None)),
+            (
+                1544,
+                row("sword_1h_short_a_01.m2", "Sword_1H_Short_A_01", None),
+            ),
+            (
+                9000,
+                row(
+                    "helm_plate_a_01.m2",
+                    "Helm_Plate_A_01",
+                    Some("Plate_A_01Chest_TU"),
+                ),
+            ),
+            // Our model on a stock texture is still stock art.
+            (9001, row("lab_sword_01.m2", "Sword_1H_Short_A_01", None)),
+            (9002, ItemDisplay::default()),
+        ]));
+        // 9000 names a stock target: it hides, never wears stock art.
+        let remap = HashMap::from([(1544, 990600), (9000, 1544)]);
+        let n = cat.own_art_only(&remap);
+        assert_eq!(
+            n,
+            OwnArtCounts {
+                own: 2,
+                remapped: 1,
+                hidden: 2
+            }
+        );
+
+        let sword = cat.get(1544).unwrap();
+        assert_eq!(sword.model[0].as_deref(), Some("lab_sword_01.m2"));
+        assert_eq!(sword.model_texture[0].as_deref(), Some("Lab_Sword_01"));
+        for id in [9000, 9001] {
+            let d = cat.get(id).unwrap();
+            assert!(d
+                .model
+                .iter()
+                .chain(&d.model_texture)
+                .chain(&d.region_textures)
+                .all(Option::is_none));
+            assert_eq!(
+                (d.geoset_groups, d.helmet_vis, d.flags, d.worn_helm_vis()),
+                ([0; 3], [0; 2], 0, None)
+            );
+            // The icon and sounds are the item's own, kept.
+            assert_eq!(
+                (d.icon.as_deref(), d.group_sounds),
+                (Some("Interface\\Icons\\Lab_Item_sword"), 7)
+            );
+        }
+        assert!(cat.iter().all(|(_, d)| d.is_own_art()));
     }
 }
