@@ -43,7 +43,7 @@ use crate::app_core::movement::swim_enter_depth;
 use crate::app_core::session::ObjectStore;
 use crate::app_core::state::CollisionHeight;
 use crate::custom_gltf::{Dressed, GLTF_STEP};
-use crate::creature_anim::{is_footstep_sound, AnimSoundEvent, MovementState};
+use crate::creature_anim::{footfall_culls, is_footstep_sound, AnimSoundEvent, MovementState};
 use crate::entities::Creatures;
 use crate::items::Items;
 use crate::net::{NetCommands, NetEntity};
@@ -90,7 +90,11 @@ fn footstep_sounds(
     // events are registered against (`0x607a00`), the rider.
     // And, with it, the glTF-dressed units: their steps come from the glTF gait ([`GLTF_STEP`]) and
     // the hidden M2's keys are muted. One tuple for the 16-param ceiling.
-    (parents, dressed): (Query<&ChildOf>, Query<(), With<Dressed>>),
+    (parents, dressed, embodied): (
+        Query<&ChildOf>,
+        Query<(), With<Dressed>>,
+        Query<(), With<crate::app_core::session::Embodied>>,
+    ),
     root_state: Query<(Option<&ObjectStore>, Option<&MovementState>)>,
     footsteps: Option<Res<Footsteps>>,
     // The foley's material table and creature catalog, one tuple for the 16-param ceiling.
@@ -125,6 +129,11 @@ fn footstep_sounds(
         };
         let gltf = ev.anim_id == GLTF_STEP;
         if !gltf && dressed.contains(ev.entity) {
+            continue;
+        }
+        // A glTF unit with no M2 never parks: keep to the footfall handler's 50 yd (`footfall_culls`)
+        // so far units on other ground do not log or play.
+        if gltf && footfall_culls(listener, transform.translation()) {
             continue;
         }
         // The state gates on the root unit: hover, stealth, player ghost.
@@ -206,11 +215,13 @@ fn footstep_sounds(
             continue;
         }
         // Which surface answered: the kit name alone does not tell a WMO floor from the ADT.
+        // `self` tags the local player's own steps, so a proof script ignores every other unit's.
         debug!(
-            "footstep: {} terrain {terrain} class {class} kit {kit}",
+            "footstep: {} terrain {terrain} class {class} kit {kit}{}",
             world
                 .room_group(who)
-                .map_or_else(|| "adt".to_string(), |g| format!("wmo g{g}"))
+                .map_or_else(|| "adt".to_string(), |g| format!("wmo g{g}")),
+            if embodied.contains(ev.entity) { " self" } else { "" }
         );
         if let Err(e) = play_kit_ext(
             &mut kits,

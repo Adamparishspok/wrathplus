@@ -1654,6 +1654,7 @@ fn drive_clips(
         Option<&crate::app_core::session::ObjectStore>,
         Option<&crate::creature_anim::MovementState>,
         Option<&crate::entities::mount::MountBody>,
+        Has<wrathplus_world::rig_anim::AnimParked>,
     )>,
     mut players: Query<&mut AnimationPlayer>,
     tuning: Option<Res<crate::tuning::WorldTuning>>,
@@ -1716,7 +1717,7 @@ fn drive_clips(
                 cg.left_masked = true;
             }
         }
-        let (Some(pe), Ok((drv, store, mut motion, mount))) = (f.player, units.get(f.unit)) else {
+        let (Some(pe), Ok((drv, store, mut motion, mount, parked))) = (f.player, units.get(f.unit)) else {
             continue;
         };
         // The paper doll only stands: none of the player's movement, combat, death or mount reaches it.
@@ -1912,7 +1913,8 @@ fn drive_clips(
         }
         // Footsteps: two per gait cycle while the unit walks or runs on the ground (not mounted: its
         // clip is Mount; not swimming or falling). The M2's own `$FSD` keys are muted for a dressed unit.
-        let on_foot = motion.is_some_and(|m| {
+        // A parked rig (off screen, in an unseen room) fires no keys, as the M2's scan skips it.
+        let on_foot = !parked && motion.is_some_and(|m| {
             m.speed > 0.5 && m.flags & (move_flags::FALLING | move_flags::SWIMMING) == 0 && !m.flying
         });
         let gait = f
