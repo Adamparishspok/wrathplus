@@ -886,8 +886,9 @@ fn step_edge(
         return false;
     };
     let half = ((seek / dur * 2.0).floor() as i64).rem_euclid(2) as u8;
-    // A clip switch (Walk to Run) restarts the phase without a step.
-    last.replace((name, half)).is_some_and(|(n, h)| n == name && h != half)
+    // Setting off plants a foot at once (a 4 yd walk must not be all silence before the first half cycle);
+    // a clip switch (Walk to Run) restarts the phase without a step.
+    last.replace((name, half)).is_none_or(|(n, h)| n == name && h != half)
 }
 
 /// A glTF file's clips as one graph: each clip twice, a full-body node for the driver's base and
@@ -2884,11 +2885,11 @@ mod tests {
 
     #[test]
     fn a_moving_gltf_unit_steps_twice_per_cycle_and_a_still_one_never() {
-        // 0.8 s cycle: 2 steps per 0.8 s, so 10 s gives 25 (the arming frame is not one).
-        assert!((24..=25).contains(&steps_over(Some("Walk"), 0.8, 10.0)));
+        // 0.8 s cycle: 2 steps per 0.8 s, so 10 s gives 25 and the set-off step makes 26.
+        assert!((25..=26).contains(&steps_over(Some("Walk"), 0.8, 10.0)));
         assert_eq!(steps_over(None, 0.8, 10.0), 0);
         let mut last = None;
-        assert!(!step_edge(&mut last, Some("Walk"), 0.0, 0.8), "arming is not a step");
+        assert!(step_edge(&mut last, Some("Walk"), 0.0, 0.8), "setting off is a step");
         assert!(!step_edge(&mut last, Some("Run"), 0.5, 0.8), "a clip switch restarts the phase");
         assert!(step_edge(&mut last, Some("Run"), 0.1, 0.8), "wrapping the cycle is a step");
         assert!(!step_edge(&mut last, None, 0.0, 0.8));
