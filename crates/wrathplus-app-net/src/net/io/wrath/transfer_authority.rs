@@ -36,7 +36,10 @@ impl MovementAuthorityHandle {
         state.control_decided = false;
         state.ground_pose = None;
         state.taxi_spline = None;
-        state.pending_orders.clear();
+        let revoked: Vec<_> = state.pending_orders.drain(..).collect();
+        state.revoked_orders.extend(revoked);
+        let extra = state.revoked_orders.len().saturating_sub(64); // the writer holds far fewer
+        state.revoked_orders.drain(..extra);
         state.last_order_counter = None;
         state.rooted = false;
         state.transfer_waiting = true;
@@ -151,6 +154,64 @@ mod tests {
         let state = shared.state.lock().unwrap();
         assert!(state.transfer_waiting);
         assert!(!state.self_created);
+    }
+
+    #[test]
+    fn an_order_revoked_by_a_far_teleport_is_dropped_not_fatal() {
+        // A far teleport (or ResetInstances) clears the FIFO while the writer still
+        // held the order's ACK; sending it then disconnected ("mover-order ACK did not match").
+        use wrathplus_protocol::wrath_authority::SpeedOrderKind;
+        let shared = Arc::new(MovementAuthority::default());
+        let authority = shared.install(4, 7);
+        self_create(&authority);
+        let speed = MoverOrder::Speed {
+            kind: SpeedOrderKind::Run,
+            mover_guid: 7,
+            counter: 3,
+            speed: 9.0,
+        };
+        let root = ForceRootOrder {
+            mover_guid: 7,
+            counter: 4,
+        };
+        authority.raise_mover_barrier(speed).unwrap();
+        authority.raise_root_barrier(root, true).unwrap();
+        authority.observe_transfer(&port()).unwrap();
+        let sent = std::cell::Cell::new(false);
+        assert!(matches!(
+            authority
+                .send_mover_ack(speed, 1, |_, _| {
+                    sent.set(true);
+                    Ok(())
+                })
+                .unwrap(),
+            UnsetAckResult::Stale
+        ));
+        assert!(matches!(
+            authority
+                .send_root_ack(root, true, 2, |_, _| {
+                    sent.set(true);
+                    Ok(())
+                })
+                .unwrap(),
+            UnsetAckResult::Stale
+        ));
+        assert!(!sent.get());
+        // Dropped once: a second ACK for it is a duplicate, still fatal.
+        assert!(authority.send_mover_ack(speed, 3, |_, _| Ok(())).is_err());
+        // A still-queued order out of turn stays a protocol fault.
+        let shared = Arc::new(MovementAuthority::default());
+        let authority = shared.install(5, 7);
+        self_create(&authority);
+        authority.raise_mover_barrier(speed).unwrap();
+        let next = MoverOrder::Speed {
+            kind: SpeedOrderKind::Run,
+            mover_guid: 7,
+            counter: 4,
+            speed: 7.0,
+        };
+        authority.raise_mover_barrier(next).unwrap();
+        assert!(authority.send_mover_ack(next, 1, |_, _| Ok(())).is_err());
     }
 
     fn self_create(authority: &MovementAuthorityHandle) {
