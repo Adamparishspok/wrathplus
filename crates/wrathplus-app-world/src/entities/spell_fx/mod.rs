@@ -12,6 +12,7 @@
 //! for the client's completion callback.
 
 mod lifecycle;
+pub mod own_vfx;
 
 use std::collections::HashMap;
 
@@ -545,6 +546,11 @@ pub(super) fn resolve_spell_fx(
     time: Res<Time>,
     asset_server: Res<AssetServer>,
     mut emitters: Query<&mut wrathplus_world::particles::ParticleEmitter>,
+    (mut vfx, world_assets, mut sounds): (
+        Option<ResMut<own_vfx::OwnVfx>>,
+        Option<Res<wrathplus_assets::WorldAssets>>,
+        Option<ResMut<Messages<crate::creature_anim::spell_visual::SpellKitSound>>>,
+    ),
 ) {
     let Some(mut fx) = fx else { return };
     let now = time.elapsed_secs();
@@ -596,7 +602,30 @@ pub(super) fn resolve_spell_fx(
                             &mut commands,
                             &mut emitters,
                         );
-                        ensure_model(&mut fx, &asset_server, path);
+                        if own_vfx::is_vfx_path(path) {
+                            // Ours: a JSON preset off the chain, never an M2 load.
+                            if let (Some(vfx), Some(wa)) = (vfx.as_mut(), world_assets.as_ref()) {
+                                vfx.ensure(
+                                    path,
+                                    |p| {
+                                        use wrathplus_assets::LockRecover;
+                                        wa.chain.lock_recover().read_file(p)
+                                    },
+                                    &asset_server,
+                                );
+                                let sound = vfx.get(path).and_then(|f| f.sound);
+                                if let (Some(kit_sound), Some(out)) = (sound, sounds.as_mut()) {
+                                    out.write(
+                                        crate::creature_anim::spell_visual::SpellKitSound::Play {
+                                            entity,
+                                            kit_sound,
+                                        },
+                                    );
+                                }
+                            }
+                        } else {
+                            ensure_model(&mut fx, &asset_server, path);
+                        }
                         instances.push(FxInstance {
                             spell_id: *spell_id,
                             persistent: *persistent,
@@ -737,6 +766,7 @@ pub(super) fn attach_spell_fx(
     ibps: Res<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>,
     mut palettes: ResMut<wrathplus_world::rig_palette::RigPalettes>,
     mut emitters: Query<&mut wrathplus_world::particles::ParticleEmitter>,
+    vfx: Option<Res<own_vfx::OwnVfx>>,
 ) {
     let Some(mut fx) = fx else {
         return;
@@ -801,13 +831,28 @@ pub(super) fn attach_spell_fx(
             if !inst.persistent && inst.expires.is_none() {
                 inst.expires = Some(now + PENDING_TIMEOUT);
             }
-            ensure_model(&mut fx, &asset_server, &inst.path);
-            let Some(dm) = fx.models.get(&inst.path) else {
-                return true; // unreachable: just inserted
+            // Ours ([`own_vfx`]) in place of a model; a `.vfx` that failed to load never spawns,
+            // and a one-shot one times out like an unloadable model.
+            let own = if own_vfx::is_vfx_path(&inst.path) {
+                match vfx.as_deref().and_then(|v| v.get(&inst.path)) {
+                    Some(o) => Some(o.clone()),
+                    None => return true,
+                }
+            } else {
+                None
             };
-            if dm.parts.is_none() {
-                return true; // model still loading
-            }
+            let dm = if own.is_none() {
+                ensure_model(&mut fx, &asset_server, &inst.path);
+                let Some(dm) = fx.models.get(&inst.path) else {
+                    return true; // unreachable: just inserted
+                };
+                if dm.parts.is_none() {
+                    return true; // model still loading
+                }
+                Some(dm)
+            } else {
+                None
+            };
             // The world-plant slot (kit field 12): no attach tag (`0x61fcf0` pushes -1), planted
             // once in world space (`0x620c86` via `0x620a90`), riding no bone.
             let planted = inst.tag == wrathplus_formats::WORLD_EFFECT_TAG;
@@ -866,6 +911,20 @@ pub(super) fn attach_spell_fx(
                     .id();
                 commands.entity(parent).add_child(root);
                 (root, ground_anchor)
+            };
+            let Some(dm) = dm else {
+                let own = own.expect("no model means ours");
+                own_vfx::spawn_own(&mut commands, root, &own);
+                inst.root = Some(root);
+                if !inst.persistent {
+                    inst.expires = Some(now + own.life);
+                }
+                // The line a headless probe greps to prove our effect played.
+                info!(
+                    "vfx: spawn unit={unit} path={} persistent={}",
+                    inst.path, inst.persistent
+                );
+                return true;
             };
             // Parts were checked ready above, so this always attaches.
             attach_effect_visuals(

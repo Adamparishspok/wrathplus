@@ -589,6 +589,7 @@ impl Plugin for EntitiesPlugin {
         .init_resource::<corpse::BonesModels>()
         .init_resource::<spell_fx::SpellFx>()
         .init_resource::<spell_fx::FxTintAnims>()
+        .init_resource::<spell_fx::own_vfx::OwnVfx>()
         // The per-caster pending-projectile queues (the client's `unit+0xac` lists).
         .init_resource::<missile::PendingMissiles>()
         .add_message::<MissileSound>()

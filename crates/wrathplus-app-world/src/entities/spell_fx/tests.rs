@@ -304,3 +304,81 @@ fn an_evicted_cache_entry_is_rebuilt_by_the_spawn_pass() {
          for being pending"
     );
 }
+
+/// A `.vfx` effect name plays our particle preset at the attach point, never loading an M2, and a
+/// one-shot ends on the preset's own span.
+#[test]
+fn an_own_vfx_instance_spawns_particle_emitters_instead_of_a_model() {
+    let (mut app, unit, roots) = standing(&[false]);
+    app.world_mut().entity_mut(roots[0]).despawn();
+    let path = "Spells\\Lab\\ward_strike_impact.vfx";
+    {
+        let world = app.world_mut();
+        let mut att = world.entity_mut(unit);
+        let mut att = att.get_mut::<FxAttached>().unwrap();
+        att.instances[0] = FxInstance {
+            spell_id: 990011,
+            persistent: false,
+            class: FxClass::Hold,
+            stage: FxStage::OneShot,
+            tag: 0x22,
+            effect: 990000,
+            path: path.into(),
+            root: None,
+            expires: None,
+            decaying: false,
+        };
+    }
+    let spec: own_vfx::VfxDef = serde_json::from_str(
+        r#"{"life": 0.4, "emitters": [{"texture": "spark", "rate": 20, "burst": true}]}"#,
+    )
+    .unwrap();
+    let mut fx = own_vfx::OwnVfx::default();
+    fx.insert(
+        path,
+        own_vfx::OwnEffect {
+            life: spec.life,
+            sound: None,
+            emitters: spec
+                .emitters
+                .iter()
+                .map(|e| wrathplus_assets::ModelEmitter {
+                    def: e.emitter_def(),
+                    texture: Some(Handle::default()),
+                    bone_pivot: [0.0; 3],
+                    billboard: None,
+                    recursion: None,
+                    geometry: None,
+                    owner_reach: 0.0,
+                    water_bound: (Vec3::ZERO, 0.0),
+                    idle_seq: 0,
+                })
+                .collect(),
+        },
+    );
+    app.insert_resource(fx);
+    app.world_mut()
+        .entity_mut(unit)
+        .insert(crate::entities::VisualAttached);
+    app.update();
+    let att = app.world().entity(unit).get::<FxAttached>().unwrap();
+    let inst = &att.instances[0];
+    let root = inst.root.expect("spawned at once: no model to wait for");
+    let now = app.world().resource::<Time>().elapsed_secs();
+    assert!(
+        (inst.expires.unwrap() - now - 0.4).abs() < 1e-3,
+        "the preset's span"
+    );
+    assert!(
+        app.world().resource::<SpellFx>().models.is_empty(),
+        "no M2 was asked for"
+    );
+    let mut q = app
+        .world_mut()
+        .query::<&wrathplus_world::particles::ParticleEmitter>();
+    let anchored: Vec<_> = q
+        .iter(app.world())
+        .filter(|e| e.anchor() == Some(root))
+        .collect();
+    assert_eq!(anchored.len(), 1, "one emitter on the instance root");
+}
