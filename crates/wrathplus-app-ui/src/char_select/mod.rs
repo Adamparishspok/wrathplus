@@ -939,7 +939,7 @@ pub(crate) use crate::ui_text::wow_font;
 
 pub(crate) fn race_name(race: u8) -> &'static str {
     match race {
-        1 => "Human",
+        1 => "Haldfolk",
         2 => "Orc",
         3 => "Dwarf",
         4 => "Night Elf",

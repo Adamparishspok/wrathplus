@@ -44,7 +44,7 @@ pub struct ItemRecords(pub wrathplus_formats::ItemRecordCatalog);
 /// its name and `clientFileString` columns; its gendered name columns are empty in enUS.
 pub fn race_names(race: u8) -> Option<(&'static str, &'static str)> {
     Some(match race {
-        1 => ("Human", "Human"),
+        1 => ("Haldfolk", "Human"),
         2 => ("Orc", "Orc"),
         3 => ("Dwarf", "Dwarf"),
         4 => ("Night Elf", "NightElf"),
