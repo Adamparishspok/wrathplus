@@ -32,6 +32,7 @@
 //! `WRATHPLUS_CUSTOM_PROPS=<layout.json>` places static glTF props while the player is on the
 //! layout's map: `{"map": 451, "props": [{"model", "pos": [wow x, y, z], "yaw", "scale",
 //! "radius"}]}`, models relative to the first file's folder; `radius > 0` adds a solid cylinder.
+//! A prop's own `"map"` puts it on another map (our instance interiors, kind "building").
 
 use std::path::Path;
 
@@ -243,6 +244,9 @@ struct Prop {
     /// with a cellar); absent: a square of half-width `radius`, y -1..8.
     #[serde(default)]
     room: Option<[f32; 4]>,
+    /// The map this prop stands on; absent: the layout's map.
+    #[serde(default)]
+    map: Option<u32>,
 }
 
 #[derive(Component)]
@@ -303,10 +307,11 @@ fn read_layout() -> Option<Layout> {
     }
 }
 
-/// Spawn the layout's props on entering its map, despawn them on leaving.
+/// Spawn the props of the map the player is on, despawn them on leaving it.
 fn place_props(
     mut commands: Commands,
     mut layout: Local<Option<Option<Layout>>>,
+    mut placed_on: Local<Option<u32>>,
     map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
     placed: Query<Entity, With<PlacedProp>>,
     assets: Res<AssetServer>,
@@ -314,18 +319,25 @@ fn place_props(
     let (Some(layout), Some(map)) = (layout.get_or_insert_with(read_layout).as_ref(), map) else {
         return;
     };
-    let here = map.0 == layout.map;
-    if here != placed.is_empty() {
+    if *placed_on == Some(map.0) {
         return;
     }
-    if !here {
+    if !placed.is_empty() {
         for e in &placed {
             commands.entity(e).despawn();
         }
-        info!("custom_gltf: left map {}, props removed", layout.map);
+        info!("custom_gltf: left map {:?}, props removed", *placed_on);
+    }
+    *placed_on = Some(map.0);
+    let here: Vec<&Prop> = layout
+        .props
+        .iter()
+        .filter(|p| p.map.unwrap_or(layout.map) == map.0)
+        .collect();
+    if here.is_empty() {
         return;
     }
-    for p in &layout.props {
+    for p in &here {
         let at = wrathplus_assets::coords::wow_to_bevy(p.pos);
         let tf = Transform::from_translation(at)
             .with_rotation(Quat::from_rotation_y(p.yaw))
@@ -421,11 +433,7 @@ fn place_props(
             });
         }
     }
-    info!(
-        "custom_gltf: placed {} props on map {}",
-        layout.props.len(),
-        layout.map
-    );
+    info!("custom_gltf: placed {} props on map {}", here.len(), map.0);
 }
 
 /// On an ambient doodad: its glTF's clip and a start offset in seconds, so neighbours are out of step.
