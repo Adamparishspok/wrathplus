@@ -36,6 +36,7 @@
 use std::path::Path;
 
 mod gameobjects;
+mod npcs;
 mod spells;
 
 use bevy::animation::graph::AnimationNodeIndex;
@@ -907,7 +908,9 @@ fn dress_units(
             // A unit needs its M2 loaded no more than a position: the glTF does not depend on it,
             // and an M2 that never loads must not leave the unit invisible. Wait for the first
             // transform propagation so the follower is not born at the world origin.
-            wrathplus_protocol::EntityKind::Unit => match display_source(net.display_id) {
+            wrathplus_protocol::EntityKind::Unit => match npc_source(&catalog, stores.get(unit).ok())
+                .or_else(|| display_source(net.display_id))
+            {
                 Some(s) if gt.translation() != Vec3::ZERO => s,
                 _ => continue,
             },
@@ -1015,7 +1018,8 @@ fn follow_units(
         let (mut scale, rot, mut at) = (world.scale, world.rotation, world.translation);
         let mut k = f.k;
         if doll {
-            // Standing where the player stands, a fixed way round (the booth camera turns, not the body).
+            // Alone high above the world (the booth camera sees only its layer), so the player's
+            // running never moves it under the camera; a fixed way round (the camera turns, not the body).
             let k = k * if is_hero(&f.src) {
                 anim.hero_scale
             } else {
@@ -1276,8 +1280,8 @@ fn hide_dressed_m2(
     units: Query<Option<&crate::entities::HeldAttached>>,
     children: Query<&Children>,
     seats: Query<(), With<crate::quest_markers::MarkerSeat>>,
-    mut meshes: Query<&mut Visibility, With<Mesh3d>>,
     mounts: Query<(), With<crate::entities::mount::MountBody>>,
+    mut meshes: Query<&mut Visibility, With<Mesh3d>>,
 ) {
     for f in &followers {
         let Ok(held) = units.get(f.unit) else {
@@ -1293,12 +1297,12 @@ fn hide_dressed_m2(
             if seats.contains(part) {
                 continue;
             }
+            // A rider's mount hangs under it too: a stock M2 mount (a flying mount has no glTF) stays drawn;
+            // a glTF mount is its own follower and hides its own M2.
+            if part != f.unit && mounts.contains(part) {
+                continue;
+            }
             if let Ok(mut v) = meshes.get_mut(part) {
-                // A rider's mount hangs under it too: a stock M2 mount (a flying mount has no glTF) stays drawn;
-                // a glTF mount is its own follower and hides its own M2.
-                if part != f.unit && mounts.contains(part) {
-                    continue;
-                }
                 v.set_if_neq(Visibility::Hidden);
             }
             stack.extend(children.get(part).into_iter().flatten().copied());
@@ -1698,12 +1702,12 @@ fn drive_clips(
                 };
             }
         }
-        // Landing on the move runs on: the JumpEnd one-shot would slide the feet (WoW's JumpLandRun).
         // shortcut: a pitch of the body, not a Rear clip; swap for the clip when the mounts get one.
         f.rear = match (mount.is_some() && base == Some(94), f.rear) {
             (true, r) => Some((r.unwrap_or(0.0) + dt).min(REAR_SECS)),
             _ => None,
         };
+        // Landing on the move runs on: the JumpEnd one-shot would slide the feet (WoW's JumpLandRun).
         if base == Some(39) && motion.is_some_and(|m| m.speed > 1.0) {
             base = Some(187);
         }
@@ -2017,7 +2021,8 @@ fn sync_gear(
         let (Some(_), Ok((net, Some(store)))) = (f.player, units.get(f.unit)) else {
             continue;
         };
-        if net.kind != wrathplus_protocol::EntityKind::Player {
+        let npc = npcs::of(Some(store)).filter(|_| net.kind == wrathplus_protocol::EntityKind::Unit);
+        if net.kind != wrathplus_protocol::EntityKind::Player && npc.is_none() {
             continue;
         }
         let Some(mut worn) = worn else {
@@ -2028,10 +2033,11 @@ fn sync_gear(
         };
         let slots: std::collections::BTreeSet<u8> = gear.items.values().map(|i| i.slot).collect();
         for slot in slots {
-            let now = store
-                .0
-                .player_visible_item_entry(slot)
-                .filter(|e| gear.items.get(e).is_some_and(|i| i.slot == slot));
+            let now = match npc {
+                Some(n) => n.gear.iter().copied().find(|e| gear.items.get(e).is_some_and(|i| i.slot == slot)),
+                None => store.0.player_visible_item_entry(slot),
+            }
+            .filter(|e| gear.items.get(e).is_some_and(|i| i.slot == slot));
             if worn.0.get(&slot).copied() == now {
                 continue;
             }
@@ -2445,6 +2451,16 @@ fn catalog_base(
     Some(format!("custom://{}", body.base.as_ref()?))
 }
 
+/// A listed NPC (`WRATHPLUS_CUSTOM_NPCS`) on its race and gender's catalog base, wow_model or not.
+fn npc_source(
+    catalog: &Option<Res<crate::hero_look::HeroCatalog>>,
+    store: Option<&crate::app_core::session::ObjectStore>,
+) -> Option<(String, f32)> {
+    let npc = npcs::of(store)?;
+    let body = catalog.as_ref()?.0.as_ref()?.body(npc.race, npc.gender)?;
+    Some((format!("custom://{}", body.base.as_ref()?), UNIT_SCALE))
+}
+
 /// Whether the catalog draws this player's race and gender as its own M2 (`Body::wow_model`).
 fn wow_model(
     catalog: &Option<Res<crate::hero_look::HeroCatalog>>,
@@ -2487,6 +2503,15 @@ fn sync_looks(
         let Ok((net, store)) = units.get(f.unit) else {
             continue;
         };
+        if net.kind == wrathplus_protocol::EntityKind::Unit {
+            if let Some(npc) = npcs::of(store) {
+                let look = npcs::look(npc, worn.is_some_and(|w| w.0.contains_key(&HELM_SLOT)));
+                if had != Some(&look) {
+                    commands.entity(fe).insert(look);
+                }
+            }
+            continue;
+        }
         if net.kind != wrathplus_protocol::EntityKind::Player
             || catalog_base(&catalog, store).as_ref() != Some(&f.src)
         {
