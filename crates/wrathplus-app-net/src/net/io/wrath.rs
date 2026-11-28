@@ -842,6 +842,8 @@ struct MovementAuthorityState {
     control_decided: bool,
     ground_pose: Option<OnFootPose>,
     pending_orders: std::collections::VecDeque<PendingAuthorityOrder>,
+    /// Orders a transfer cleared from `pending_orders` whose ACK the writer may still hold.
+    revoked_orders: Vec<PendingAuthorityOrder>,
     last_order_counter: Option<u32>,
     rooted: bool,
     taxi_spline: Option<(u32, bool)>,
@@ -948,6 +950,7 @@ impl MovementAuthority {
             control_decided: false,
             ground_pose: None,
             pending_orders: std::collections::VecDeque::new(),
+            revoked_orders: Vec::new(),
             last_order_counter: None,
             rooted: false,
             taxi_spline: None,
@@ -1342,6 +1345,9 @@ impl MovementAuthorityHandle {
         if state.waits_for_teleport(expected) {
             return Ok(UnsetAckResult::PendingTeleport);
         }
+        if state.pending_orders.front() != Some(&expected) && state.revoked(expected) {
+            return Ok(UnsetAckResult::Stale);
+        }
         if !state.drives_or_parked(order.mover_guid)
             || state.pending_orders.front() != Some(&expected)
         {
@@ -1397,6 +1403,9 @@ impl MovementAuthorityHandle {
         let expected = PendingAuthorityOrder::UnsetCanFly(order);
         if state.waits_for_teleport(expected) {
             return Ok(UnsetAckResult::PendingTeleport);
+        }
+        if state.pending_orders.front() != Some(&expected) && state.revoked(expected) {
+            return Ok(UnsetAckResult::Stale);
         }
         if !state.drives_or_parked(order.mover_guid)
             || state.pending_orders.front() != Some(&expected)
@@ -1459,6 +1468,9 @@ impl MovementAuthorityHandle {
         let guid = order.mover_guid();
         if state.waits_for_teleport(expected) {
             return Ok(UnsetAckResult::PendingTeleport);
+        }
+        if state.pending_orders.front() != Some(&expected) && state.revoked(expected) {
+            return Ok(UnsetAckResult::Stale);
         }
         if !state.drives_or_parked(guid)
             || state.pending_orders.front() != Some(&expected)
@@ -1582,6 +1594,18 @@ impl MovementAuthorityHandle {
 }
 
 impl MovementAuthorityState {
+    /// An order the writer still holds that a transfer revoked (`observe_transfer` clears the FIFO
+    /// on TRANSFER_PENDING / NEW_WORLD): its ACK is dropped once, not fatal. An ACK for an order
+    /// never raised, a duplicate, or one out of turn stays a protocol fault.
+    fn revoked(&mut self, expected: PendingAuthorityOrder) -> bool {
+        let Some(i) = self.revoked_orders.iter().position(|o| *o == expected) else {
+            return false;
+        };
+        self.revoked_orders.swap_remove(i);
+        bevy::log::debug!("net(wrath): ACK for revoked movement order {expected:?} dropped");
+        true
+    }
+
     /// Near teleports (MSG_MOVE_TELEPORT) wait for the controller snap; subsequent ACKs must
     /// retain receipt order and use the destination pose, not overtake the teleport ACK.
     fn waits_for_teleport(&self, expected: PendingAuthorityOrder) -> bool {
