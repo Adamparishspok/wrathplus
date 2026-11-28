@@ -633,7 +633,12 @@ pub(super) fn control(
         // A rider with CAN_FLY (a flying mount in a flyable area) keeps the press: it jumps, and the
         // ascend key held in the air takes off (`super::flight`), so a standing Space launches the flier
         // (labelled inference: the flourish gate of `0x60dea0` was traced for ground mounts only).
-        if want_jump && !moving && !swimming && !player.modes.can_fly && player.airborne_since.is_none() {
+        if want_jump
+            && !moving
+            && !swimming
+            && !player.modes.can_fly
+            && player.airborne_since.is_none()
+        {
             if let Ok((e, .., store, _, _, _, _, _)) = body.single() {
                 if store.is_some_and(|s| s.0.unit_mount_display_id() != 0) {
                     want_jump = false;

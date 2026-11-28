@@ -114,7 +114,13 @@ fn unlimited() -> u16 {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { skin: 256, face: 256, hair_style: 256, hair_color: 256, features: 256 }
+        Self {
+            skin: 256,
+            face: 256,
+            hair_style: 256,
+            hair_color: 256,
+            features: 256,
+        }
     }
 }
 
@@ -161,7 +167,13 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Skin, Kind::Face, Kind::HairStyle, Kind::HairColor, Kind::Features];
+    pub const ALL: [Kind; 5] = [
+        Kind::Skin,
+        Kind::Face,
+        Kind::HairStyle,
+        Kind::HairColor,
+        Kind::Features,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -189,7 +201,13 @@ impl Bytes {
     /// From `PLAYER_BYTES` (skin, face, hair style, hair colour) and `PLAYER_BYTES_2` (facial hair).
     pub fn from_player_bytes(pb: u32, pb2: u32) -> Self {
         let b = pb.to_le_bytes();
-        Self { skin: b[0], face: b[1], hair_style: b[2], hair_color: b[3], features: (pb2 & 0xff) as u8 }
+        Self {
+            skin: b[0],
+            face: b[1],
+            hair_style: b[2],
+            hair_color: b[3],
+            features: (pb2 & 0xff) as u8,
+        }
     }
 
     pub fn get(&self, k: Kind) -> u8 {
@@ -233,15 +251,25 @@ impl Catalog {
     pub fn check(&mut self, exists: impl Fn(&str) -> bool) -> Vec<String> {
         let mut log = Vec::new();
         for race in &mut self.races {
-            for (gender, body) in [("male", &mut race.genders.male), ("female", &mut race.genders.female)] {
+            for (gender, body) in [
+                ("male", &mut race.genders.male),
+                ("female", &mut race.genders.female),
+            ] {
                 let Some(body) = body.as_mut() else { continue };
                 if let Some(base) = body.base.clone().filter(|b| !exists(b.as_str())) {
-                    log.push(format!("{} {gender}: base {base} is missing, gender disabled", race.name));
+                    log.push(format!(
+                        "{} {gender}: base {base} is missing, gender disabled",
+                        race.name
+                    ));
                     body.base = None;
-                    body.reason.get_or_insert_with(|| format!("Its model ({base}) is missing."));
+                    body.reason
+                        .get_or_insert_with(|| format!("Its model ({base}) is missing."));
                 }
                 if let Some(f) = body.eyelids.take_if(|f| !exists(f.as_str())) {
-                    log.push(format!("{} {gender}: eyelids {f} is missing, no blink", race.name));
+                    log.push(format!(
+                        "{} {gender}: eyelids {f} is missing, no blink",
+                        race.name
+                    ));
                 }
                 if let Some(f) = body.face_base.take_if(|f| !exists(f.as_str())) {
                     log.push(format!("{} {gender}: face base {f} is missing, faces keep the model's face texture", race.name));
@@ -259,17 +287,30 @@ impl Catalog {
                         // A missing texture only drops the texture (the entry keeps its tint or
                         // node: hair style 0 must not vanish for want of its tintable copy).
                         if let Some(t) = c.texture.take_if(|t| !exists(t.as_str())) {
-                            log.push(format!("{} {gender} {} {i} {:?}: texture {t} is missing, dropped", race.name, kind.label(), c.name));
+                            log.push(format!(
+                                "{} {gender} {} {i} {:?}: texture {t} is missing, dropped",
+                                race.name,
+                                kind.label(),
+                                c.name
+                            ));
                         }
-                        let missing =
-                            [&c.layer, &c.file, &c.shade, &c.paint, &c.brows, &c.scalp].into_iter().flatten().find(|f| !exists(f.as_str())).cloned();
+                        let missing = [&c.layer, &c.file, &c.shade, &c.paint, &c.brows, &c.scalp]
+                            .into_iter()
+                            .flatten()
+                            .find(|f| !exists(f.as_str()))
+                            .cloned();
                         c.unavailable = if i >= max {
                             Some(format!("index {i} is past the server limit {max}"))
                         } else {
                             missing.map(|f| format!("file {f} is missing"))
                         };
                         if let Some(why) = &c.unavailable {
-                            log.push(format!("{} {gender} {} {i} {:?} skipped: {why}", race.name, kind.label(), c.name));
+                            log.push(format!(
+                                "{} {gender} {} {i} {:?} skipped: {why}",
+                                race.name,
+                                kind.label(),
+                                c.name
+                            ));
                         }
                     }
                 }
@@ -284,14 +325,20 @@ impl Catalog {
 
     /// The usable body for a race and gender (0 male, 1 female), if it has a base model.
     pub fn body(&self, race: u8, gender: u8) -> Option<&Body> {
-        self.race(race).and_then(|r| r.body(gender)).filter(|b| b.base.is_some())
+        self.race(race)
+            .and_then(|r| r.body(gender))
+            .filter(|b| b.base.is_some())
     }
 }
 
 impl Race {
     /// The gender's entry, usable or not (0 male, 1 female).
     pub fn body(&self, gender: u8) -> Option<&Body> {
-        if gender == 0 { self.genders.male.as_ref() } else { self.genders.female.as_ref() }
+        if gender == 0 {
+            self.genders.male.as_ref()
+        } else {
+            self.genders.female.as_ref()
+        }
     }
 
     /// Whether the race can be picked: any gender with a base model.
@@ -324,12 +371,18 @@ impl Body {
     /// The entry a byte names; an unavailable or unknown index falls back to entry 0 (when usable).
     pub fn pick(&self, k: Kind, i: u8) -> Option<&Choice> {
         let l = self.list(k);
-        l.get(i as usize).filter(|c| c.ok()).or_else(|| l.first().filter(|c| c.ok()))
+        l.get(i as usize)
+            .filter(|c| c.ok())
+            .or_else(|| l.first().filter(|c| c.ok()))
     }
 
     /// The byte to send for `i`: itself when usable, else the fallback's (0).
     pub fn valid(&self, k: Kind, i: u8) -> u8 {
-        if self.list(k).get(i as usize).is_some_and(|c| c.ok()) { i } else { 0 }
+        if self.list(k).get(i as usize).is_some_and(|c| c.ok()) {
+            i
+        } else {
+            0
+        }
     }
 
     /// The next usable index from `cur` in `dir` (+1 / -1), wrapping; `cur` when none other is.
@@ -363,7 +416,13 @@ impl Body {
     pub fn random(&self, mut roll: impl FnMut() -> u32) -> Bytes {
         let mut b = Bytes::default();
         for k in Kind::ALL {
-            let ok: Vec<usize> = self.list(k).iter().enumerate().filter(|(_, c)| c.ok()).map(|(i, _)| i).collect();
+            let ok: Vec<usize> = self
+                .list(k)
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.ok())
+                .map(|(i, _)| i)
+                .collect();
             if !ok.is_empty() {
                 b.set(k, ok[roll() as usize % ok.len()] as u8);
             }
@@ -434,10 +493,16 @@ impl Plugin for HeroLookPlugin {
         app.init_resource::<PrivateMats>();
         let catalog = std::env::var_os(ENV).and_then(|path| {
             let root = crate::custom_gltf::custom_root()?;
-            Catalog::load(Path::new(&path), &root).map_err(|e| warn!("hero_look: catalog unreadable: {e}")).ok()
+            Catalog::load(Path::new(&path), &root)
+                .map_err(|e| warn!("hero_look: catalog unreadable: {e}"))
+                .ok()
         });
         if let Some(c) = &catalog {
-            info!("hero_look: catalog with {} race(s), {} playable", c.races.len(), c.races.iter().filter(|r| r.playable()).count());
+            info!(
+                "hero_look: catalog with {} race(s), {} playable",
+                c.races.len(),
+                c.races.iter().filter(|r| r.playable()).count()
+            );
         }
         app.insert_resource(HeroCatalog(catalog));
         app.add_systems(Update, apply_looks.in_set(LookSet));
@@ -459,13 +524,19 @@ fn keep_faces(
     mut log: Local<HashSet<Entity>>,
 ) {
     for (root, state) in &roots {
-        let Some((_, tex)) = &state.face_tex else { continue };
+        let Some((_, tex)) = &state.face_tex else {
+            continue;
+        };
         for e in children.iter_descendants(root) {
-            let Ok((n, mut m)) = faces.get_mut(e) else { continue };
+            let Ok((n, mut m)) = faces.get_mut(e) else {
+                continue;
+            };
             if n.0 != "Face" {
                 continue;
             }
-            let Some(mat) = materials.get(&m.0) else { continue };
+            let Some(mat) = materials.get(&m.0) else {
+                continue;
+            };
             if !unculled.contains(e) {
                 commands.entity(e).insert(NoFrustumCulling);
             }
@@ -493,7 +564,9 @@ fn keep_faces(
 pub struct LookSet;
 
 fn srgb_view(images: &mut Assets<Image>, h: &Handle<Image>) -> bool {
-    let Some(img) = images.get_mut(h) else { return false };
+    let Some(img) = images.get_mut(h) else {
+        return false;
+    };
     if img.texture_descriptor.format == TextureFormat::Rgba8UnormSrgb {
         img.texture_descriptor.format = TextureFormat::Rgba8Unorm;
     }
@@ -542,7 +615,9 @@ pub fn apply_looks(
     mut images: ResMut<Assets<Image>>,
     mut private: ResMut<PrivateMats>,
 ) {
-    let Some(cat) = catalog.0.as_ref() else { return };
+    let Some(cat) = catalog.0.as_ref() else {
+        return;
+    };
     for (root, look, state) in &mut roots {
         let Some(mut state) = state else {
             commands.entity(root).insert(LookState::default());
@@ -552,13 +627,21 @@ pub fn apply_looks(
             continue;
         }
         let Some(body) = cat.body(look.race, look.gender) else {
-            warn!("hero_look: {root:?} race {} gender {} has no body in the catalog", look.race, look.gender);
+            warn!(
+                "hero_look: {root:?} race {} gender {} has no body in the catalog",
+                look.race, look.gender
+            );
             state.applied = Some(look.clone());
             continue;
         };
         let pick = |k| body.pick(k, look.bytes.get(k));
-        let (skin, face, hair, color, feature) =
-            (pick(Kind::Skin), pick(Kind::Face), pick(Kind::HairStyle), pick(Kind::HairColor), pick(Kind::Features));
+        let (skin, face, hair, color, feature) = (
+            pick(Kind::Skin),
+            pick(Kind::Face),
+            pick(Kind::HairStyle),
+            pick(Kind::HairColor),
+            pick(Kind::Features),
+        );
         // Nodes the lists name: the chosen ones show, the rest hide.
         let node_of = |e: Entity| names.get(e).ok().map(|n| n.as_str().to_string());
         let listed: HashSet<&str> = [Kind::Face, Kind::HairStyle, Kind::Features]
@@ -566,16 +649,32 @@ pub fn apply_looks(
             .flat_map(|k| body.list(k).iter().filter_map(|c| c.node.as_deref()))
             .collect();
         let hair_node = hair.and_then(|c| c.node.as_deref());
-        let shown: HashSet<&str> = [face, feature].into_iter().flatten().filter_map(|c| c.node.as_deref()).chain(hair_node).collect();
+        let shown: HashSet<&str> = [face, feature]
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c.node.as_deref())
+            .chain(hair_node)
+            .collect();
         let all: Vec<Entity> = children.iter_descendants(root).collect();
         // Not ready yet: no body mesh.
         let under_listed = |e: Entity| {
-            parents.iter_ancestors(e).take_while(|&a| a != root).any(|a| names.get(a).is_ok_and(|n| listed.contains(n.as_str())))
+            parents
+                .iter_ancestors(e)
+                .take_while(|&a| a != root)
+                .any(|a| names.get(a).is_ok_and(|n| listed.contains(n.as_str())))
         };
-        let body_meshes: Vec<Entity> = all.iter().copied().filter(|&e| bodies.contains(e) && !parts.contains(e) && !under_listed(e)).collect();
+        let body_meshes: Vec<Entity> = all
+            .iter()
+            .copied()
+            .filter(|&e| bodies.contains(e) && !parts.contains(e) && !under_listed(e))
+            .collect();
         // A faces body's `Face` primitive (its own face texture) is dressed apart from the skin.
         let (face_meshes, body_meshes): (Vec<Entity>, Vec<Entity>) =
-            body_meshes.into_iter().partition(|&e| bodies.get(e).is_ok_and(|n| n.is_some_and(|n| n.0 == "Face")));
+            body_meshes.into_iter().partition(|&e| {
+                bodies
+                    .get(e)
+                    .is_ok_and(|n| n.is_some_and(|n| n.0 == "Face"))
+            });
         if body_meshes.is_empty() {
             continue;
         }
@@ -596,7 +695,11 @@ pub fn apply_looks(
             }
             let on = shown.contains(n.as_str()) && !(Some(n.as_str()) == hair_node && look.helm);
             if let Ok(mut v) = vis.get_mut(e) {
-                v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+                v.set_if_neq(if on {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                });
             }
         }
 
@@ -604,13 +707,22 @@ pub fn apply_looks(
         let first = body_meshes[0];
         if state.orig.is_none() {
             let m = mats.get(first).ok().and_then(|h| materials.get(&h.0));
-            state.orig = Some((m.and_then(|m| m.base_color_texture.clone()), m.map_or(Color::WHITE, |m| m.base_color)));
+            state.orig = Some((
+                m.and_then(|m| m.base_color_texture.clone()),
+                m.map_or(Color::WHITE, |m| m.base_color),
+            ));
         }
         let (orig_tex, orig_col) = state.orig.clone().unwrap_or((None, Color::WHITE));
-        let skin_tex = skin.and_then(|c| c.texture.as_ref()).map(|f| assets.load::<Image>(format!("custom://{f}")));
+        let skin_tex = skin
+            .and_then(|c| c.texture.as_ref())
+            .map(|f| assets.load::<Image>(format!("custom://{f}")));
         let base_tex = skin_tex.clone().or(orig_tex);
-        let layers: Vec<Handle<Image>> =
-            [face, feature].into_iter().flatten().filter_map(|c| c.layer.as_ref()).map(|f| assets.load(format!("custom://{f}"))).collect();
+        let layers: Vec<Handle<Image>> = [face, feature]
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c.layer.as_ref())
+            .map(|f| assets.load(format!("custom://{f}")))
+            .collect();
         let tex = match &base_tex {
             Some(b) if !layers.is_empty() => {
                 if images.get(b).is_none() || layers.iter().any(|l| images.get(l).is_none()) {
@@ -633,9 +745,16 @@ pub fn apply_looks(
         };
         let tint = skin.and_then(|c| c.tint).unwrap_or([1.0; 3]);
         let o = orig_col.to_linear();
-        let col = Color::linear_rgba(o.red * tint[0], o.green * tint[1], o.blue * tint[2], o.alpha);
+        let col = Color::linear_rgba(
+            o.red * tint[0],
+            o.green * tint[1],
+            o.blue * tint[2],
+            o.alpha,
+        );
         for &e in &body_meshes {
-            let Some(h) = own_material(e, &mut mats, &mut materials, &mut private) else { continue };
+            let Some(h) = own_material(e, &mut mats, &mut materials, &mut private) else {
+                continue;
+            };
             if let Some(m) = materials.get_mut(&h) {
                 m.base_color = col;
                 if !waiting && (skin_tex.is_some() || !layers.is_empty()) {
@@ -646,19 +765,35 @@ pub fn apply_looks(
 
         // Face: the face option's layers composed on the face skin, the skin and hair tints baked in (the material stays
         // untinted); without layers the face is tinted like the body.
-        let hair_tint = look.hair_tint.or(color.and_then(|c| c.tint)).unwrap_or([1.0; 3]);
+        let hair_tint = look
+            .hair_tint
+            .or(color.and_then(|c| c.tint))
+            .unwrap_or([1.0; 3]);
         let face_files: Vec<Option<&String>> = match (&body.face_base, face) {
             (Some(fb), Some(c)) if c.shade.is_some() || c.paint.is_some() || c.brows.is_some() => {
-                vec![Some(fb), c.shade.as_ref(), c.paint.as_ref(), c.brows.as_ref(), hair.and_then(|h| h.scalp.as_ref())]
+                vec![
+                    Some(fb),
+                    c.shade.as_ref(),
+                    c.paint.as_ref(),
+                    c.brows.as_ref(),
+                    hair.and_then(|h| h.scalp.as_ref()),
+                ]
             }
             _ => Vec::new(),
         };
-        let face_layers: Vec<Option<Handle<Image>>> =
-            face_files.iter().map(|f| f.map(|f| assets.load::<Image>(format!("custom://{f}")))).collect();
+        let face_layers: Vec<Option<Handle<Image>>> = face_files
+            .iter()
+            .map(|f| f.map(|f| assets.load::<Image>(format!("custom://{f}"))))
+            .collect();
         let face_tex = if face_layers.is_empty() {
             None
         } else {
-            let key = (body.valid(Kind::Face, look.bytes.face), body.valid(Kind::HairStyle, look.bytes.hair_style), tint, hair_tint);
+            let key = (
+                body.valid(Kind::Face, look.bytes.face),
+                body.valid(Kind::HairStyle, look.bytes.hair_style),
+                tint,
+                hair_tint,
+            );
             match &state.face_tex {
                 Some((k, h)) if *k == key => Some(h.clone()),
                 _ => match compose_face_image(&images, &face_layers) {
@@ -675,7 +810,9 @@ pub fn apply_looks(
             }
         };
         for &e in &face_meshes {
-            let Some(h) = own_material(e, &mut mats, &mut materials, &mut private) else { continue };
+            let Some(h) = own_material(e, &mut mats, &mut materials, &mut private) else {
+                continue;
+            };
             if let Some(m) = materials.get_mut(&h) {
                 match &face_tex {
                     Some(t) => {
@@ -696,7 +833,16 @@ pub fn apply_looks(
             }
             if let Some(f) = &want_file {
                 let scene = commands
-                    .spawn((PendingHair { owner: root, body: first }, SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{f}"))))))
+                    .spawn((
+                        PendingHair {
+                            owner: root,
+                            body: first,
+                        },
+                        SceneRoot(
+                            assets
+                                .load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{f}"))),
+                        ),
+                    ))
                     .observe(crate::custom_gltf::make_unlit)
                     .observe(adopt_hair)
                     .id();
@@ -710,13 +856,20 @@ pub fn apply_looks(
             .filter(|&e| meshes.contains(e))
             .filter(|&e| {
                 parts.get(e).is_ok_and(|p| p.hair)
-                    || hair_node.is_some_and(|hn| parents.iter_ancestors(e).take_while(|&a| a != root).any(|a| names.get(a).is_ok_and(|n| n.as_str() == hn)))
+                    || hair_node.is_some_and(|hn| {
+                        parents
+                            .iter_ancestors(e)
+                            .take_while(|&a| a != root)
+                            .any(|a| names.get(a).is_ok_and(|n| n.as_str() == hn))
+                    })
             })
             .collect();
         if want_file.is_some() && !hair_meshes.iter().any(|&e| parts.contains(e)) {
             waiting = true;
         }
-        let hair_tex = hair.and_then(|c| c.texture.as_ref()).map(|f| assets.load::<Image>(format!("custom://{f}")));
+        let hair_tex = hair
+            .and_then(|c| c.texture.as_ref())
+            .map(|f| assets.load::<Image>(format!("custom://{f}")));
         if let Some(t) = &hair_tex {
             if !srgb_view(&mut images, t) {
                 waiting = true;
@@ -730,10 +883,16 @@ pub fn apply_looks(
             }
             if parts.contains(e) {
                 if let Ok(mut v) = vis.get_mut(e) {
-                    v.set_if_neq(if look.helm { Visibility::Hidden } else { Visibility::Inherited });
+                    v.set_if_neq(if look.helm {
+                        Visibility::Hidden
+                    } else {
+                        Visibility::Inherited
+                    });
                 }
             }
-            let Some(h) = own_material(e, &mut mats, &mut materials, &mut private) else { continue };
+            let Some(h) = own_material(e, &mut mats, &mut materials, &mut private) else {
+                continue;
+            };
             if let Some(m) = materials.get_mut(&h) {
                 m.base_color = rgb(hair_tint);
                 if let (Some(t), false) = (&hair_tex, waiting) {
@@ -749,12 +908,21 @@ pub fn apply_looks(
                 commands.entity(e).try_despawn();
             }
             if let Some((f, bone)) = &want_feature {
-                match all.iter().copied().find(|&e| names.get(e).is_ok_and(|n| n.as_str() == bone)) {
+                match all
+                    .iter()
+                    .copied()
+                    .find(|&e| names.get(e).is_ok_and(|n| n.as_str() == bone))
+                {
                     Some(joint) => {
                         let e = commands
                             .spawn((
-                                LookPart { owner: root, hair: false },
-                                SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{f}")))),
+                                LookPart {
+                                    owner: root,
+                                    hair: false,
+                                },
+                                SceneRoot(assets.load(
+                                    GltfAssetLabel::Scene(0).from_asset(format!("custom://{f}")),
+                                )),
                                 Transform::IDENTITY,
                                 ChildOf(joint),
                             ))
@@ -770,10 +938,15 @@ pub fn apply_looks(
         // Facial hair takes the hair colour (WoW tints it like the hair): its greyscale texture times the tint.
         if let (Some(c), Some(fe)) = (feature, state.feature_part.as_ref().map(|p| p.1)) {
             if c.tint_hair {
-                let ms: Vec<Entity> = children.iter_descendants(fe).filter(|&e| meshes.contains(e)).collect();
+                let ms: Vec<Entity> = children
+                    .iter_descendants(fe)
+                    .filter(|&e| meshes.contains(e))
+                    .collect();
                 waiting |= ms.is_empty();
                 for e in ms {
-                    if let Some(m) = own_material(e, &mut mats, &mut materials, &mut private).and_then(|h| materials.get_mut(&h)) {
+                    if let Some(m) = own_material(e, &mut mats, &mut materials, &mut private)
+                        .and_then(|h| materials.get_mut(&h))
+                    {
                         m.base_color = rgb(hair_tint);
                     }
                 }
@@ -783,13 +956,22 @@ pub fn apply_looks(
         // Eyelids: the blink's skin-coloured patches under the Head joint, once per root, in the skin tint.
         if state.lids.is_none() {
             if let Some(f) = &body.eyelids {
-                match all.iter().copied().find(|&e| names.get(e).is_ok_and(|n| n.as_str() == HEAD_BONE)) {
+                match all
+                    .iter()
+                    .copied()
+                    .find(|&e| names.get(e).is_ok_and(|n| n.as_str() == HEAD_BONE))
+                {
                     Some(joint) => {
                         // Hidden until `blink_eyelids` has found the lids and set them open.
                         let e = commands
                             .spawn((
-                                LookPart { owner: root, hair: false },
-                                SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{f}")))),
+                                LookPart {
+                                    owner: root,
+                                    hair: false,
+                                },
+                                SceneRoot(assets.load(
+                                    GltfAssetLabel::Scene(0).from_asset(format!("custom://{f}")),
+                                )),
                                 Transform::IDENTITY,
                                 Visibility::Hidden,
                                 ChildOf(joint),
@@ -803,16 +985,34 @@ pub fn apply_looks(
             }
         }
         if let Some(le) = state.lids {
-            let ms: Vec<Entity> = children.iter_descendants(le).filter(|&e| meshes.contains(e)).collect();
+            let ms: Vec<Entity> = children
+                .iter_descendants(le)
+                .filter(|&e| meshes.contains(e))
+                .collect();
             waiting |= ms.is_empty();
             for e in ms {
-                let Some(m) = own_material(e, &mut mats, &mut materials, &mut private).and_then(|h| materials.get_mut(&h)) else { continue };
+                let Some(m) = own_material(e, &mut mats, &mut materials, &mut private)
+                    .and_then(|h| materials.get_mut(&h))
+                else {
+                    continue;
+                };
                 let base = state.lid_base.get_or_insert(m.base_color).to_linear();
-                m.base_color = Color::linear_rgba(base.red * tint[0], base.green * tint[1], base.blue * tint[2], base.alpha);
+                m.base_color = Color::linear_rgba(
+                    base.red * tint[0],
+                    base.green * tint[1],
+                    base.blue * tint[2],
+                    base.alpha,
+                );
             }
         }
 
-        state.held = skin_tex.iter().chain(hair_tex.iter()).chain(layers.iter()).chain(face_layers.iter().flatten()).cloned().collect();
+        state.held = skin_tex
+            .iter()
+            .chain(hair_tex.iter())
+            .chain(layers.iter())
+            .chain(face_layers.iter().flatten())
+            .cloned()
+            .collect();
         if !waiting {
             info!(
                 "hero_look: {root:?} race {} gender {} {:?} helm {} -> skin {:?} face {:?} hair {:?} colour {:?} feature {:?}",
@@ -833,12 +1033,20 @@ pub fn apply_looks(
 
 /// sRGB byte to linear.
 fn lin(c: f32) -> f32 {
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 fn srgb(c: f32) -> f32 {
     let c = c.clamp(0.0, 1.0);
-    if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
 }
 
 /// A face option on the body's face skin, WoW's CharSections order (tools/face_variants.py `composite`, its preview):
@@ -849,7 +1057,15 @@ const BROW_GAIN: f32 = 1.5;
 /// then the hair style's `scalp` the same way (the hair-coloured scalp under its geoset).
 /// The tints multiply gamma-space texels, as the body and hair meshes are tinted (`make_unlit`); the blends run in
 /// linear light. RGBA8 sRGB in, RGBA8 gamma-space bytes out; every layer the base's size (a missing one is `None`).
-pub fn compose_face(base: &[u8], shade: Option<&[u8]>, paint: Option<&[u8]>, brows: Option<&[u8]>, scalp: Option<&[u8]>, skin: [f32; 3], hair: [f32; 3]) -> Vec<u8> {
+pub fn compose_face(
+    base: &[u8],
+    shade: Option<&[u8]>,
+    paint: Option<&[u8]>,
+    brows: Option<&[u8]>,
+    scalp: Option<&[u8]>,
+    skin: [f32; 3],
+    hair: [f32; 3],
+) -> Vec<u8> {
     let lut: Vec<f32> = (0..256).map(|i| lin(i as f32 / 255.0)).collect();
     let half = lin(0.5);
     let mut out = vec![255u8; base.len()];
@@ -874,7 +1090,10 @@ pub fn compose_face(base: &[u8], shade: Option<&[u8]>, paint: Option<&[u8]>, bro
         // multiply, so a low-blue blonde on them reads olive: lift them to the meshes' level, as hair of the same colour.
         for (layer, gain) in [(brows, BROW_GAIN), (scalp, 1.0)] {
             let Some(h) = layer else { continue };
-            let (a, l) = (h[i + 3] as f32 / 255.0, (h[i] as f32 / 255.0 * gain).min(1.0));
+            let (a, l) = (
+                h[i + 3] as f32 / 255.0,
+                (h[i] as f32 / 255.0 * gain).min(1.0),
+            );
             for k in 0..3 {
                 c[k] += (lin(hair[k] * l) - c[k]) * a;
             }
@@ -889,7 +1108,10 @@ pub fn compose_face(base: &[u8], shade: Option<&[u8]>, paint: Option<&[u8]>, bro
 /// The face layers' pixels once all are loaded (`None` while one is not): returns a maker of the composed image for a
 /// skin and hair tint. A layer that is not RGBA8 of the base's size is skipped with a warning.
 #[allow(clippy::type_complexity)]
-fn compose_face_image(images: &Assets<Image>, layers: &[Option<Handle<Image>>]) -> Option<impl FnOnce([f32; 3], [f32; 3]) -> Image> {
+fn compose_face_image(
+    images: &Assets<Image>,
+    layers: &[Option<Handle<Image>>],
+) -> Option<impl FnOnce([f32; 3], [f32; 3]) -> Image> {
     if layers.iter().flatten().any(|h| images.get(h).is_none()) {
         return None;
     }
@@ -899,24 +1121,46 @@ fn compose_face_image(images: &Assets<Image>, layers: &[Option<Handle<Image>>]) 
         let img = images.get(layers.get(i)?.as_ref()?)?;
         let d = img.data.as_ref().filter(|d| d.len() == n).cloned();
         if d.is_none() {
-            warn!("hero_look: face layer {i} is not RGBA8 {}x{}, skipped", base.width(), base.height());
+            warn!(
+                "hero_look: face layer {i} is not RGBA8 {}x{}, skipped",
+                base.width(),
+                base.height()
+            );
         }
         d
     };
     let (b, s, p, h, sc) = (px(0)?, px(1), px(2), px(3), px(4));
     Some(move |skin: [f32; 3], hair: [f32; 3]| {
         let mut out = base;
-        out.data = Some(compose_face(&b, s.as_deref(), p.as_deref(), h.as_deref(), sc.as_deref(), skin, hair));
+        out.data = Some(compose_face(
+            &b,
+            s.as_deref(),
+            p.as_deref(),
+            h.as_deref(),
+            sc.as_deref(),
+            skin,
+            hair,
+        ));
         // The world is gamma-space (see `make_unlit`).
         out.texture_descriptor.format = TextureFormat::Rgba8Unorm;
         out
     })
 }
 
-fn despawn_parts(commands: &mut Commands, root: Entity, hair: bool, scene: Entity, all: &[Entity], parts: &Query<&LookPart>) {
+fn despawn_parts(
+    commands: &mut Commands,
+    root: Entity,
+    hair: bool,
+    scene: Entity,
+    all: &[Entity],
+    parts: &Query<&LookPart>,
+) {
     commands.entity(scene).try_despawn();
     for &e in all {
-        if parts.get(e).is_ok_and(|p| p.owner == root && p.hair == hair) {
+        if parts
+            .get(e)
+            .is_ok_and(|p| p.owner == root && p.hair == hair)
+        {
             commands.entity(e).try_despawn();
         }
     }
@@ -934,14 +1178,24 @@ fn adopt_hair(
 ) {
     let root = ready.entity;
     commands.entity(root).despawn();
-    let Ok(&PendingHair { owner, body }) = pending.get(root) else { return };
+    let Ok(&PendingHair { owner, body }) = pending.get(root) else {
+        return;
+    };
     let Ok((skin, tf, parent)) = bodies.get(body) else {
         warn!("hero_look: hair file: body mesh {body:?} of {owner:?} is gone");
         return;
     };
     for e in children.iter_descendants(root) {
-        let Ok((mesh, mat)) = carried.get(e) else { continue };
-        let mut c = commands.spawn((LookPart { owner, hair: true }, mesh.clone(), mat.clone(), skin.clone(), *tf));
+        let Ok((mesh, mat)) = carried.get(e) else {
+            continue;
+        };
+        let mut c = commands.spawn((
+            LookPart { owner, hair: true },
+            mesh.clone(),
+            mat.clone(),
+            skin.clone(),
+            *tf,
+        ));
         if let Some(parent) = parent {
             c.insert(ChildOf(parent.parent()));
         }
@@ -957,12 +1211,30 @@ pub struct BlinkOff;
 /// the loop, no randomness (bone 24's scale track on global sequence 0 in the male, bone 28's rotation on sequence 4 in
 /// the female; our lid patch scales for both). Keys are (ms, closure 0..1), linear between, the loop length is the last key.
 const BLINK_MALE: &[(f32, f32)] = &[
-    (0.0, 0.0), (33.0, 1.0), (100.0, 1.0), (133.0, 0.0),
-    (1333.0, 0.0), (1367.0, 1.0), (1433.0, 1.0), (1467.0, 0.0),
-    (4767.0, 0.0), (4800.0, 1.0), (4867.0, 1.0), (4900.0, 0.0),
+    (0.0, 0.0),
+    (33.0, 1.0),
+    (100.0, 1.0),
+    (133.0, 0.0),
+    (1333.0, 0.0),
+    (1367.0, 1.0),
+    (1433.0, 1.0),
+    (1467.0, 0.0),
+    (4767.0, 0.0),
+    (4800.0, 1.0),
+    (4867.0, 1.0),
+    (4900.0, 0.0),
     (6633.0, 0.0),
 ];
-const BLINK_FEMALE: &[(f32, f32)] = &[(0.0, 0.0), (67.0, 1.0), (133.0, 1.0), (200.0, 0.0), (3933.0, 0.0), (4000.0, 1.0), (4133.0, 0.0), (5867.0, 0.0)];
+const BLINK_FEMALE: &[(f32, f32)] = &[
+    (0.0, 0.0),
+    (67.0, 1.0),
+    (133.0, 1.0),
+    (200.0, 0.0),
+    (3933.0, 0.0),
+    (4000.0, 1.0),
+    (4133.0, 0.0),
+    (5867.0, 0.0),
+];
 
 /// Where a unit is in its blink loop; units start at random points of it (a model's global sequence runs from its own
 /// spawn time). `step` returns the lid closure 0 (open) .. 1 (shut).
@@ -983,13 +1255,19 @@ impl BlinkTimer {
             x ^= x << 5;
         }
         let cycle = keys[keys.len() - 1].0;
-        Self { keys, t: (x >> 8) as f32 / (1u32 << 24) as f32 * cycle }
+        Self {
+            keys,
+            t: (x >> 8) as f32 / (1u32 << 24) as f32 * cycle,
+        }
     }
 
     pub fn step(&mut self, dt: f32) -> f32 {
         let cycle = self.keys[self.keys.len() - 1].0;
         self.t = (self.t + dt.clamp(0.0, 0.25) * 1000.0) % cycle;
-        let i = self.keys.partition_point(|k| k.0 <= self.t).clamp(1, self.keys.len() - 1);
+        let i = self
+            .keys
+            .partition_point(|k| k.0 <= self.t)
+            .clamp(1, self.keys.len() - 1);
         let ((t0, k0), (t1, k1)) = (self.keys[i - 1], self.keys[i]);
         k0 + (k1 - k0) * ((self.t - t0) / (t1 - t0)).clamp(0.0, 1.0)
     }
@@ -1007,7 +1285,13 @@ struct Blink {
 fn blink_eyelids(
     mut commands: Commands,
     time: Res<Time>,
-    mut roots: Query<(Entity, &LookState, &HeroLook, Option<&mut Blink>, Has<BlinkOff>)>,
+    mut roots: Query<(
+        Entity,
+        &LookState,
+        &HeroLook,
+        Option<&mut Blink>,
+        Has<BlinkOff>,
+    )>,
     children: Query<&Children>,
     names: Query<&Name>,
     meshes: Query<(), With<Mesh3d>>,
@@ -1015,12 +1299,22 @@ fn blink_eyelids(
     mut vis: Query<&mut Visibility>,
     mut pose: Local<Option<Option<f32>>>,
 ) {
-    let pose = *pose.get_or_insert_with(|| std::env::var("WRATHPLUS_BLINK_POSE").ok().and_then(|v| v.parse::<f32>().ok()));
+    let pose = *pose.get_or_insert_with(|| {
+        std::env::var("WRATHPLUS_BLINK_POSE")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+    });
     for (root, state, look, blink, dead) in &mut roots {
         let Some(scene) = state.lids else { continue };
         let Some(mut blink) = blink else {
-            let lids: Vec<Entity> =
-                children.iter_descendants(scene).filter(|&e| names.get(e).is_ok_and(|n| matches!(n.as_str(), "LidL" | "LidR"))).collect();
+            let lids: Vec<Entity> = children
+                .iter_descendants(scene)
+                .filter(|&e| {
+                    names
+                        .get(e)
+                        .is_ok_and(|n| matches!(n.as_str(), "LidL" | "LidR"))
+                })
+                .collect();
             if lids.len() == 2 {
                 for &l in &lids {
                     if let Ok(mut v) = vis.get_mut(l) {
@@ -1031,11 +1325,17 @@ fn blink_eyelids(
                     *v = Visibility::Inherited;
                 }
                 // A patch a hair off the face would shadow itself (acne: a dark lid in sunlight).
-                for e in children.iter_descendants(scene).filter(|&e| meshes.contains(e)) {
+                for e in children
+                    .iter_descendants(scene)
+                    .filter(|&e| meshes.contains(e))
+                {
                     commands.entity(e).insert(bevy::light::NotShadowCaster);
                 }
                 let bits = root.to_bits();
-                commands.entity(root).insert(Blink { timer: BlinkTimer::new((bits ^ (bits >> 32)) as u32, look.gender == 1), lids });
+                commands.entity(root).insert(Blink {
+                    timer: BlinkTimer::new((bits ^ (bits >> 32)) as u32, look.gender == 1),
+                    lids,
+                });
             }
             continue;
         };
@@ -1054,7 +1354,11 @@ fn blink_eyelids(
                 }
             }
             if let Ok(mut v) = vis.get_mut(l) {
-                v.set_if_neq(if shut { Visibility::Inherited } else { Visibility::Hidden });
+                v.set_if_neq(if shut {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                });
             }
         }
     }
@@ -1090,23 +1394,37 @@ mod tests {
         let b = c.body(1, 0).unwrap();
         assert!(b.skins[0].ok() && !b.skins[1].ok() && b.skins[2].ok());
         assert!(!b.hair_styles[1].ok(), "long.glb is missing");
-        assert!(b.hair_colors[2].ok() && !b.hair_colors[3].ok(), "limit 3 drops index 3");
+        assert!(
+            b.hair_colors[2].ok() && !b.hair_colors[3].ok(),
+            "limit 3 drops index 3"
+        );
         assert!(b.features[1].ok());
-        assert!(b.faces[1].ok() && b.faces[1].texture.is_none(), "a missing texture is dropped, the entry stays");
+        assert!(
+            b.faces[1].ok() && b.faces[1].texture.is_none(),
+            "a missing texture is dropped, the entry stays"
+        );
         assert!(b.hair_styles[0].texture.is_some());
         assert_eq!(log.len(), 5, "{log:#?}"); // gone.png, nope.png, long.glb, hair colour 3, elf.glb
-        assert!(log.iter().any(|l| l.contains("Night Elf male: base elf.glb is missing")));
+        assert!(log
+            .iter()
+            .any(|l| l.contains("Night Elf male: base elf.glb is missing")));
     }
 
     #[test]
     fn genders_without_a_base_are_disabled_with_their_reason() {
         let (c, _) = sample();
         assert!(c.body(1, 1).is_none());
-        assert_eq!(c.race(1).unwrap().body(1).unwrap().reason.as_deref(), Some("Not made yet."));
+        assert_eq!(
+            c.race(1).unwrap().body(1).unwrap().reason.as_deref(),
+            Some("Not made yet.")
+        );
         assert!(c.race(1).unwrap().playable());
         assert!(!c.race(3).unwrap().playable(), "no genders");
         assert!(!c.race(4).unwrap().playable(), "base file missing");
-        assert_eq!(c.race(4).unwrap().body(0).unwrap().reason.as_deref(), Some("Its model (elf.glb) is missing."));
+        assert_eq!(
+            c.race(4).unwrap().body(0).unwrap().reason.as_deref(),
+            Some("Its model (elf.glb) is missing.")
+        );
     }
 
     #[test]
@@ -1114,16 +1432,39 @@ mod tests {
         let (c, _) = sample();
         let b = c.body(1, 0).unwrap();
         assert_eq!(b.pick(Kind::Skin, 2).unwrap().name, "Dark");
-        assert_eq!(b.pick(Kind::Skin, 1).unwrap().name, "Fair", "unavailable falls back to 0");
-        assert_eq!(b.pick(Kind::Skin, 200).unwrap().name, "Fair", "unknown falls back to 0");
+        assert_eq!(
+            b.pick(Kind::Skin, 1).unwrap().name,
+            "Fair",
+            "unavailable falls back to 0"
+        );
+        assert_eq!(
+            b.pick(Kind::Skin, 200).unwrap().name,
+            "Fair",
+            "unknown falls back to 0"
+        );
         assert_eq!(b.step(Kind::Skin, 0, 1), 2);
         assert_eq!(b.step(Kind::Skin, 2, 1), 0, "wraps");
         assert_eq!(b.step(Kind::Skin, 0, -1), 2);
         assert_eq!(b.step(Kind::Face, 0, 1), 1);
         assert_eq!(b.step(Kind::Features, 1, 1), 0);
         assert_eq!(b.usable(Kind::HairColor), 3);
-        let s = b.sanitize(Bytes { skin: 1, face: 0, hair_style: 1, hair_color: 3, features: 1 });
-        assert_eq!(s, Bytes { skin: 0, face: 0, hair_style: 0, hair_color: 0, features: 1 });
+        let s = b.sanitize(Bytes {
+            skin: 1,
+            face: 0,
+            hair_style: 1,
+            hair_color: 3,
+            features: 1,
+        });
+        assert_eq!(
+            s,
+            Bytes {
+                skin: 0,
+                face: 0,
+                hair_style: 0,
+                hair_color: 0,
+                features: 1
+            }
+        );
         for seed in 0..50u32 {
             let mut x = seed;
             let r = b.random(|| {
@@ -1138,7 +1479,16 @@ mod tests {
     fn bytes_map_to_and_from_player_bytes() {
         // PLAYER_BYTES = skin | face << 8 | hairStyle << 16 | hairColor << 24; PLAYER_BYTES_2 byte 0.
         let b = Bytes::from_player_bytes(0x0503_0204, 0x0201_0006);
-        assert_eq!(b, Bytes { skin: 4, face: 2, hair_style: 3, hair_color: 5, features: 6 });
+        assert_eq!(
+            b,
+            Bytes {
+                skin: 4,
+                face: 2,
+                hair_style: 3,
+                hair_color: 5,
+                features: 6
+            }
+        );
         let mut c = Bytes::default();
         for k in Kind::ALL {
             c.set(k, b.get(k));
@@ -1149,8 +1499,11 @@ mod tests {
     #[test]
     fn the_lab_catalog_parses() {
         // The committed catalog, when this checkout sits beside the lab repo.
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../mmo-bevy-lab/assets/hero/appearance.json");
-        let Ok(text) = std::fs::read_to_string(&path) else { return };
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../mmo-bevy-lab/assets/hero/appearance.json");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
         let mut c = Catalog::parse(&text).unwrap();
         c.check(|_| true);
         let b = c.body(1, 0).expect("human male");
@@ -1167,21 +1520,111 @@ mod tests {
         let px = |r: u8, g: u8, b: u8, a: u8| vec![r, g, b, a];
         let base = px(200, 150, 100, 255);
         // No layers: the base times the skin tint in gamma space (as the body is tinted).
-        assert_eq!(compose_face(&base, None, None, None, None, [0.5, 1.0, 1.0], [1.0; 3])[..3], [100, 150, 100]);
+        assert_eq!(
+            compose_face(&base, None, None, None, None, [0.5, 1.0, 1.0], [1.0; 3])[..3],
+            [100, 150, 100]
+        );
         // Shade 0.5 grey is neutral; a dark shade darkens; alpha 0 leaves the skin alone.
-        let neutral = compose_face(&base, Some(&px(128, 128, 128, 255)), None, None, None, [1.0; 3], [1.0; 3]);
-        assert!(neutral[..3].iter().zip(&base).all(|(a, b)| a.abs_diff(*b) <= 1), "{neutral:?}");
-        assert!(compose_face(&base, Some(&px(64, 64, 64, 255)), None, None, None, [1.0; 3], [1.0; 3])[0] < 150);
-        assert_eq!(compose_face(&base, Some(&px(0, 0, 0, 0)), None, None, None, [1.0; 3], [1.0; 3]), base);
+        let neutral = compose_face(
+            &base,
+            Some(&px(128, 128, 128, 255)),
+            None,
+            None,
+            None,
+            [1.0; 3],
+            [1.0; 3],
+        );
+        assert!(
+            neutral[..3]
+                .iter()
+                .zip(&base)
+                .all(|(a, b)| a.abs_diff(*b) <= 1),
+            "{neutral:?}"
+        );
+        assert!(
+            compose_face(
+                &base,
+                Some(&px(64, 64, 64, 255)),
+                None,
+                None,
+                None,
+                [1.0; 3],
+                [1.0; 3]
+            )[0] < 150
+        );
+        assert_eq!(
+            compose_face(
+                &base,
+                Some(&px(0, 0, 0, 0)),
+                None,
+                None,
+                None,
+                [1.0; 3],
+                [1.0; 3]
+            ),
+            base
+        );
         // Paint replaces (the eyes are not skin-tinted); brows take the hair colour times their grey, like hair meshes.
-        assert_eq!(compose_face(&base, None, Some(&px(10, 20, 250, 255)), None, None, [0.3; 3], [1.0; 3])[..3], [10, 20, 250]);
-        assert_eq!(compose_face(&base, None, None, Some(&px(255, 255, 255, 255)), None, [1.0; 3], [0.2, 0.4, 0.6])[..3], [51, 102, 153]);
+        assert_eq!(
+            compose_face(
+                &base,
+                None,
+                Some(&px(10, 20, 250, 255)),
+                None,
+                None,
+                [0.3; 3],
+                [1.0; 3]
+            )[..3],
+            [10, 20, 250]
+        );
+        assert_eq!(
+            compose_face(
+                &base,
+                None,
+                None,
+                Some(&px(255, 255, 255, 255)),
+                None,
+                [1.0; 3],
+                [0.2, 0.4, 0.6]
+            )[..3],
+            [51, 102, 153]
+        );
         // The strands' lift: a mid grey brow reads 1.5x brighter (blonde stays golden, not olive), capped at white.
-        assert_eq!(compose_face(&base, None, None, Some(&px(128, 128, 128, 255)), None, [1.0; 3], [0.2, 0.4, 0.6])[..3], [38, 77, 115]);
+        assert_eq!(
+            compose_face(
+                &base,
+                None,
+                None,
+                Some(&px(128, 128, 128, 255)),
+                None,
+                [1.0; 3],
+                [0.2, 0.4, 0.6]
+            )[..3],
+            [38, 77, 115]
+        );
         // The scalp goes over the brows and everything else, in the hair colour, unlifted; alpha 0 leaves them.
-        let both = compose_face(&base, None, None, Some(&px(255, 255, 255, 255)), Some(&px(128, 128, 128, 255)), [1.0; 3], [0.2, 0.4, 0.6]);
+        let both = compose_face(
+            &base,
+            None,
+            None,
+            Some(&px(255, 255, 255, 255)),
+            Some(&px(128, 128, 128, 255)),
+            [1.0; 3],
+            [0.2, 0.4, 0.6],
+        );
         assert_eq!(both[..3], [26, 51, 77]);
-        assert_eq!(compose_face(&base, None, None, None, Some(&px(255, 255, 255, 0)), [1.0; 3], [0.2, 0.4, 0.6]), base);
+        assert_eq!(
+            compose_face(
+                &base,
+                None,
+                None,
+                None,
+                Some(&px(255, 255, 255, 0)),
+                [1.0; 3],
+                [0.2, 0.4, 0.6]
+            ),
+            base
+        );
     }
 
     #[test]
@@ -1208,8 +1651,14 @@ mod tests {
                 }
             }
             assert!(peak > 0.99, "a blink shuts the eyes fully");
-            assert!((blinks * 3 - 1..=blinks * 3 + 1).contains(&n), "{n} blinks in 3 loops (female {female})");
-            assert!((60.0..=150.0).contains(&longest), "a blink is shut ~0.1 s, got {longest} ms");
+            assert!(
+                (blinks * 3 - 1..=blinks * 3 + 1).contains(&n),
+                "{n} blinks in 3 loops (female {female})"
+            );
+            assert!(
+                (60.0..=150.0).contains(&longest),
+                "a blink is shut ~0.1 s, got {longest} ms"
+            );
         }
     }
 
@@ -1218,7 +1667,10 @@ mod tests {
         let at = |seed| BlinkTimer::new(seed, false).t as i32;
         assert_eq!(at(5), at(5));
         let starts: HashSet<i32> = (1..20).map(at).collect();
-        assert!(starts.len() > 15, "units spawned together blink together: {starts:?}");
+        assert!(
+            starts.len() > 15,
+            "units spawned together blink together: {starts:?}"
+        );
         // The loop is seamless.
         let mut t = BlinkTimer::new(3, true);
         t.t = 5866.0;

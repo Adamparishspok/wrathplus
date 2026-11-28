@@ -109,7 +109,11 @@ pub struct ModelLightTuning {
 
 impl Default for ModelLightTuning {
     fn default() -> Self {
-        Self { lit: true, sun_gain: 1.0, ambient_gain: 1.0 }
+        Self {
+            lit: true,
+            sun_gain: 1.0,
+            ambient_gain: 1.0,
+        }
     }
 }
 
@@ -150,6 +154,8 @@ pub struct CreatureTuning {
 
 impl Default for CreatureTuning {
     fn default() -> Self {
-        Self { max_turn_rate: std::f32::consts::TAU }
+        Self {
+            max_turn_rate: std::f32::consts::TAU,
+        }
     }
 }

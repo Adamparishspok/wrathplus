@@ -65,7 +65,10 @@ fn chr_races_reads_the_12340_file_strings_names_and_tokens() {
 
 #[test]
 fn start_outfit_copies_a_missing_pair_from_the_first_race_with_one() {
-    let item = |display_id| StartOutfitItem { display_id, inv_type: 5 };
+    let item = |display_id| StartOutfitItem {
+        display_id,
+        inv_type: 5,
+    };
     let c = CharCreateCatalog {
         displays: HashMap::new(),
         files: HashMap::new(),
@@ -80,7 +83,15 @@ fn start_outfit_copies_a_missing_pair_from_the_first_race_with_one() {
         ]),
     };
     assert_eq!(c.start_outfit(10, 2, 0), [item(20)], "an own row wins");
-    assert_eq!(c.start_outfit(2, 2, 0), [item(10)], "Orc paladin copies Human's");
-    assert_eq!(c.start_outfit(8, 6, 1), [item(30)], "first race in order with the kit");
+    assert_eq!(
+        c.start_outfit(2, 2, 0),
+        [item(10)],
+        "Orc paladin copies Human's"
+    );
+    assert_eq!(
+        c.start_outfit(8, 6, 1),
+        [item(30)],
+        "first race in order with the kit"
+    );
     assert!(c.start_outfit(8, 6, 0).is_empty(), "no race has it");
 }

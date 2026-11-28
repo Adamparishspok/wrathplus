@@ -76,11 +76,18 @@ fn ranged_shots_carry_the_ammo_display() {
         body.extend(100u32.to_le_bytes()); // power left
         body.extend(5996u32.to_le_bytes());
         body.extend(24u32.to_le_bytes());
-        decode(op, &body, Some(0x10)).unwrap().into_iter().find_map(|e| match e {
-            SessionEvent::SpellGo { ammo_display_id, .. }
-            | SessionEvent::SpellStart { ammo_display_id, .. } => Some(ammo_display_id),
-            _ => None,
-        })?
+        decode(op, &body, Some(0x10))
+            .unwrap()
+            .into_iter()
+            .find_map(|e| match e {
+                SessionEvent::SpellGo {
+                    ammo_display_id, ..
+                }
+                | SessionEvent::SpellStart {
+                    ammo_display_id, ..
+                } => Some(ammo_display_id),
+                _ => None,
+            })?
     };
     assert_eq!(ammo(SMSG_SPELL_GO, true), Some(5996));
     assert_eq!(ammo(SMSG_SPELL_START, false), Some(5996));

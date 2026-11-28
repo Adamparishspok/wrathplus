@@ -50,12 +50,18 @@ pub(super) struct SheathSwap {
 impl SheathSwap {
     /// The first live leg's clip id and direction.
     pub(super) fn leg(&self) -> Option<(u16, bool)> {
-        self.arms.iter().flatten().next().map(|a| (a.clip, a.drawing))
+        self.arms
+            .iter()
+            .flatten()
+            .next()
+            .map(|a| (a.clip, a.drawing))
     }
 
     /// Each arm's live leg as (clip id, drawing, held slot): a model without the M2 clips plays one clip per arm.
     pub(super) fn legs(&self) -> [Option<(u16, bool, u8)>; 2] {
-        self.arms.each_ref().map(|a| a.as_ref().map(|a| (a.clip, a.drawing, a.slot)))
+        self.arms
+            .each_ref()
+            .map(|a| a.as_ref().map(|a| (a.clip, a.drawing, a.slot)))
     }
 
     /// The state one arm shows: its leg's side of the swap, or `cur` with no leg.

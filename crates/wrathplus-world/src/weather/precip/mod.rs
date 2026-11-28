@@ -172,7 +172,11 @@ pub(super) struct WeatherIndoors(bool);
 pub struct ForcedIndoors(pub bool);
 
 /// Resolves [`WeatherIndoors`] from the portal pass's [`CameraInteriorClaim`] this frame.
-fn gate_weather_indoors(claim: Res<CameraInteriorClaim>, forced: Res<ForcedIndoors>, mut indoors: ResMut<WeatherIndoors>) {
+fn gate_weather_indoors(
+    claim: Res<CameraInteriorClaim>,
+    forced: Res<ForcedIndoors>,
+    mut indoors: ResMut<WeatherIndoors>,
+) {
     indoors.0 = forced.0 || claim.0.is_some_and(|c| !c.exterior_visible);
 }
 

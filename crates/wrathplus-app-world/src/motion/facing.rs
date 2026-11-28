@@ -187,7 +187,9 @@ pub fn drive_display_facing(
     ungoverned: Query<Entity, (With<DisplayFacing>, Or<(With<Spline>, With<RemoteMotion>)>)>,
     tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
-    let turn_rate = crate::tuning::WorldTuning::get(&tuning).creature.max_turn_rate;
+    let turn_rate = crate::tuning::WorldTuning::get(&tuning)
+        .creature
+        .max_turn_rate;
     let self_pos = self_q
         .iter()
         .next()

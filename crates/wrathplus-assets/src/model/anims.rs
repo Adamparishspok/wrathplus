@@ -391,7 +391,13 @@ mod tests {
 
     #[test]
     fn no_table_walks_the_catalog_fallback_for_a_missing_id() {
-        let cat = AnimDataCatalog::from_rows([(508, wrathplus_formats::AnimEntry { weapon_flags: 0, fallback: 32 })]);
+        let cat = AnimDataCatalog::from_rows([(
+            508,
+            wrathplus_formats::AnimEntry {
+                weapon_flags: 0,
+                fallback: 32,
+            },
+        )]);
         let anims = test_anims(&[0, 32], Vec::new());
         assert_eq!(anims.resolve(508, &cat).id, 32);
         assert_eq!(anims.resolve(32, &cat).id, 32);

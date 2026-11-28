@@ -134,7 +134,9 @@ impl CustomGlowPoints {
         CustomGlowPoints {
             points: std::array::from_fn(|i| attach.get(i).copied().flatten().map(Vec3::from)),
             rotation: axis
-                .map(|a| Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::from(a).normalize_or(Vec3::NEG_Z)))
+                .map(|a| {
+                    Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::from(a).normalize_or(Vec3::NEG_Z))
+                })
                 .unwrap_or(Quat::IDENTITY),
         }
     }
@@ -376,7 +378,13 @@ mod tests {
     #[test]
     fn custom_points_follow_the_gear_list_and_axis() {
         // A dagger-style list: ids 0 and 1 absent, 2..4 along +Y.
-        let list = [None, None, Some([0.0, 0.2, 0.0]), Some([0.0, 0.3, 0.0]), Some([0.0, 0.4, 0.0])];
+        let list = [
+            None,
+            None,
+            Some([0.0, 0.2, 0.0]),
+            Some([0.0, 0.3, 0.0]),
+            Some([0.0, 0.4, 0.0]),
+        ];
         let c = CustomGlowPoints::from_gear(&list, Some([0.0, 1.0, 0.0]));
         assert_eq!(c.points[0], None);
         assert_eq!(c.points[1], None);

@@ -29,7 +29,8 @@ use bevy::prelude::*;
 
 use super::query::{FoamPatch, LiquidSource, WaterChunkInfo};
 use super::surface::{
-    is_stylized_texture, liquid_ext, load_frame_array, trimesh_collider, LiquidPath, LiquidSoundSource, LiquidSurface,
+    is_stylized_texture, liquid_ext, load_frame_array, trimesh_collider, LiquidPath,
+    LiquidSoundSource, LiquidSurface,
 };
 use super::wrath_inputs::{depth_lut, mesh_inputs, texture_filenames, WrathMeshInputs};
 use crate::collision::liquid_layers;

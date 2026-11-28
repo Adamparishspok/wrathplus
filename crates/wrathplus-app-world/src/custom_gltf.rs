@@ -38,12 +38,12 @@ use std::path::Path;
 mod gameobjects;
 mod spells;
 
-use bevy::asset::io::AssetSourceBuilder;
-use bevy::gltf::GltfAssetLabel;
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::animation::AnimationTargetId;
-use bevy::prelude::*;
+use bevy::asset::io::AssetSourceBuilder;
+use bevy::gltf::GltfAssetLabel;
 use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::scene::SceneInstanceReady;
 
@@ -72,7 +72,8 @@ const AHEAD: f32 = 4.0;
 
 /// Registers `custom://` on the file's folder. Must run before `AssetPlugin` builds.
 pub fn register_source(app: &mut App) {
-    let Some(dir) = file().and_then(|f| f.parent().map(|d| d.to_string_lossy().into_owned())) else {
+    let Some(dir) = file().and_then(|f| f.parent().map(|d| d.to_string_lossy().into_owned()))
+    else {
         return;
     };
     app.register_asset_source("custom", AssetSourceBuilder::platform_default(&dir, None));
@@ -123,7 +124,11 @@ fn display_source(display: Option<u32>) -> Option<(String, f32)> {
 
 fn source_path() -> String {
     let path = file().unwrap();
-    let name = Path::new(&path).file_name().unwrap().to_string_lossy().into_owned();
+    let name = Path::new(&path)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     format!("custom://{name}")
 }
 
@@ -160,7 +165,10 @@ impl Plugin for CustomGltfPlugin {
         if dressing {
             app.init_resource::<PaperDollWanted>();
             app.add_systems(Update, (dress_units, sync_doll, drive_clips).chain());
-            app.add_systems(Update, (hair_look, sync_looks.before(crate::hero_look::LookSet)).after(drive_clips));
+            app.add_systems(
+                Update,
+                (hair_look, sync_looks.before(crate::hero_look::LookSet)).after(drive_clips),
+            );
             app.add_systems(
                 PostUpdate,
                 // After the clips: a rider seats on its mount's Saddle joint as this frame poses it.
@@ -179,12 +187,21 @@ impl Plugin for CustomGltfPlugin {
             if std::env::var_os(GEAR_ENV).is_some() {
                 app.add_systems(
                     Update,
-                    (sync_gear.before(sync_looks), stow_gear.after(sync_gear), show_ranged.after(sync_gear), sync_custom_glows.after(sync_gear), paint_skins.after(crate::hero_look::LookSet)).chain().after(drive_clips),
+                    (
+                        sync_gear.before(sync_looks),
+                        stow_gear.after(sync_gear),
+                        show_ranged.after(sync_gear),
+                        sync_custom_glows.after(sync_gear),
+                        paint_skins.after(crate::hero_look::LookSet),
+                    )
+                        .chain()
+                        .after(drive_clips),
                 );
             }
             app.add_systems(
                 PostUpdate,
-                hide_dressed_m2.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+                hide_dressed_m2
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             );
         } else if std::env::var_os(PROPS_ENV).is_none() && !dressing_gos {
             app.add_systems(Update, spawn_once);
@@ -264,7 +281,10 @@ fn indoors(
     if state.0 != inside {
         state.0 = inside;
         forced.0 = inside;
-        info!("custom_gltf: player {} a building", if inside { "entered" } else { "left" });
+        info!(
+            "custom_gltf: player {} a building",
+            if inside { "entered" } else { "left" }
+        );
     }
 }
 
@@ -312,7 +332,9 @@ fn place_props(
         let mut e = commands.spawn((
             PlacedProp,
             CustomModel,
-            SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", p.model)))),
+            SceneRoot(
+                assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", p.model))),
+            ),
             tf,
         ));
         if let Some(g) = layout.gain.get(&p.model) {
@@ -321,8 +343,12 @@ fn place_props(
         e.observe(make_unlit);
         if p.kind == "ambient" {
             // A WoW flying doodad (bird, butterfly) loops its one animation; ours carries the flight path.
-            let clip = assets.load(GltfAssetLabel::Animation(0).from_asset(format!("custom://{}", p.model)));
-            e.insert(AmbientClip(clip, (p.pos[0] * 7.31 + p.pos[1] * 3.17).abs() % 6.0));
+            let clip = assets
+                .load(GltfAssetLabel::Animation(0).from_asset(format!("custom://{}", p.model)));
+            e.insert(AmbientClip(
+                clip,
+                (p.pos[0] * 7.31 + p.pos[1] * 3.17).abs() % 6.0,
+            ));
             e.observe(loop_ambient_clip);
         }
         if p.kind == "building" {
@@ -335,15 +361,36 @@ fn place_props(
                 if !smithy {
                     return;
                 }
-                c.spawn((PointLight { intensity: 50_000.0, color: Color::srgb(1.0, 0.55, 0.25), range: 14.0, shadows_enabled: false, ..default() },
-                    Transform::from_xyz(1.68, 1.4, -2.5)));
-                c.spawn((PointLight { intensity: 30_000.0, color: Color::srgb(1.0, 0.85, 0.65), range: 14.0, shadows_enabled: false, ..default() },
-                    Transform::from_xyz(0.0, 3.0, -0.4)));
+                c.spawn((
+                    PointLight {
+                        intensity: 50_000.0,
+                        color: Color::srgb(1.0, 0.55, 0.25),
+                        range: 14.0,
+                        shadows_enabled: false,
+                        ..default()
+                    },
+                    Transform::from_xyz(1.68, 1.4, -2.5),
+                ));
+                c.spawn((
+                    PointLight {
+                        intensity: 30_000.0,
+                        color: Color::srgb(1.0, 0.85, 0.65),
+                        range: 14.0,
+                        shadows_enabled: false,
+                        ..default()
+                    },
+                    Transform::from_xyz(0.0, 3.0, -0.4),
+                ));
             });
             let [hx, hz, y0, y1] = p.room.unwrap_or([p.radius, p.radius, -1.0, 8.0]);
-            e.insert(Building { half: Vec2::new(hx, hz), y: (y0, y1), yaw: p.yaw }).insert(
-                avian3d::prelude::ColliderConstructorHierarchy::new(avian3d::prelude::ColliderConstructor::TrimeshFromMesh),
-            )
+            e.insert(Building {
+                half: Vec2::new(hx, hz),
+                y: (y0, y1),
+                yaw: p.yaw,
+            })
+            .insert(avian3d::prelude::ColliderConstructorHierarchy::new(
+                avian3d::prelude::ColliderConstructor::TrimeshFromMesh,
+            ))
             .observe(own_static_bodies);
         } else if matches!(p.kind.as_str(), "rock" | "deadwood") {
             // Walkable like a WoW doodad: the mover stands on any default-layer collider.
@@ -354,8 +401,8 @@ fn place_props(
         } else if p.radius > 0.0 {
             // A solid trunk or wall the body walks into; terrain still carries the ground.
             let h = (4.0 * p.scale).max(6.0); // tall enough that a jump never clears a scaled-up tree
-            // The root flare: trees (scaled up past 2) splay roots well past the trunk; a wider, low
-            // drum keeps the body off them, too tall to step up (the mover steps ~1 yd).
+                                              // The root flare: trees (scaled up past 2) splay roots well past the trunk; a wider, low
+                                              // drum keeps the body off them, too tall to step up (the mover steps ~1 yd).
             let roots = (p.scale > 2.0).then(|| (p.radius * 1.7, 2.5_f32));
             e.with_children(|c| {
                 c.spawn((
@@ -373,7 +420,11 @@ fn place_props(
             });
         }
     }
-    info!("custom_gltf: placed {} props on map {}", layout.props.len(), layout.map);
+    info!(
+        "custom_gltf: placed {} props on map {}",
+        layout.props.len(),
+        layout.map
+    );
 }
 
 /// On an ambient doodad: its glTF's clip and a start offset in seconds, so neighbours are out of step.
@@ -388,13 +439,17 @@ fn loop_ambient_clip(
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut commands: Commands,
 ) {
-    let Ok(AmbientClip(clip, offset)) = clips.get(ready.entity) else { return };
+    let Ok(AmbientClip(clip, offset)) = clips.get(ready.entity) else {
+        return;
+    };
     let (graph, node) = AnimationGraph::from_clip(clip.clone());
     let graph = graphs.add(graph);
     for e in children.iter_descendants(ready.entity) {
         if let Ok(mut player) = players.get_mut(e) {
             player.play(node).repeat().seek_to(*offset);
-            commands.entity(e).insert(AnimationGraphHandle(graph.clone()));
+            commands
+                .entity(e)
+                .insert(AnimationGraphHandle(graph.clone()));
         }
     }
 }
@@ -409,7 +464,9 @@ fn own_static_bodies(
 ) {
     for e in kids.iter_descendants(ready.entity) {
         if colliders.contains(e) {
-            commands.entity(e).insert(avian3d::prelude::RigidBody::Static);
+            commands
+                .entity(e)
+                .insert(avian3d::prelude::RigidBody::Static);
         }
     }
 }
@@ -441,7 +498,11 @@ fn sync_fog(
         let [r, g, b] = l.fog_color;
         // A ghost walks a dim, cold, close world (WoW's death light), not the zone's day fog.
         let (color, start, end) = if ghost {
-            (Color::linear_rgb(0.10, 0.12, 0.18), 4.0, l.fog_end.min(70.0))
+            (
+                Color::linear_rgb(0.10, 0.12, 0.18),
+                4.0,
+                l.fog_end.min(70.0),
+            )
         } else {
             (Color::linear_rgb(r, g, b), l.fog_start, l.fog_end)
         };
@@ -462,7 +523,9 @@ fn cull_far_props(
     camera: Query<&GlobalTransform, With<WorldCamera>>,
     mut props: Query<(&Transform, &mut Visibility), With<PlacedProp>>,
 ) {
-    let (Some(l), Ok(cam)) = (lighting, camera.single()) else { return };
+    let (Some(l), Ok(cam)) = (lighting, camera.single()) else {
+        return;
+    };
     if l.fog_end <= 1.0 {
         return;
     }
@@ -492,7 +555,11 @@ fn spawn_once(
     }
     *done = true;
     let path = file().unwrap();
-    let name = Path::new(&path).file_name().unwrap().to_string_lossy().into_owned();
+    let name = Path::new(&path)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     let forward = (cam.forward().as_vec3() * Vec3::new(1.0, 0.0, 1.0)).normalize_or(Vec3::X);
     let at = player.pos + forward * AHEAD;
     info!("custom_gltf: spawning custom://{name} at {at:?}");
@@ -539,7 +606,11 @@ pub(crate) fn make_unlit(
                 m.perceptual_roughness = 1.0;
                 m.reflectance = 0.0;
                 lit_set.0.insert(h.0.id());
-                if let Some(img) = m.base_color_texture.as_ref().and_then(|t| images.get_mut(t)) {
+                if let Some(img) = m
+                    .base_color_texture
+                    .as_ref()
+                    .and_then(|t| images.get_mut(t))
+                {
                     let f = &mut img.texture_descriptor.format;
                     if *f == TextureFormat::Rgba8UnormSrgb {
                         *f = TextureFormat::Rgba8Unorm;
@@ -547,13 +618,17 @@ pub(crate) fn make_unlit(
                 }
                 if gain != 1.0 && brightened.0.insert(h.0.id()) {
                     let c = m.base_color.to_linear();
-                    m.base_color = Color::linear_rgba(c.red * gain, c.green * gain, c.blue * gain, c.alpha);
+                    m.base_color =
+                        Color::linear_rgba(c.red * gain, c.green * gain, c.blue * gain, c.alpha);
                 }
                 n += 1;
             }
         }
     }
-    info!("custom_gltf: scene ready, {n} materials ({})", if lit { "lit by the world sun" } else { "unlit" });
+    info!(
+        "custom_gltf: scene ready, {n} materials ({})",
+        if lit { "lit by the world sun" } else { "unlit" }
+    );
 }
 
 fn lab_modern() -> bool {
@@ -627,7 +702,12 @@ fn sync_model_light(
     };
     let color = |c: [f32; 3], k: f32| Color::linear_rgb(c[0] * k, c[1] * k, c[2] * k);
     let k = clamp_scale(l.ambient, l.diffuse, t.ambient_gain, t.sun_gain);
-    let lux = SUN_UNITS * std::f32::consts::PI * LUX_PER_UNIT * t.sun_gain.max(0.0) * k * if inside.0 { INDOOR_SUN } else { 1.0 };
+    let lux = SUN_UNITS
+        * std::f32::consts::PI
+        * LUX_PER_UNIT
+        * t.sun_gain.max(0.0)
+        * k
+        * if inside.0 { INDOOR_SUN } else { 1.0 };
     let mut shadow_sun = false;
     for mut sun in &mut shadow_suns {
         if sun.shadows_enabled {
@@ -649,12 +729,22 @@ fn sync_model_light(
     } else if own.is_empty() {
         commands.spawn((
             ModelSun,
-            DirectionalLight { illuminance: lux, color: color(l.diffuse, 1.0), shadows_enabled: false, ..default() },
+            DirectionalLight {
+                illuminance: lux,
+                color: color(l.diffuse, 1.0),
+                shadows_enabled: false,
+                ..default()
+            },
             Transform::from_rotation(rot),
         ));
     }
-    let want = if inside.0 { INDOOR_AMBIENT_COLOR } else { color(l.ambient, 1.0) };
-    let brightness = LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0) * if inside.0 { 0.6 } else { k };
+    let want = if inside.0 {
+        INDOOR_AMBIENT_COLOR
+    } else {
+        color(l.ambient, 1.0)
+    };
+    let brightness =
+        LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0) * if inside.0 { 0.6 } else { k };
     if ambient.color != want || ambient.brightness != brightness {
         ambient.color = want;
         ambient.brightness = brightness;
@@ -680,14 +770,22 @@ fn sync_doll(
     followers: Query<(Entity, &Follower, Has<PaperDollBody>)>,
 ) {
     let Ok(me) = me.single() else { return };
-    let real = followers.iter().find(|(_, f, d)| !d && f.unit == me).map(|x| x.1);
+    let real = followers
+        .iter()
+        .find(|(_, f, d)| !d && f.unit == me)
+        .map(|x| x.1);
     for (e, f, doll) in &followers {
         if doll && (!wanted.0 || real.is_none_or(|r| r.src != f.src)) {
             commands.entity(e).despawn();
         }
     }
-    let Some(real) = real.filter(|_| wanted.0) else { return };
-    if followers.iter().any(|(_, f, d)| d && f.unit == me && f.src == real.src) {
+    let Some(real) = real.filter(|_| wanted.0) else {
+        return;
+    };
+    if followers
+        .iter()
+        .any(|(_, f, d)| d && f.unit == me && f.src == real.src)
+    {
         return;
     }
     commands
@@ -816,12 +914,18 @@ fn dress_units(
             // The catalog's base for the player's race and gender, else PLAYER_ENV.
             // A race and gender the catalog marks `wow_model` keeps its M2 (WoW's skeleton, CharSections
             // skin and equipment geosets): no glTF over it.
-            wrathplus_protocol::EntityKind::Player if attached && wow_model(&catalog, stores.get(unit).ok()) => continue,
-            wrathplus_protocol::EntityKind::Player if attached => match (catalog_base(&catalog, stores.get(unit).ok()), &players) {
-                (Some(b), _) => (b, UNIT_SCALE),
-                (None, Some(p)) => (p.clone(), UNIT_SCALE),
-                (None, None) => continue,
-            },
+            wrathplus_protocol::EntityKind::Player
+                if attached && wow_model(&catalog, stores.get(unit).ok()) =>
+            {
+                continue
+            }
+            wrathplus_protocol::EntityKind::Player if attached => {
+                match (catalog_base(&catalog, stores.get(unit).ok()), &players) {
+                    (Some(b), _) => (b, UNIT_SCALE),
+                    (None, Some(p)) => (p.clone(), UNIT_SCALE),
+                    (None, None) => continue,
+                }
+            }
             _ => continue,
         };
         info!(
@@ -896,7 +1000,8 @@ fn follow_units(
     let mut saddles = std::collections::HashMap::new();
     let mut riders = Vec::new();
     for (e, f, mut tf, doll) in &mut followers {
-        let Ok((local, gt, parent, store, is_mount, height, mount_child)) = units.get(f.unit) else {
+        let Ok((local, gt, parent, store, is_mount, height, mount_child)) = units.get(f.unit)
+        else {
             commands.entity(e).despawn();
             continue;
         };
@@ -911,7 +1016,11 @@ fn follow_units(
         let mut k = f.k;
         if doll {
             // Standing where the player stands, a fixed way round (the booth camera turns, not the body).
-            let k = k * if is_hero(&f.src) { anim.hero_scale } else { 1.0 };
+            let k = k * if is_hero(&f.src) {
+                anim.hero_scale
+            } else {
+                1.0
+            };
             *tf = Transform::from_translation(Vec3::new(0.0, 3000.0, 0.0))
                 .with_rotation(Quat::from_rotation_y(std::f32::consts::PI))
                 .with_scale(Vec3::splat(scale.x * k));
@@ -934,7 +1043,7 @@ fn follow_units(
                 riders.push((e, m.0, hips));
             }
         } else if let Some((hips, under)) = match f.base {
-            Some("Swim") => Some((seat.swim_hips, 0.1)),        // crawl: the back at the surface
+            Some("Swim") => Some((seat.swim_hips, 0.1)), // crawl: the back at the surface
             Some("SwimIdle") => Some((seat.swim_idle_hips, 0.35)), // treading: the shoulders out
             _ => None,
         } {
@@ -948,43 +1057,80 @@ fn follow_units(
         let (mut rot, mut at) = (yaw, at);
         if let (true, Some(t)) = (is_mount, f.rear) {
             // Forehand up and back down on a half sine, hinged at the hind hooves (z < 0 behind a +Z model).
-            rot = yaw * Quat::from_rotation_x(-REAR_PITCH * (std::f32::consts::PI * t / REAR_SECS).sin());
+            rot = yaw
+                * Quat::from_rotation_x(-REAR_PITCH * (std::f32::consts::PI * t / REAR_SECS).sin());
             let pivot = Vec3::new(0.0, 0.0, REAR_PIVOT) * (scale.x * k);
             at += yaw * pivot - rot * pivot;
         }
-        *tf = Transform::from_translation(at).with_rotation(rot).with_scale(Vec3::splat(scale.x * k));
+        *tf = Transform::from_translation(at)
+            .with_rotation(rot)
+            .with_scale(Vec3::splat(scale.x * k));
         if let (true, Some(s)) = (is_mount, f.saddle) {
             saddles.insert(f.unit, (*tf, e, s));
         }
     }
     // Riders on a saddled mount: hips on the Saddle joint, this frame's pose of both (after the clips).
-    let get = |e| joints.get(e).ok().map(|(t, p)| (*t, p.map(ChildOf::parent)));
+    let get = |e| {
+        joints
+            .get(e)
+            .ok()
+            .map(|(t, p)| (*t, p.map(ChildOf::parent)))
+    };
     for (rider, mount, hips) in riders {
         let Some(&(mount_tf, mount_e, (saddle, rest))) = saddles.get(&mount) else {
             // A stock M2 mount (a flying mount has no glTF): the rider's hips go on the mount's
             // attachment-0 seat anchor, which the hidden M2 rig is rooted on (`0x60ce70`), so the
             // rider follows the mount's wing beats instead of a fixed height.
-            let Ok((_, f, _, _)) = followers.get(rider) else { continue };
-            let Some(anchor) = rigs.get(f.unit).ok().map(|r| r.joints_root).filter(|&a| a != f.unit) else { continue };
-            let (Ok(seat_gt), Some(hips_tf)) = (globals.get(anchor), crate::mount_seat::in_root(hips, rider, get)) else {
+            let Ok((_, f, _, _)) = followers.get(rider) else {
+                continue;
+            };
+            let Some(anchor) = rigs
+                .get(f.unit)
+                .ok()
+                .map(|r| r.joints_root)
+                .filter(|&a| a != f.unit)
+            else {
+                continue;
+            };
+            let (Ok(seat_gt), Some(hips_tf)) = (
+                globals.get(anchor),
+                crate::mount_seat::in_root(hips, rider, get),
+            ) else {
                 continue;
             };
             if let Ok((_, _, mut tf, _)) = followers.get_mut(rider) {
                 let (base, k) = (tf.rotation, tf.scale.x);
                 let at = Transform::from_translation(seat_gt.translation());
-                *tf = crate::mount_seat::seat(&Transform::IDENTITY, &at, Quat::IDENTITY, hips_tf.translation, base, k, 0.0);
+                *tf = crate::mount_seat::seat(
+                    &Transform::IDENTITY,
+                    &at,
+                    Quat::IDENTITY,
+                    hips_tf.translation,
+                    base,
+                    k,
+                    0.0,
+                );
             }
             continue;
         };
-        let (Some(saddle_tf), Some(hips_tf)) =
-            (crate::mount_seat::in_root(saddle, mount_e, get), crate::mount_seat::in_root(hips, rider, get))
-        else {
+        let (Some(saddle_tf), Some(hips_tf)) = (
+            crate::mount_seat::in_root(saddle, mount_e, get),
+            crate::mount_seat::in_root(hips, rider, get),
+        ) else {
             continue;
         };
         if let Ok((_, _, mut tf, _)) = followers.get_mut(rider) {
             let base = tf.rotation;
             let k = tf.scale.x;
-            *tf = crate::mount_seat::seat(&mount_tf, &saddle_tf, rest, hips_tf.translation, base, k, seat.hips_lift);
+            *tf = crate::mount_seat::seat(
+                &mount_tf,
+                &saddle_tf,
+                rest,
+                hips_tf.translation,
+                base,
+                k,
+                seat.hips_lift,
+            );
         }
     }
 }
@@ -996,7 +1142,14 @@ fn follow_units(
 #[allow(clippy::type_complexity)]
 fn seat_m2_riders(
     followers: Query<(&Follower, &Transform, Entity)>,
-    riders: Query<(Entity, &crate::entities::mount::MountChild, &wrathplus_world::rig_anim::RigPose), Without<Follower>>,
+    riders: Query<
+        (
+            Entity,
+            &crate::entities::mount::MountChild,
+            &wrathplus_world::rig_anim::RigPose,
+        ),
+        Without<Follower>,
+    >,
     mut tfs: ParamSet<(
         Query<(&Transform, Option<&ChildOf>), Without<Follower>>,
         Query<&mut Transform, Without<Follower>>,
@@ -1005,23 +1158,44 @@ fn seat_m2_riders(
     let mut seats = Vec::new();
     {
         let joints = tfs.p0();
-        let get = |e| joints.get(e).ok().map(|(t, p)| (*t, p.map(ChildOf::parent)));
+        let get = |e| {
+            joints
+                .get(e)
+                .ok()
+                .map(|(t, p)| (*t, p.map(ChildOf::parent)))
+        };
         for (rider, mount, rig) in &riders {
             let anchor = rig.joints_root;
             if anchor == rider || followers.iter().any(|(f, ..)| f.unit == rider) {
                 continue;
             }
-            let Some((f, ftf, fe)) = followers.iter().find(|(f, ..)| f.unit == mount.0 && f.saddle.is_some()) else {
-                continue;
-            };
-            let Some((saddle, _)) = f.saddle else { continue };
-            let Some(parent) = joints.get(anchor).ok().and_then(|(_, p)| p.map(ChildOf::parent)) else { continue };
-            let (Some(s), Some(j), Ok((unit, _))) =
-                (crate::mount_seat::in_root(saddle, fe, get), crate::mount_seat::in_root(parent, rider, get), joints.get(rider))
+            let Some((f, ftf, fe)) = followers
+                .iter()
+                .find(|(f, ..)| f.unit == mount.0 && f.saddle.is_some())
             else {
                 continue;
             };
-            let at = crate::mount_seat::m2_seat(&unit.mul_transform(j), ftf.transform_point(s.translation));
+            let Some((saddle, _)) = f.saddle else {
+                continue;
+            };
+            let Some(parent) = joints
+                .get(anchor)
+                .ok()
+                .and_then(|(_, p)| p.map(ChildOf::parent))
+            else {
+                continue;
+            };
+            let (Some(s), Some(j), Ok((unit, _))) = (
+                crate::mount_seat::in_root(saddle, fe, get),
+                crate::mount_seat::in_root(parent, rider, get),
+                joints.get(rider),
+            ) else {
+                continue;
+            };
+            let at = crate::mount_seat::m2_seat(
+                &unit.mul_transform(j),
+                ftf.transform_point(s.translation),
+            );
             seats.push((anchor, at));
         }
     }
@@ -1046,7 +1220,8 @@ fn seat_m2_riders(
 /// shortcut: the female's 0.94 root scale shortens her stride a little against the male's tuned
 /// stride, and she sits a touch low on mounts; per-body strides and hips if that shows.
 fn is_hero(src: &str) -> bool {
-    src.rsplit_once("hero/").is_some_and(|(_, f)| !f.contains('/') && f.ends_with("_base.glb"))
+    src.rsplit_once("hero/")
+        .is_some_and(|(_, f)| !f.contains('/') && f.ends_with("_base.glb"))
 }
 
 /// The strafe counter-twist on the glTF (the M2's is [`crate::creature_anim::twist`]): a strafe
@@ -1062,7 +1237,9 @@ fn twist_followers(
     mut joints: Query<(&mut Transform, Option<&ChildOf>), Without<Follower>>,
 ) {
     for (root, f) in &followers {
-        let (Some((spine, head)), Ok((Some(t), store))) = (f.twist, units.get(f.unit)) else { continue };
+        let (Some((spine, head)), Ok((Some(t), store))) = (f.twist, units.get(f.unit)) else {
+            continue;
+        };
         if t.yaw_gap == 0.0 {
             continue;
         }
@@ -1076,7 +1253,9 @@ fn twist_followers(
             let mut g = Quat::IDENTITY;
             let mut e = joint;
             while e != root {
-                let Ok((tf, parent)) = joints.get(e) else { break };
+                let Ok((tf, parent)) = joints.get(e) else {
+                    break;
+                };
                 g = tf.rotation * g;
                 let Some(p) = parent else { break };
                 e = p.parent();
@@ -1101,9 +1280,13 @@ fn hide_dressed_m2(
     mounts: Query<(), With<crate::entities::mount::MountBody>>,
 ) {
     for f in &followers {
-        let Ok(held) = units.get(f.unit) else { continue };
+        let Ok(held) = units.get(f.unit) else {
+            continue;
+        };
         // The M2 body, and the held weapons and shields (their own roots, not the unit's children).
-        let items = held.into_iter().flat_map(|h| h.spawned_slots().iter().flatten().copied());
+        let items = held
+            .into_iter()
+            .flat_map(|h| h.spawned_slots().iter().flatten().copied());
         let mut stack: Vec<Entity> = std::iter::once(f.unit).chain(items).collect();
         while let Some(part) = stack.pop() {
             // The quest marker's seat hangs under the M2's overhead joint: keep it visible.
@@ -1111,11 +1294,11 @@ fn hide_dressed_m2(
                 continue;
             }
             if let Ok(mut v) = meshes.get_mut(part) {
-            // A rider's mount hangs under it too: a stock M2 mount (a flying mount has no glTF) stays drawn;
-            // a glTF mount is its own follower and hides its own M2.
-            if part != f.unit && mounts.contains(part) {
-                continue;
-            }
+                // A rider's mount hangs under it too: a stock M2 mount (a flying mount has no glTF) stays drawn;
+                // a glTF mount is its own follower and hides its own M2.
+                if part != f.unit && mounts.contains(part) {
+                    continue;
+                }
                 v.set_if_neq(Visibility::Hidden);
             }
             stack.extend(children.get(part).into_iter().flatten().copied());
@@ -1137,7 +1320,9 @@ fn hide_spares_and_find_player(
     let mut stack = vec![(ready.entity, false)];
     while let Some((e, above)) = stack.pop() {
         let t = targets.get(e).ok();
-        let upper = above || t.and_then(|t| t.1).is_some_and(|n| n.as_str().contains("Spine"));
+        let upper = above
+            || t.and_then(|t| t.1)
+                .is_some_and(|n| n.as_str().contains("Spine"));
         if let (Some((&id, _)), false) = (t, upper) {
             lower.push(id);
         }
@@ -1146,17 +1331,32 @@ fn hide_spares_and_find_player(
         }
     }
     let joint = |n: &str| {
-        children
-            .iter_descendants(ready.entity)
-            .find(|&e| targets.get(e).ok().and_then(|t| t.1).is_some_and(|m| m.as_str() == n))
+        children.iter_descendants(ready.entity).find(|&e| {
+            targets
+                .get(e)
+                .ok()
+                .and_then(|t| t.1)
+                .is_some_and(|m| m.as_str() == n)
+        })
     };
     let twist = joint("mixamorig:Spine").zip(joint("mixamorig:Head"));
     // A mount's saddle (no clip keys it, so it may carry no target id: found by name) and its rest.
     let saddle = children
         .iter_descendants(ready.entity)
-        .find(|&e| nodes.get(e).ok().and_then(|n| n.2).is_some_and(|n| n.as_str() == "Saddle"))
+        .find(|&e| {
+            nodes
+                .get(e)
+                .ok()
+                .and_then(|n| n.2)
+                .is_some_and(|n| n.as_str() == "Saddle")
+        })
         .and_then(|e| {
-            let get = |e| nodes.get(e).ok().map(|(t, p, _)| (*t, p.map(ChildOf::parent)));
+            let get = |e| {
+                nodes
+                    .get(e)
+                    .ok()
+                    .map(|(t, p, _)| (*t, p.map(ChildOf::parent)))
+            };
             crate::mount_seat::in_root(e, ready.entity, get).map(|t| (e, t.rotation))
         });
     if let Ok(mut f) = followers.get_mut(ready.entity) {
@@ -1189,9 +1389,22 @@ fn hide_spares_and_find_player(
 type Pick = &'static [(&'static str, bool)];
 
 const ATTACK: Pick = &[("Attack1", false), ("1H_Melee_Attack_Chop", false)];
-const ATTACK_ALT: Pick = &[("Attack2", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)];
-const ATTACK_2H: Pick = &[("Attack2H", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)];
-const ATTACK_2H_ALT: Pick = &[("Attack2H_B", false), ("Attack2H", false), ("Attack2", false), ("Attack1", false)];
+const ATTACK_ALT: Pick = &[
+    ("Attack2", false),
+    ("Attack1", false),
+    ("1H_Melee_Attack_Chop", false),
+];
+const ATTACK_2H: Pick = &[
+    ("Attack2H", false),
+    ("Attack1", false),
+    ("1H_Melee_Attack_Chop", false),
+];
+const ATTACK_2H_ALT: Pick = &[
+    ("Attack2H_B", false),
+    ("Attack2H", false),
+    ("Attack2", false),
+    ("Attack1", false),
+];
 const DEATH: Pick = &[("Death", false), ("Death_A", false)];
 
 /// The clips for the M2 animation the unit's driver is playing (AnimationData ids). `alt` picks the
@@ -1203,7 +1416,9 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
     }
     match anim {
         Some(1 | 6) => DEATH,
-        Some(id @ 506..=599) => spells::spell_pick(id).unwrap_or(&[("Cast", false), ("Idle", true)]), // lab spell types (tools/spell_anims.py)
+        Some(id @ 506..=599) => {
+            spells::spell_pick(id).unwrap_or(&[("Cast", false), ("Idle", true)])
+        } // lab spell types (tools/spell_anims.py)
         Some(91) => &[("Mount", true), ("Idle", true)],
         Some(41) => &[("SwimIdle", true), ("Idle", true)],
         Some(42..=45) => &[("Swim", true), ("Run", true)],
@@ -1212,24 +1427,65 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
         Some(5 | 92 | 93 | 143) => &[("Run", true), ("Running_A", true)], // 143 Sprint: 11 yd/s and up (Charge)
         // Ranged ids (AnimationData.dbc): Ready 29/48/108, Load 105/106/112, Hold 109/110/111, Attack 46/49/107.
         Some(29) => &[("BowHold", true), ("Ready", true), ("Idle", true)],
-        Some(105) => &[("BowDraw", false), ("BowHold", true), ("Ready", true), ("Idle", true)],
+        Some(105) => &[
+            ("BowDraw", false),
+            ("BowHold", true),
+            ("Ready", true),
+            ("Idle", true),
+        ],
         Some(109) => &[("BowHold", true), ("Ready", true), ("Idle", true)],
-        Some(46) => &[("BowShoot", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)],
+        Some(46) => &[
+            ("BowShoot", false),
+            ("Attack1", false),
+            ("1H_Melee_Attack_Chop", false),
+        ],
         Some(48) => &[("RifleHold", true), ("Ready", true), ("Idle", true)],
-        Some(106) => &[("RifleAim", false), ("RifleHold", true), ("Ready", true), ("Idle", true)],
+        Some(106) => &[
+            ("RifleAim", false),
+            ("RifleHold", true),
+            ("Ready", true),
+            ("Idle", true),
+        ],
         Some(110) => &[("RifleHold", true), ("Ready", true), ("Idle", true)],
-        Some(49) => &[("RifleShoot", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)],
+        Some(49) => &[
+            ("RifleShoot", false),
+            ("Attack1", false),
+            ("1H_Melee_Attack_Chop", false),
+        ],
         Some(108 | 111 | 112) => &[("ThrowReady", true), ("Ready", true), ("Idle", true)],
-        Some(107) => &[("ThrowAttack", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)],
-        Some(16) if alt => &[("AttackUnarmedB", false), ("AttackUnarmed", false), ("Attack2", false), ("Attack1", false)], // AttackUnarmed: Mixamo punches
-        Some(16) => &[("AttackUnarmed", false), ("Attack1", false), ("1H_Melee_Attack_Chop", false)],
+        Some(107) => &[
+            ("ThrowAttack", false),
+            ("Attack1", false),
+            ("1H_Melee_Attack_Chop", false),
+        ],
+        Some(16) if alt => &[
+            ("AttackUnarmedB", false),
+            ("AttackUnarmed", false),
+            ("Attack2", false),
+            ("Attack1", false),
+        ], // AttackUnarmed: Mixamo punches
+        Some(16) => &[
+            ("AttackUnarmed", false),
+            ("Attack1", false),
+            ("1H_Melee_Attack_Chop", false),
+        ],
         Some(24) => &[("ShieldBlock", false), ("Idle", true)], // ShieldBlock: the defender's block reaction
-        Some(25) => &[("ReadyUnarmed", true), ("Ready", true), ("2H_Melee_Idle", true), ("Idle", true)],
+        Some(25) => &[
+            ("ReadyUnarmed", true),
+            ("Ready", true),
+            ("2H_Melee_Idle", true),
+            ("Idle", true),
+        ],
         Some(18 | 19) if alt => ATTACK_2H_ALT, // Attack2H / Attack2HL: the greatsword's own swings
         Some(18 | 19) => ATTACK_2H,
         Some(16..=19 | 57..=59 | 85..=88 | 95) if alt => ATTACK_ALT,
         Some(16..=19 | 57..=59 | 85..=88 | 95) => ATTACK,
-        Some(27 | 28) => &[("Ready2H", true), ("Ready", true), ("2H_Melee_Idle", true), ("Idle", true)],
+        Some(27 | 28) => &[
+            ("Ready2H", true),
+            ("Ready", true),
+            ("2H_Melee_Idle", true),
+            ("Idle", true),
+        ],
         Some(25..=28 | 56) => &[("Ready", true), ("2H_Melee_Idle", true), ("Idle", true)],
         Some(31 | 51 | 52) => &[("CastLoop", true), ("Cast", true), ("Idle", true)],
         Some(2 | 32 | 33 | 53..=55) => &[("Cast", false), ("Idle", true)],
@@ -1303,7 +1559,8 @@ fn resolve(
     pick: Pick,
     nodes: &std::collections::HashMap<String, AnimationNodeIndex>,
 ) -> Option<(&'static str, bool, AnimationNodeIndex)> {
-    pick.iter().find_map(|&(n, looped)| nodes.get(n).map(|&node| (n, looped, node)))
+    pick.iter()
+        .find_map(|&(n, looped)| nodes.get(n).map(|&node| (n, looped, node)))
 }
 
 /// Fades `node`'s weight to `target` over `secs`, from where it is now.
@@ -1316,7 +1573,12 @@ fn fade_to(
 ) {
     let from = player.animation(node).map_or(0.0, |a| a.weight());
     fades.retain(|f| f.0 != node);
-    fades.push((node, from, target, (target - from).abs().max(1.0) / secs.max(0.01)));
+    fades.push((
+        node,
+        from,
+        target,
+        (target - from).abs().max(1.0) / secs.max(0.01),
+    ));
 }
 
 /// Plays `node` from the start (or keeps it running when it loops and already plays), weight
@@ -1372,11 +1634,24 @@ fn drive_clips(
             let mut upper_nl = std::collections::HashMap::new();
             for (n, h) in &g.named_animations {
                 full.insert(n.to_string(), anim.add_clip(h.clone(), 1.0, root));
-                upper.insert(n.to_string(), anim.add_clip_with_mask(h.clone(), 1 << LOWER, 1.0, root));
-                upper_nl.insert(n.to_string(), anim.add_clip_with_mask(h.clone(), 1 << LOWER | 1 << LEFT_ARM, 1.0, root));
+                upper.insert(
+                    n.to_string(),
+                    anim.add_clip_with_mask(h.clone(), 1 << LOWER, 1.0, root),
+                );
+                upper_nl.insert(
+                    n.to_string(),
+                    anim.add_clip_with_mask(h.clone(), 1 << LOWER | 1 << LEFT_ARM, 1.0, root),
+                );
             }
             info!("custom_gltf: {} clips loaded from {}", full.len(), f.src);
-            *graph = Some(ClipGraph { graph: graphs.add(anim), full, upper, masked: false, upper_nl, left_masked: false });
+            *graph = Some(ClipGraph {
+                graph: graphs.add(anim),
+                full,
+                upper,
+                masked: false,
+                upper_nl,
+                left_masked: false,
+            });
         }
         let Some(cg) = graph.as_mut() else { continue };
         // The mask group needs the scene's joints, known once one follower of this file is ready.
@@ -1400,7 +1675,11 @@ fn drive_clips(
             continue;
         };
         // The paper doll only stands: none of the player's movement, combat, death or mount reaches it.
-        let (drv, store, mount) = if doll { (None, None, None) } else { (drv, store, mount) };
+        let (drv, store, mount) = if doll {
+            (None, None, None)
+        } else {
+            (drv, store, mount)
+        };
         if doll {
             motion = None;
         }
@@ -1433,11 +1712,18 @@ fn drive_clips(
 
         // Base: full body, cross-faded; a one-shot the driver starts again replays (a new swing
         // flips to the other attack clip).
-        if let Some((mut name, mut looped, mut node)) = resolve(clip_for(base, dead, f.swing), &cg.full) {
+        if let Some((mut name, mut looped, mut node)) =
+            resolve(clip_for(base, dead, f.swing), &cg.full)
+        {
             let again = |p: &AnimationPlayer, node| {
-                p.animation(node).is_some_and(|a| a.is_finished() || a.elapsed() > REPLAY_AFTER)
+                p.animation(node)
+                    .is_some_and(|a| a.is_finished() || a.elapsed() > REPLAY_AFTER)
             };
-            let replay = started && !looped && f.base == Some(name) && !name.starts_with("Death") && again(&player, node);
+            let replay = started
+                && !looped
+                && f.base == Some(name)
+                && !name.starts_with("Death")
+                && again(&player, node);
             if replay && name.starts_with("Attack") {
                 f.swing = !f.swing;
                 if let Some(r) = resolve(clip_for(base, dead, f.swing), &cg.full) {
@@ -1446,7 +1732,9 @@ fn drive_clips(
             }
             match f.base {
                 None => {
-                    commands.entity(pe).insert(AnimationGraphHandle(cg.graph.clone()));
+                    commands
+                        .entity(pe)
+                        .insert(AnimationGraphHandle(cg.graph.clone()));
                     info!("custom_gltf: {:?} in {} starts {name}", f.unit, f.src);
                     arm(&mut player, node, looped, true);
                     player.animation_mut(node).map(|a| a.set_weight(1.0));
@@ -1454,9 +1742,17 @@ fn drive_clips(
                 }
                 Some(old) if old != name || replay => {
                     if clip_log() {
-                        info!("custom_gltf: clip {:?} {old} -> {name}{} (anim {base:?})", f.unit, if replay { " (replay)" } else { "" });
+                        info!(
+                            "custom_gltf: clip {:?} {old} -> {name}{} (anim {base:?})",
+                            f.unit,
+                            if replay { " (replay)" } else { "" }
+                        );
                     }
-                    let secs = if name.starts_with("Attack") { anim.swing_fade } else { anim.base_fade };
+                    let secs = if name.starts_with("Attack") {
+                        anim.swing_fade
+                    } else {
+                        anim.base_fade
+                    };
                     if old != name {
                         if old.starts_with("Attack") && !name.starts_with("Attack") {
                             f.swing = !f.swing;
@@ -1465,7 +1761,12 @@ fn drive_clips(
                             fade_to(&mut player, &mut f.fades, o, 0.0, secs);
                         }
                     }
-                    arm(&mut player, node, looped, replay || (old != name && !looped));
+                    arm(
+                        &mut player,
+                        node,
+                        looped,
+                        replay || (old != name && !looped),
+                    );
                     fade_to(&mut player, &mut f.fades, node, 1.0, secs);
                     f.base = Some(name);
                 }
@@ -1484,10 +1785,20 @@ fn drive_clips(
             }
             if let Some((_, looped, node)) = want {
                 arm(&mut player, node, looped, true);
-                fade_to(&mut player, &mut f.fades, node, OVER_WEIGHT, anim.over_fade_in);
+                fade_to(
+                    &mut player,
+                    &mut f.fades,
+                    node,
+                    OVER_WEIGHT,
+                    anim.over_fade_in,
+                );
             }
             if clip_log() {
-                info!("custom_gltf: overlay {:?} -> {:?} (anim {overlay:?})", f.unit, want.map(|w| w.0));
+                info!(
+                    "custom_gltf: overlay {:?} -> {:?} (anim {overlay:?})",
+                    f.unit,
+                    want.map(|w| w.0)
+                );
             }
             f.over = want.map(|w| w.0);
         }
@@ -1498,7 +1809,8 @@ fn drive_clips(
         let left_shield = legs[1].is_some_and(|l| spells::is_shield_leg(1, l.0, l.2));
         for side in 0..2 {
             let leg = legs[side];
-            let changed = matches!((leg, f.cer[side].as_ref()), (Some(l), Some(c)) if c.drawing != l.1);
+            let changed =
+                matches!((leg, f.cer[side].as_ref()), (Some(l), Some(c)) if c.drawing != l.1);
             if let Some(c) = f.cer[side].take_if(|_| leg.is_none() || changed) {
                 for set in [&cg.upper, &cg.upper_nl] {
                     if let Some(&node) = set.get(c.clip) {
@@ -1508,14 +1820,28 @@ fn drive_clips(
             }
             match (leg, f.cer[side].as_mut()) {
                 (Some((id, drawing, slot)), None) => {
-                    let c = spells::Ceremony::new(id, drawing, spells::is_shield_leg(side, id, slot));
-                    let set = if side == 0 && left_shield { &cg.upper_nl } else { &cg.upper };
+                    let c =
+                        spells::Ceremony::new(id, drawing, spells::is_shield_leg(side, id, slot));
+                    let set = if side == 0 && left_shield {
+                        &cg.upper_nl
+                    } else {
+                        &cg.upper
+                    };
                     if let Some(&node) = set.get(c.clip) {
                         arm(&mut player, node, false, true);
-                        fade_to(&mut player, &mut f.fades, node, OVER_WEIGHT, anim.over_fade_in);
+                        fade_to(
+                            &mut player,
+                            &mut f.fades,
+                            node,
+                            OVER_WEIGHT,
+                            anim.over_fade_in,
+                        );
                     }
                     if clip_log() {
-                        info!("custom_gltf: ceremony {:?} {} (side {side}, sheath anim {id})", f.unit, c.clip);
+                        info!(
+                            "custom_gltf: ceremony {:?} {} (side {side}, sheath anim {id})",
+                            f.unit, c.clip
+                        );
                     }
                     f.cer[side] = Some(c);
                 }
@@ -1531,8 +1857,11 @@ fn drive_clips(
         let mut gait_node = None;
         if let (Some(name), Some(mv), true) = (f.base, motion, is_hero(&f.src)) {
             if let (Some(stride), Some(&node)) = (stride(name, &anim), cg.full.get(name)) {
-                let rate = (mv.speed / (stride * ftf.scale.x.max(0.01))).clamp(anim.gait_rate_min, anim.gait_rate_max);
-                player.animation_mut(node).map(|a| a.set_speed(rate * anim.speed_mult));
+                let rate = (mv.speed / (stride * ftf.scale.x.max(0.01)))
+                    .clamp(anim.gait_rate_min, anim.gait_rate_max);
+                player
+                    .animation_mut(node)
+                    .map(|a| a.set_speed(rate * anim.speed_mult));
                 gait_node = Some(node);
             }
         }
@@ -1546,8 +1875,14 @@ fn drive_clips(
         // Step the fades; a clip faded out stops.
         f.fades.retain_mut(|(node, w, target, rate)| {
             let step = *rate * dt;
-            *w = if *w < *target { (*w + step).min(*target) } else { (*w - step).max(*target) };
-            let Some(a) = player.animation_mut(*node) else { return false };
+            *w = if *w < *target {
+                (*w + step).min(*target)
+            } else {
+                (*w - step).max(*target)
+            };
+            let Some(a) = player.animation_mut(*node) else {
+                return false;
+            };
             a.set_weight(*w);
             if *w == *target {
                 if *target <= 0.0 {
@@ -1599,7 +1934,9 @@ impl GearPart {
     /// The file this part loads on a body worn from `src` (with or without the `custom://` prefix).
     fn file_for(&self, src: &str) -> &str {
         let body = src.strip_prefix("custom://").unwrap_or(src);
-        self.bodies.get(body).map_or(self.file.as_str(), String::as_str)
+        self.bodies
+            .get(body)
+            .map_or(self.file.as_str(), String::as_str)
     }
 }
 
@@ -1653,7 +1990,9 @@ fn read_gear() -> Option<GearFile> {
     let parsed = std::fs::read(&path)
         .map_err(|e| e.to_string())
         .and_then(|b| serde_json::from_slice::<GearFile>(&b).map_err(|e| e.to_string()));
-    parsed.map_err(|e| warn!("custom_gltf: gear file {path:?} unreadable: {e}")).ok()
+    parsed
+        .map_err(|e| warn!("custom_gltf: gear file {path:?} unreadable: {e}"))
+        .ok()
 }
 
 /// Keep each dressed player's gear in step with its visible equipment slots.
@@ -1663,23 +2002,31 @@ fn sync_gear(
     mut gear: Local<Option<Option<GearFile>>>,
     assets: Res<AssetServer>,
     mut followers: Query<(Entity, &Follower, Option<&mut Worn>, Option<&mut Skins>)>,
-    units: Query<(&crate::net::NetEntity, Option<&crate::app_core::session::ObjectStore>)>,
+    units: Query<(
+        &crate::net::NetEntity,
+        Option<&crate::app_core::session::ObjectStore>,
+    )>,
     parts: Query<(Entity, &GearPartOf)>,
     children: Query<&Children>,
     names: Query<&Name>,
 ) {
-    let Some(gear) = gear.get_or_insert_with(read_gear).as_ref() else { return };
+    let Some(gear) = gear.get_or_insert_with(read_gear).as_ref() else {
+        return;
+    };
     for (fe, f, worn, mut skins) in &mut followers {
-        let (Some(_), Ok((net, Some(store)))) = (f.player, units.get(f.unit)) else { continue };
+        let (Some(_), Ok((net, Some(store)))) = (f.player, units.get(f.unit)) else {
+            continue;
+        };
         if net.kind != wrathplus_protocol::EntityKind::Player {
             continue;
         }
         let Some(mut worn) = worn else {
-            commands.entity(fe).insert((Worn::default(), Skins::default()));
+            commands
+                .entity(fe)
+                .insert((Worn::default(), Skins::default()));
             continue;
         };
-        let slots: std::collections::BTreeSet<u8> =
-            gear.items.values().map(|i| i.slot).collect();
+        let slots: std::collections::BTreeSet<u8> = gear.items.values().map(|i| i.slot).collect();
         for slot in slots {
             let now = store
                 .0
@@ -1704,21 +2051,33 @@ fn sync_gear(
             let item = &gear.items[&entry];
             if item.kind.as_deref() == Some("skin") {
                 // A body listed with "" has no layer of its own yet (its UV layout differs): it wears none.
-                let part = item.parts.first().filter(|p| !p.file_for(&f.src).is_empty());
+                let part = item
+                    .parts
+                    .first()
+                    .filter(|p| !p.file_for(&f.src).is_empty());
                 if let (Some(s), Some(part)) = (skins.as_mut(), part) {
                     let male = assets.load(format!("custom://{}", part.file));
-                    let female = part.female.as_ref().map_or_else(|| male.clone(), |f| assets.load(format!("custom://{f}")));
+                    let female = part
+                        .female
+                        .as_ref()
+                        .map_or_else(|| male.clone(), |f| assets.load(format!("custom://{f}")));
                     s.layers.insert(slot, (male, female));
                     s.dirty = true;
                 }
-                info!("custom_gltf: {:?} wears skin {entry} in slot {slot}", f.unit);
+                info!(
+                    "custom_gltf: {:?} wears skin {entry} in slot {slot}",
+                    f.unit
+                );
             }
             // A skin item's first part is its layer; any further part is a skinned mesh (a robe's skirt).
             let skip = usize::from(item.kind.as_deref() == Some("skin"));
             for part in item.parts.iter().skip(skip) {
-                let scene = SceneRoot(assets.load(
-                    GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", part.file_for(&f.src))),
-                ));
+                let scene = SceneRoot(
+                    assets.load(
+                        GltfAssetLabel::Scene(0)
+                            .from_asset(format!("custom://{}", part.file_for(&f.src))),
+                    ),
+                );
                 let of = GearPartOf { follower: fe, slot };
                 match &part.bone {
                     Some(bone) => {
@@ -1729,8 +2088,13 @@ fn sync_gear(
                             warn!("custom_gltf: gear {entry}: no joint {bone}");
                             continue;
                         };
-                        let mut part = commands
-                            .spawn((CustomModel, of, scene, Transform::IDENTITY, ChildOf(joint)));
+                        let mut part = commands.spawn((
+                            CustomModel,
+                            of,
+                            scene,
+                            Transform::IDENTITY,
+                            ChildOf(joint),
+                        ));
                         part.observe(make_unlit);
                         if item.attach.iter().any(Option::is_some) {
                             part.insert(GearGlow {
@@ -1750,9 +2114,11 @@ fn sync_gear(
                                 .iter_descendants(fe)
                                 .find(|&e| names.get(e).is_ok_and(|n| n.as_str() == name))
                         };
-                        if let (true, Some(back), Some(hip)) =
-                            (matches!(slot, 15 | 16), bone_of(STOW_BONE), bone_of(HIP_BONE))
-                        {
+                        if let (true, Some(back), Some(hip)) = (
+                            matches!(slot, 15 | 16),
+                            bone_of(STOW_BONE),
+                            bone_of(HIP_BONE),
+                        ) {
                             part.insert(Stowable {
                                 hand: joint,
                                 back,
@@ -1766,7 +2132,15 @@ fn sync_gear(
                     }
                     None => {
                         commands
-                            .spawn((CustomModel, PendingSkin { follower: fe, slot, entry }, scene))
+                            .spawn((
+                                CustomModel,
+                                PendingSkin {
+                                    follower: fe,
+                                    slot,
+                                    entry,
+                                },
+                                scene,
+                            ))
                             .observe(make_unlit)
                             .observe(adopt_skinned_mesh);
                     }
@@ -1789,12 +2163,19 @@ fn sync_custom_glows(
     glows: Query<&crate::entities::item_glow::ItemGlow>,
 ) {
     for (part, of, mut g) in &mut parts {
-        let Ok(f) = followers.get(of.follower) else { continue };
+        let Ok(f) = followers.get(of.follower) else {
+            continue;
+        };
         let want = units
             .get(f.unit)
             .ok()
             .flatten()
-            .and_then(|h| h.spawned_slots().iter().flatten().find_map(|r| glows.get(*r).ok()))
+            .and_then(|h| {
+                h.spawned_slots()
+                    .iter()
+                    .flatten()
+                    .find_map(|r| glows.get(*r).ok())
+            })
             .map_or(0, |i| i.visual());
         if want == g.shown {
             continue;
@@ -1820,16 +2201,35 @@ const HIP_BONE: &str = "mixamorig:Hips";
 /// frame, so each is `inverse(bone) * placement * hand` at the bind pose, solved by
 /// `tools/fit_stow.py` in the lab). Two-hander and staff lie diagonally across the back, hilt over
 /// the right shoulder; the shield sits flat on the back; the one-hander hangs at the left hip.
-const STOW_2H: Transform = stow(Vec3::new(-0.1416, 0.1352, 0.0319), [0.6824, 0.3138, 0.4538, 0.4795]);
+const STOW_2H: Transform = stow(
+    Vec3::new(-0.1416, 0.1352, 0.0319),
+    [0.6824, 0.3138, 0.4538, 0.4795],
+);
 /// Head-heavy two-hander or staff (gear.json stow "2h_head"): head over the right shoulder, tilted.
-const STOW_2H_HEAD: Transform = stow(Vec3::new(-0.2297, -0.3545, -0.0479), [-0.4842, 0.4923, -0.3515, 0.6321]);
-const STOW_HIP: Transform = stow(Vec3::new(0.009, -0.0289, -0.2006), [0.1594, -0.4099, 0.3404, 0.8311]);
+const STOW_2H_HEAD: Transform = stow(
+    Vec3::new(-0.2297, -0.3545, -0.0479),
+    [-0.4842, 0.4923, -0.3515, 0.6321],
+);
+const STOW_HIP: Transform = stow(
+    Vec3::new(0.009, -0.0289, -0.2006),
+    [0.1594, -0.4099, 0.3404, 0.8311],
+);
 /// Pole-gripped one-hander (gear.json stow "1h_pole", the glaive: butt end behind the grip): same belt point, tipped back to ~70 deg from vertical.
-const STOW_HIP_POLE: Transform = stow(Vec3::new(-0.1604, -0.0994, -0.385), [0.9012, 0.2821, -0.1089, -0.3103]);
-const STOW_SHIELD: Transform = stow(Vec3::new(-0.1447, 0.0135, 0.0573), [0.8113, 0.0881, -0.4106, -0.4067]);
+const STOW_HIP_POLE: Transform = stow(
+    Vec3::new(-0.1604, -0.0994, -0.385),
+    [0.9012, 0.2821, -0.1089, -0.3103],
+);
+const STOW_SHIELD: Transform = stow(
+    Vec3::new(-0.1447, 0.0135, 0.0573),
+    [0.8113, 0.0881, -0.4106, -0.4067],
+);
 
 const fn stow(translation: Vec3, q: [f32; 4]) -> Transform {
-    Transform { translation, rotation: Quat::from_xyzw(q[0], q[1], q[2], q[3]), scale: Vec3::ONE }
+    Transform {
+        translation,
+        rotation: Quat::from_xyzw(q[0], q[1], q[2], q[3]),
+        scale: Vec3::ONE,
+    }
 }
 
 /// Where a sheathed weapon rides (`true` = the hip bone, else the back bone) and its fit. WoW picks
@@ -1898,9 +2298,20 @@ fn show_ranged(
     units: Query<Option<&crate::creature_anim::AnimDriver>>,
 ) {
     for (of, mut vis) in &mut parts {
-        let Ok((f, doll)) = followers.get(of.follower) else { continue };
-        let drawn = !doll && units.get(f.unit).ok().flatten().is_some_and(|d| ranged_shown(d.sheath_state()));
-        let want = if drawn { Visibility::Inherited } else { Visibility::Hidden };
+        let Ok((f, doll)) = followers.get(of.follower) else {
+            continue;
+        };
+        let drawn = !doll
+            && units
+                .get(f.unit)
+                .ok()
+                .flatten()
+                .is_some_and(|d| ranged_shown(d.sheath_state()));
+        let want = if drawn {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
         if *vis != want {
             *vis = want;
         }
@@ -1912,12 +2323,19 @@ fn stow_gear(
     mut commands: Commands,
     mut parts: Query<(Entity, &GearPartOf, &mut Stowable, &mut Transform)>,
     followers: Query<(&Follower, Has<PaperDollBody>)>,
-    units: Query<(Option<&crate::creature_anim::AnimDriver>, Option<&crate::app_core::session::ObjectStore>)>,
+    units: Query<(
+        Option<&crate::creature_anim::AnimDriver>,
+        Option<&crate::app_core::session::ObjectStore>,
+    )>,
     items: Res<crate::items::Items>,
 ) {
     for (e, of, mut st, mut tf) in &mut parts {
-        let Ok((f, doll)) = followers.get(of.follower) else { continue };
-        let Ok((drv, store)) = units.get(f.unit) else { continue };
+        let Ok((f, doll)) = followers.get(of.follower) else {
+            continue;
+        };
+        let Ok((drv, store)) = units.get(f.unit) else {
+            continue;
+        };
         // The doll's weapons are always sheathed, on foot.
         let (drv, store) = if doll { (None, None) } else { (drv, store) };
         let state = drv.and_then(|d| d.sheath_state()).unwrap_or(0);
@@ -1927,8 +2345,19 @@ fn stow_gear(
             .map(|(hip, fit)| (if hip { st.hip } else { st.back }, fit));
         let stowed = sheathed(state, mounted);
         // Mid-ceremony the weapon changes hands at the clip's swap time, not when the state commits; mounting is instant.
-        let (own, other) = if of.slot == OFFHAND_SLOT { (1, 0) } else { (0, 1) };
-        let stowed = if mounted { stowed } else { f.cer[own].as_ref().or(f.cer[other].as_ref()).map_or(stowed, |c| c.stowed_now(stowed)) };
+        let (own, other) = if of.slot == OFFHAND_SLOT {
+            (1, 0)
+        } else {
+            (0, 1)
+        };
+        let stowed = if mounted {
+            stowed
+        } else {
+            f.cer[own]
+                .as_ref()
+                .or(f.cer[other].as_ref())
+                .map_or(stowed, |c| c.stowed_now(stowed))
+        };
         let want = stowed && slot.is_some();
         if want == st.stowed && (!want || st.at == slot.map(|s| s.0)) {
             continue;
@@ -1959,7 +2388,10 @@ const HELM_SLOT: u8 = 0;
 fn hair_look(
     mut commands: Commands,
     unculled: Query<(), With<bevy::camera::visibility::NoFrustumCulling>>,
-    followers: Query<(Entity, Option<&Worn>), (With<Follower>, Without<crate::hero_look::HeroLook>)>,
+    followers: Query<
+        (Entity, Option<&Worn>),
+        (With<Follower>, Without<crate::hero_look::HeroLook>),
+    >,
     children: Query<&Children>,
     mut nodes: Query<(&Name, &mut Visibility)>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
@@ -1975,14 +2407,20 @@ fn hair_look(
         let Some(hair) = hair else { continue };
         let helm = worn.is_some_and(|w| w.0.contains_key(&HELM_SLOT));
         if let Ok((_, mut v)) = nodes.get_mut(hair) {
-            v.set_if_neq(if helm { Visibility::Hidden } else { Visibility::Inherited });
+            v.set_if_neq(if helm {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            });
         }
         for e in children.iter_descendants(hair) {
             let Ok(h) = handles.get(e) else { continue };
             // Culled by its bind-pose bounds against the follower's transform, the small hair mesh
             // dropped out most frames (the body's bounds are big enough to hide this).
             if !unculled.contains(e) {
-                commands.entity(e).insert(bevy::camera::visibility::NoFrustumCulling);
+                commands
+                    .entity(e)
+                    .insert(bevy::camera::visibility::NoFrustumCulling);
             }
             // Only on a change: `get_mut` marks the material for re-upload.
             if materials.get(&h.0).is_some_and(|m| m.base_color != tint) {
@@ -2012,9 +2450,15 @@ fn wow_model(
     catalog: &Option<Res<crate::hero_look::HeroCatalog>>,
     store: Option<&crate::app_core::session::ObjectStore>,
 ) -> bool {
-    let Some((cat, store)) = catalog.as_ref().and_then(|c| c.0.as_ref()).zip(store) else { return false };
-    let (Some(race), Some(gender)) = (store.0.unit_race(), store.0.unit_gender()) else { return false };
-    cat.race(race).and_then(|r| r.body(gender)).is_some_and(|b| b.wow_model)
+    let Some((cat, store)) = catalog.as_ref().and_then(|c| c.0.as_ref()).zip(store) else {
+        return false;
+    };
+    let (Some(race), Some(gender)) = (store.0.unit_race(), store.0.unit_gender()) else {
+        return false;
+    };
+    cat.race(race)
+        .and_then(|r| r.body(gender))
+        .is_some_and(|b| b.wow_model)
 }
 
 /// A player follower wearing its race and gender's catalog base takes its look from the server:
@@ -2024,19 +2468,38 @@ fn wow_model(
 fn sync_looks(
     mut commands: Commands,
     catalog: Option<Res<crate::hero_look::HeroCatalog>>,
-    followers: Query<(Entity, &Follower, Option<&Worn>, Option<&crate::hero_look::HeroLook>, Has<crate::hero_look::BlinkOff>)>,
-    units: Query<(&crate::net::NetEntity, Option<&crate::app_core::session::ObjectStore>)>,
+    followers: Query<(
+        Entity,
+        &Follower,
+        Option<&Worn>,
+        Option<&crate::hero_look::HeroLook>,
+        Has<crate::hero_look::BlinkOff>,
+    )>,
+    units: Query<(
+        &crate::net::NetEntity,
+        Option<&crate::app_core::session::ObjectStore>,
+    )>,
     tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
     let tint = crate::tuning::WorldTuning::get(&tuning).anim.hair_tint;
     let hair_tint = (tint != [1.0; 3]).then_some(tint);
     for (fe, f, worn, had, eyes_off) in &followers {
-        let Ok((net, store)) = units.get(f.unit) else { continue };
-        if net.kind != wrathplus_protocol::EntityKind::Player || catalog_base(&catalog, store).as_ref() != Some(&f.src) {
+        let Ok((net, store)) = units.get(f.unit) else {
+            continue;
+        };
+        if net.kind != wrathplus_protocol::EntityKind::Player
+            || catalog_base(&catalog, store).as_ref() != Some(&f.src)
+        {
             continue;
         }
-        let Some(s) = store.map(|s| &s.0) else { continue };
-        let (Some(race), Some(gender), Some(pb)) = (s.unit_race(), s.unit_gender(), s.player_bytes()) else { continue };
+        let Some(s) = store.map(|s| &s.0) else {
+            continue;
+        };
+        let (Some(race), Some(gender), Some(pb)) =
+            (s.unit_race(), s.unit_gender(), s.player_bytes())
+        else {
+            continue;
+        };
         let look = crate::hero_look::HeroLook {
             race,
             gender,
@@ -2060,11 +2523,20 @@ fn sync_looks(
 /// alpha-over, into the follower's own material.
 #[allow(clippy::type_complexity)]
 fn paint_skins(
-    mut followers: Query<(Entity, &Follower, &mut Skins, Option<&crate::hero_look::HeroLook>)>,
+    mut followers: Query<(
+        Entity,
+        &Follower,
+        &mut Skins,
+        Option<&crate::hero_look::HeroLook>,
+    )>,
     children: Query<&Children>,
     mut bodies: Query<
         &mut MeshMaterial3d<StandardMaterial>,
-        (With<bevy::mesh::skinning::SkinnedMesh>, Without<GearPartOf>, Without<crate::hero_look::LookPart>),
+        (
+            With<bevy::mesh::skinning::SkinnedMesh>,
+            Without<GearPartOf>,
+            Without<crate::hero_look::LookPart>,
+        ),
     >,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -2076,7 +2548,9 @@ fn paint_skins(
     // The hair mesh and a faces body's `Face` primitive have their own materials (hero_look composes the
     // face texture); skins paint the body's atlas only.
     let in_hair = |e: Entity| {
-        parents.get(e).is_ok_and(|p| names.get(p.parent()).is_ok_and(|n| n.as_str() == HAIR))
+        parents
+            .get(e)
+            .is_ok_and(|p| names.get(p.parent()).is_ok_and(|n| n.as_str() == HAIR))
             || material_names.get(e).is_ok_and(|n| n.0 == "Face")
     };
     for (fe, f, mut s, look) in &mut followers {
@@ -2085,16 +2559,29 @@ fn paint_skins(
             s.gender = gender;
             s.dirty = true;
         }
-        let pick = |h: &(Handle<Image>, Handle<Image>)| if gender == 1 { h.1.clone() } else { h.0.clone() };
-        if !s.dirty || f.player.is_none() || s.layers.values().any(|h| images.get(&pick(h)).is_none()) {
+        let pick = |h: &(Handle<Image>, Handle<Image>)| {
+            if gender == 1 {
+                h.1.clone()
+            } else {
+                h.0.clone()
+            }
+        };
+        if !s.dirty
+            || f.player.is_none()
+            || s.layers.values().any(|h| images.get(&pick(h)).is_none())
+        {
             continue;
         }
-        let body: Vec<Entity> =
-            children.iter_descendants(fe).filter(|&e| bodies.contains(e) && !in_hair(e)).collect();
+        let body: Vec<Entity> = children
+            .iter_descendants(fe)
+            .filter(|&e| bodies.contains(e) && !in_hair(e))
+            .collect();
         let Some(&first) = body.first() else { continue };
         if s.mat.is_none() {
             let orig = bodies.get(first).map(|m| m.0.clone()).ok();
-            let Some(m) = orig.as_ref().and_then(|h| materials.get(h)).cloned() else { continue };
+            let Some(m) = orig.as_ref().and_then(|h| materials.get(h)).cloned() else {
+                continue;
+            };
             s.base = m.base_color_texture.clone();
             let own = materials.add(m);
             private.0.insert(own.id());
@@ -2114,15 +2601,23 @@ fn paint_skins(
         } else {
             let picked: Vec<Handle<Image>> = s.layers.values().map(pick).collect();
             // The body material multiplies the texture by the skin tint: divide it out of the clothes.
-            let t = s.mat.as_ref().and_then(|h| materials.get(h)).map_or([1.0; 3], |m| {
-                let c = m.base_color.to_linear();
-                [c.red, c.green, c.blue]
-            });
+            let t = s
+                .mat
+                .as_ref()
+                .and_then(|h| materials.get(h))
+                .map_or([1.0; 3], |m| {
+                    let c = m.base_color.to_linear();
+                    [c.red, c.green, c.blue]
+                });
             composite_tinted(&mut images, &base, picked.iter(), t)
         };
         if let (Some(tex), Some(m)) = (tex, s.mat.as_ref().and_then(|h| materials.get_mut(h))) {
             m.base_color_texture = Some(tex);
-            info!("custom_gltf: {:?} body painted with {} skin layer(s)", f.unit, s.layers.len());
+            info!(
+                "custom_gltf: {:?} body painted with {} skin layer(s)",
+                f.unit,
+                s.layers.len()
+            );
         }
     }
 }
@@ -2148,7 +2643,10 @@ pub fn composite_tinted<'a>(
     let (w, h) = (out.width() as usize, out.height() as usize);
     let px = out.data.as_mut()?;
     if px.len() != w * h * 4 {
-        warn!("custom_gltf: body texture is not RGBA8 ({} bytes for {w}x{h})", px.len());
+        warn!(
+            "custom_gltf: body texture is not RGBA8 ({} bytes for {w}x{h})",
+            px.len()
+        );
         return None;
     }
     for l in layers {
@@ -2189,7 +2687,11 @@ fn adopt_skinned_mesh(
     children: Query<&Children>,
     carried: Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
     bodies: Query<
-        (&bevy::mesh::skinning::SkinnedMesh, &Transform, Option<&ChildOf>),
+        (
+            &bevy::mesh::skinning::SkinnedMesh,
+            &Transform,
+            Option<&ChildOf>,
+        ),
         (With<Mesh3d>, Without<crate::hero_look::LookPart>),
     >,
     worn: Query<&Worn>,
@@ -2206,16 +2708,23 @@ fn adopt_skinned_mesh(
     let Some((skin, tf, parent)) = children
         .iter_descendants(p.follower)
         .filter_map(|e| bodies.get(e).ok())
-        .find(|(_, _, c)| !c.is_some_and(|c| names.get(c.parent()).is_ok_and(|n| n.as_str() == HAIR)))
+        .find(|(_, _, c)| {
+            !c.is_some_and(|c| names.get(c.parent()).is_ok_and(|n| n.as_str() == HAIR))
+        })
     else {
         warn!("custom_gltf: skinned gear {}: no body mesh", p.entry);
         return;
     };
     for e in children.iter_descendants(root) {
-        let Ok((mesh, mat)) = carried.get(e) else { continue };
+        let Ok((mesh, mat)) = carried.get(e) else {
+            continue;
+        };
         let mut c = commands.spawn((
             CustomModel,
-            GearPartOf { follower: p.follower, slot: p.slot },
+            GearPartOf {
+                follower: p.follower,
+                slot: p.slot,
+            },
             mesh.clone(),
             mat.clone(),
             skin.clone(),
@@ -2234,13 +2743,43 @@ mod tests {
     #[test]
     fn emote_anim_ids_play_their_own_clips_and_dance_loops() {
         // Emotes.dbc AnimID per slash command: wave 67, bow 66, cheer 68, dance 69, laugh 70, salute 113.
-        for (id, clip) in [(60, "EmoteTalk"), (66, "EmoteBow"), (67, "EmoteWave"), (68, "EmoteCheer"), (70, "EmoteLaugh"), (74, "EmoteRoar"),
-            (75, "EmotePray"), (76, "EmoteKiss"), (77, "EmoteCry"), (80, "EmoteApplaud"), (84, "EmotePoint"), (113, "EmoteSalute"), (185, "EmoteNod"), (186, "EmoteNo")] {
-            assert_eq!(clip_for(Some(id), false, false)[0], (clip, false), "anim {id}");
+        for (id, clip) in [
+            (60, "EmoteTalk"),
+            (66, "EmoteBow"),
+            (67, "EmoteWave"),
+            (68, "EmoteCheer"),
+            (70, "EmoteLaugh"),
+            (74, "EmoteRoar"),
+            (75, "EmotePray"),
+            (76, "EmoteKiss"),
+            (77, "EmoteCry"),
+            (80, "EmoteApplaud"),
+            (84, "EmotePoint"),
+            (113, "EmoteSalute"),
+            (185, "EmoteNod"),
+            (186, "EmoteNo"),
+        ] {
+            assert_eq!(
+                clip_for(Some(id), false, false)[0],
+                (clip, false),
+                "anim {id}"
+            );
         }
-        assert_eq!(clip_for(Some(69), false, false)[0], ("EmoteDance", true), "dance loops");
-        assert_eq!(clip_for(Some(67), false, false).last(), Some(&("Idle", true)), "one-shots return to idle");
-        assert_eq!(clip_for(Some(62), false, false)[0], ("Emote", false), "unmapped emote ids keep the generic clip");
+        assert_eq!(
+            clip_for(Some(69), false, false)[0],
+            ("EmoteDance", true),
+            "dance loops"
+        );
+        assert_eq!(
+            clip_for(Some(67), false, false).last(),
+            Some(&("Idle", true)),
+            "one-shots return to idle"
+        );
+        assert_eq!(
+            clip_for(Some(62), false, false)[0],
+            ("Emote", false),
+            "unmapped emote ids keep the generic clip"
+        );
     }
 
     #[test]
@@ -2257,13 +2796,33 @@ mod tests {
 
     #[test]
     fn ranged_weapons_draw_hold_and_shoot_with_their_own_clips() {
-        for (id, first, looped) in [(29, "BowHold", true), (105, "BowDraw", false), (109, "BowHold", true), (46, "BowShoot", false),
-            (48, "RifleHold", true), (106, "RifleAim", false), (110, "RifleHold", true), (49, "RifleShoot", false),
-            (108, "ThrowReady", true), (111, "ThrowReady", true), (112, "ThrowReady", true), (107, "ThrowAttack", false)] {
-            assert_eq!(clip_for(Some(id), false, false)[0], (first, looped), "anim {id}");
+        for (id, first, looped) in [
+            (29, "BowHold", true),
+            (105, "BowDraw", false),
+            (109, "BowHold", true),
+            (46, "BowShoot", false),
+            (48, "RifleHold", true),
+            (106, "RifleAim", false),
+            (110, "RifleHold", true),
+            (49, "RifleShoot", false),
+            (108, "ThrowReady", true),
+            (111, "ThrowReady", true),
+            (112, "ThrowReady", true),
+            (107, "ThrowAttack", false),
+        ] {
+            assert_eq!(
+                clip_for(Some(id), false, false)[0],
+                (first, looped),
+                "anim {id}"
+            );
         }
-        assert!(clip_for(Some(46), false, false).iter().any(|c| c.0 == "Attack1")); // 1H fallback
-        assert_eq!(clip_for(Some(105), false, false).last(), Some(&("Idle", true)));
+        assert!(clip_for(Some(46), false, false)
+            .iter()
+            .any(|c| c.0 == "Attack1")); // 1H fallback
+        assert_eq!(
+            clip_for(Some(105), false, false).last(),
+            Some(&("Idle", true))
+        );
     }
 
     #[test]
@@ -2272,8 +2831,12 @@ mod tests {
         assert_eq!(clip_for(Some(18), false, true)[0].0, "Attack2H_B");
         assert_eq!(clip_for(Some(27), false, false)[0], ("Ready2H", true));
         // A body without the 2H clips falls back to the one-hander's.
-        assert!(clip_for(Some(18), false, false).iter().any(|c| c.0 == "Attack1"));
-        assert!(clip_for(Some(27), false, false).iter().any(|c| c.0 == "Ready"));
+        assert!(clip_for(Some(18), false, false)
+            .iter()
+            .any(|c| c.0 == "Attack1"));
+        assert!(clip_for(Some(27), false, false)
+            .iter()
+            .any(|c| c.0 == "Ready"));
         assert_eq!(clip_for(Some(17), false, false)[0].0, "Attack1");
         assert_eq!(clip_for(Some(26), false, false)[0].0, "Ready");
     }
@@ -2295,8 +2858,14 @@ mod tests {
 
     #[test]
     fn display_entries_take_an_optional_scale() {
-        assert_eq!(parse_entry("903=wolf.glb@1"), Some((903, "wolf.glb", Some(1.0))));
-        assert_eq!(parse_entry(" 1428 = skeletons/Skeleton_Warrior.glb "), Some((1428, "skeletons/Skeleton_Warrior.glb", None)));
+        assert_eq!(
+            parse_entry("903=wolf.glb@1"),
+            Some((903, "wolf.glb", Some(1.0)))
+        );
+        assert_eq!(
+            parse_entry(" 1428 = skeletons/Skeleton_Warrior.glb "),
+            Some((1428, "skeletons/Skeleton_Warrior.glb", None))
+        );
         assert_eq!(parse_entry("903=wolf.glb@x"), None);
         assert_eq!(parse_entry("nonsense"), None);
     }
@@ -2309,8 +2878,14 @@ mod tests {
         assert_eq!(clip_for(Some(17), false, true)[0], ("Attack2", false));
         assert_eq!(clip_for(Some(0), true, false)[0], ("Death", false));
         // No Ready clip: Idle. A jump's air holds the one Jump clip (same name, no restart).
-        assert_eq!(clip_for(Some(26), false, false).last(), Some(&("Idle", true)));
-        assert_eq!(clip_for(Some(38), false, false).last(), Some(&("Jump", false)));
+        assert_eq!(
+            clip_for(Some(26), false, false).last(),
+            Some(&("Idle", true))
+        );
+        assert_eq!(
+            clip_for(Some(38), false, false).last(),
+            Some(&("Jump", false))
+        );
         assert_eq!(clip_for(Some(50), false, false)[0], ("Loot", false));
     }
 }
@@ -2327,16 +2902,28 @@ mod stow_tests {
         assert_eq!(stow_fit(990200, None, Some(4)), Some((false, STOW_SHIELD)));
         assert_eq!(stow_fit(990200, Some("2h"), Some(0)), None); // the template wins over gear.json
         assert_eq!(stow_fit(990110, None, Some(3)), Some((true, STOW_HIP)));
-        assert_eq!(stow_fit(990200, Some("2h_head"), Some(2)), Some((false, STOW_2H_HEAD))); // head-heavy: head up
-        assert_eq!(stow_fit(990200, Some("2h_head"), Some(3)), Some((true, STOW_HIP)));
-        assert_eq!(stow_fit(990200, Some("1h_pole"), Some(3)), Some((true, STOW_HIP_POLE))); // glaive: own hip fit
+        assert_eq!(
+            stow_fit(990200, Some("2h_head"), Some(2)),
+            Some((false, STOW_2H_HEAD))
+        ); // head-heavy: head up
+        assert_eq!(
+            stow_fit(990200, Some("2h_head"), Some(3)),
+            Some((true, STOW_HIP))
+        );
+        assert_eq!(
+            stow_fit(990200, Some("1h_pole"), Some(3)),
+            Some((true, STOW_HIP_POLE))
+        ); // glaive: own hip fit
     }
 
     #[test]
     fn stow_before_the_item_answer_uses_gear_json_then_the_first_three_entries() {
         assert_eq!(stow_fit(990200, Some("2h"), None), Some((false, STOW_2H)));
         assert_eq!(stow_fit(990200, Some("1h"), None), Some((true, STOW_HIP)));
-        assert_eq!(stow_fit(990200, Some("shield"), None), Some((false, STOW_SHIELD)));
+        assert_eq!(
+            stow_fit(990200, Some("shield"), None),
+            Some((false, STOW_SHIELD))
+        );
         assert_eq!(stow_fit(990110, None, None), Some((false, STOW_2H)));
         assert_eq!(stow_fit(990100, None, None), Some((true, STOW_HIP)));
         assert_eq!(stow_fit(990101, None, None), Some((false, STOW_SHIELD)));

@@ -341,7 +341,9 @@ pub(in crate::motion) fn sample_splines(
 ) {
     let now = Instant::now();
     let dt = time.delta_secs();
-    let turn_rate = crate::tuning::WorldTuning::get(&tuning).creature.max_turn_rate;
+    let turn_rate = crate::tuning::WorldTuning::get(&tuning)
+        .creature
+        .max_turn_rate;
     // The `spl` trace ticks once a second for the whole population, so its lines share an instant.
     let tracing = wrathplus_assets::trace::enabled_for("spl");
     let tick = tracing && time.elapsed_secs() >= *trace_next;

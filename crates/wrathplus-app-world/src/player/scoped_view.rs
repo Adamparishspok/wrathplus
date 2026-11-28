@@ -50,7 +50,10 @@ pub(super) fn apply_scoped_view(
     mut projections: Query<&mut Projection, With<WorldCamera>>,
     tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
-    let fovy = crate::tuning::WorldTuning::get(&tuning).camera.fov_deg.to_radians();
+    let fovy = crate::tuning::WorldTuning::get(&tuning)
+        .camera
+        .fov_deg
+        .to_radians();
     let catalog = spells.as_ref().map(|s| &s.catalog);
     let own = self_q
         .single()

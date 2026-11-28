@@ -83,7 +83,10 @@ mod tests {
         let tf = seat(&mount, &saddle, Quat::IDENTITY, hips, base, 0.75, 0.35);
         let hips_world = tf.transform_point(hips);
         let want = mount.transform_point(saddle.translation) + Vec3::Y * 0.35 * 0.75;
-        assert!((hips_world - want).length() < 1e-4, "{hips_world} vs {want}");
+        assert!(
+            (hips_world - want).length() < 1e-4,
+            "{hips_world} vs {want}"
+        );
         assert!((tf.rotation.dot(base)).abs() > 0.9999);
     }
 
@@ -91,7 +94,15 @@ mod tests {
     fn rider_pitches_with_the_saddle() {
         let pitch = Quat::from_rotation_x(0.1);
         let saddle = Transform::from_xyz(0.0, 2.0, 0.0).with_rotation(pitch);
-        let tf = seat(&Transform::IDENTITY, &saddle, Quat::IDENTITY, Vec3::Y, Quat::IDENTITY, 1.0, 0.0);
+        let tf = seat(
+            &Transform::IDENTITY,
+            &saddle,
+            Quat::IDENTITY,
+            Vec3::Y,
+            Quat::IDENTITY,
+            1.0,
+            0.0,
+        );
         assert!(tf.rotation.angle_between(pitch) < 1e-4);
         assert!((tf.transform_point(Vec3::Y) - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-4);
     }
@@ -100,11 +111,18 @@ mod tests {
     fn chain_composes_up_to_the_root() {
         let mut w = World::new();
         let root = w.spawn(Transform::from_xyz(100.0, 0.0, 0.0)).id();
-        let a = w.spawn((Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(root))).id();
-        let b = w.spawn((Transform::from_xyz(0.0, 0.5, 0.0), ChildOf(a))).id();
+        let a = w
+            .spawn((Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(root)))
+            .id();
+        let b = w
+            .spawn((Transform::from_xyz(0.0, 0.5, 0.0), ChildOf(a)))
+            .id();
         let get = |e: Entity| {
             let r = w.entity(e);
-            Some((*r.get::<Transform>()?, r.get::<ChildOf>().map(|c| c.parent())))
+            Some((
+                *r.get::<Transform>()?,
+                r.get::<ChildOf>().map(|c| c.parent()),
+            ))
         };
         let t = in_root(b, root, get).unwrap();
         assert!((t.translation - Vec3::new(0.0, 1.5, 0.0)).length() < 1e-6);
