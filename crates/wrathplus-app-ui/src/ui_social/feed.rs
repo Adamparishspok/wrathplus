@@ -327,7 +327,7 @@ fn who_wire_rows(social: &SocialState, areas: Option<&AreaTableCatalog>) -> Vec<
                 row.class = "Death Knight".into();
             }
             match raw.race {
-                10 => row.race = "Blood Elf".into(),
+                10 => row.race = "Aurenai".into(),
                 11 => row.race = "Draenei".into(),
                 _ => {}
             }
@@ -774,7 +774,7 @@ pub mod native_tests {
         super::super::native_who::apply(&mut social, 999, entries("Synthetic", 10));
         let rows = who_wire_rows(&social, None);
         assert_eq!(rows[0].class, "Death Knight");
-        assert_eq!(rows[0].race, "Blood Elf");
+        assert_eq!(rows[0].race, "Aurenai");
         assert_eq!(who_summary_count(&social), 1);
         let lines = who_lines(&rows, who_summary_count(&social), &|key| match key {
             "WHO_LIST_FORMAT" => Some("%s %d %s %s %s".into()),
@@ -783,6 +783,6 @@ pub mod native_tests {
         });
         assert_eq!(lines.last().unwrap().text(), "1 player total");
         assert!(lines[0].text().contains("Death Knight"));
-        assert!(lines[0].text().contains("Blood Elf"));
+        assert!(lines[0].text().contains("Aurenai"));
     }
 }

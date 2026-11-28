@@ -52,7 +52,7 @@ fn parse_with_ids(
                 None => request.search_terms.push(value.to_string()),
             },
             Some('r') => match mask_bit(value, races, |id| match id {
-                10 if races.contains(&10) => Some(("Blood Elf", "BloodElf")),
+                10 if races.contains(&10) => Some(("Aurenai", "BloodElf")),
                 11 if races.contains(&11) => Some(("Draenei", "Draenei")),
                 _ => race_names(id),
             }) {

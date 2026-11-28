@@ -205,7 +205,7 @@ fn spawn_screen(
             GlueText {
                 text: strings.text(
                     "BLIZZ_DISCLAIMER",
-                    "Copyright 2004-2006  Blizzard Entertainment. All Rights Reserved.",
+                    "Copyright 2004-2006  Hollowmere. All Rights Reserved.",
                 ),
                 size: 12.0, // GlueFontNormalSmall
                 color: GOLD,

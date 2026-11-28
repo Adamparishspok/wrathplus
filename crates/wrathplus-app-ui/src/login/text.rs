@@ -72,7 +72,7 @@ fn world_refusal_text(strings: &GlueStrings, code: u8) -> &str {
         m::AUTH_ALREADY_ONLINE => ("AUTH_ALREADY_ONLINE", "This character is still logged on"),
         m::AUTH_NO_TIME => (
             "AUTH_NO_TIME",
-            "Your World of Warcraft subscription has expired",
+            "Your Hollowmere subscription has expired",
         ),
         m::AUTH_DB_BUSY => ("AUTH_DB_BUSY", "This session has timed out"),
         m::AUTH_SUSPENDED => (
@@ -160,7 +160,7 @@ fn logon_refusal_text(strings: &GlueStrings, code: Option<u8>) -> &str {
         ),
         Some(0x08) => (
             "LOGIN_DBBUSY",
-            "Could not log in to World of Warcraft at this time.  Please try again later.",
+            "Could not log in to Hollowmere at this time.  Please try again later.",
         ),
         Some(0x09) => (
             "LOGIN_BADVERSION",

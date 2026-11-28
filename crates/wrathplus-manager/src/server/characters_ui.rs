@@ -67,7 +67,7 @@ pub(super) fn race(id: u8) -> &'static str {
         6 => "Tauren",
         7 => "Gnome",
         8 => "Troll",
-        10 => "Blood Elf",
+        10 => "Aurenai",
         11 => "Draenei",
         _ => "Unknown race",
     }

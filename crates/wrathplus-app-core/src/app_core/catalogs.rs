@@ -53,7 +53,7 @@ pub fn race_names(race: u8) -> Option<(&'static str, &'static str)> {
         7 => ("Gnome", "Gnome"),
         8 => ("Troll", "Troll"),
         9 => ("Goblin", "Goblin"),
-        10 => ("Blood Elf", "BloodElf"),
+        10 => ("Aurenai", "BloodElf"),
         11 => ("Draenei", "Draenei"),
         _ => return None,
     })

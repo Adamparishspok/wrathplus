@@ -267,7 +267,7 @@ fn left_tower(
             }
             // `FactionName_Shadow_Huge` at TOP (∓50,-20); the XML's `text="ALLIANCE"` is a
             // GlueStrings key. Labelled: its size is taken as 20.
-            for (key, fallback, x) in [("ALLIANCE", "Alliance", -50.0), ("HORDE", "Horde", 50.0)] {
+            for (key, fallback, x) in [("ALLIANCE", "First Banner", -50.0), ("HORDE", "Second Banner", 50.0)] {
                 outlined_text(
                     tower,
                     Node {
