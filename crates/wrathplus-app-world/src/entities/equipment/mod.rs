@@ -232,6 +232,21 @@ pub const ATTACH_SLOT_NAMES: [&str; ATTACH_SLOTS] = [
 /// (`0x47a200`) and the ranged and ammo builder pass the display's visual.
 const NO_GLOW: i32 = 0;
 
+/// A helm's per-body file: `<stem>_<race><sex>.m2`, ChrRaces 1-8 Hu Or Dw Ni Sc Ta Gn Tr, 10 Be, 11 Dr (3.3.5 ships
+/// helm files for both); any other race (9) keeps the Troll fit it had before, sex M or F.
+fn helm_model(model: &str, race: u8, sex: u8) -> String {
+    const RACE_PREFIX: [&str; 11] = [
+        "Hu", "Or", "Dw", "Ni", "Sc", "Ta", "Gn", "Tr", "Tr", "Be", "Dr",
+    ];
+    let prefix = RACE_PREFIX
+        .get(usize::from(race.max(1)) - 1)
+        .copied()
+        .unwrap_or("Tr");
+    let letter = if sex == 1 { 'F' } else { 'M' };
+    let stem = model.strip_suffix(".m2").unwrap_or(model);
+    format!("{stem}_{prefix}{letter}.m2")
+}
+
 /// Ensure `display` has a [`DisplayModel`] for `kind`; its texture is the BLP the display row
 /// names, never derived from the model name.
 pub(in crate::entities) fn ensure_item_model(
@@ -267,12 +282,7 @@ pub(in crate::entities) fn ensure_item_model(
         Some(d) if d.model[col].is_some() => {
             let mut model = d.model[col].clone().unwrap();
             if let ItemModelKind::Helm { race, sex } = kind {
-                // Race 1-8 is Hu Or Dw Ni Sc Ta Gn Tr, sex M or F.
-                const RACE_PREFIX: [&str; 8] = ["Hu", "Or", "Dw", "Ni", "Sc", "Ta", "Gn", "Tr"];
-                let prefix = RACE_PREFIX[(race.clamp(1, 8) - 1) as usize];
-                let letter = if sex == 1 { 'F' } else { 'M' };
-                let stem = model.strip_suffix(".m2").unwrap_or(&model).to_string();
-                model = format!("{stem}_{prefix}{letter}.m2");
+                model = helm_model(&model, race, sex);
             }
             let disp_id = display;
             debug!(
@@ -290,4 +300,21 @@ pub(in crate::entities) fn ensure_item_model(
         _ => super::empty_display(),
     };
     held.models.insert((display, kind), dm);
+}
+
+#[cfg(test)]
+mod helm_model_tests {
+    use super::helm_model;
+
+    #[test]
+    fn helms_load_each_races_own_fit_blood_elf_and_draenei_included() {
+        assert_eq!(helm_model("helm_01.m2", 1, 0), "helm_01_HuM.m2");
+        assert_eq!(helm_model("helm_01.m2", 8, 1), "helm_01_TrF.m2");
+        assert_eq!(helm_model("helm_01.m2", 10, 1), "helm_01_BeF.m2");
+        assert_eq!(helm_model("helm_01.m2", 11, 0), "helm_01_DrM.m2");
+        // Goblin, an unknown race and race 0 keep the old fallbacks.
+        assert_eq!(helm_model("helm_01.m2", 9, 0), "helm_01_TrM.m2");
+        assert_eq!(helm_model("helm_01.m2", 30, 0), "helm_01_TrM.m2");
+        assert_eq!(helm_model("helm_01.m2", 0, 0), "helm_01_HuM.m2");
+    }
 }
