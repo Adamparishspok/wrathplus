@@ -88,11 +88,13 @@ pub struct Equipment {
     /// `PLAYER_BYTES`/`_2`, or the barber chair's preview on our own body ([`BarberPreview`]). In
     /// the key, so a haircut, applied or previewed, re-dresses in place.
     pub(crate) look: [u8; 4],
+    /// The face the barber chair previews on our own body; the player's `PLAYER_BYTES` byte 1 otherwise, so a face change re-dresses.
+    pub(crate) face: Option<u8>,
     pub settled: bool,
 }
 
-/// The barber chair's preview look on our own body, `[skin, hair style, hair color, facial
-/// hair]`, while the barber shop is open (`crate::net` `wrath_appearance`).
+/// The barber chair's preview look on our own body, `[face, hair style, hair color, facial
+/// hair]` (our barber changes the face where stock changed the skin colour; core patch 009), while the barber shop is open (`crate::net` `wrath_appearance`).
 #[derive(Resource, Default, PartialEq, Eq)]
 pub struct BarberPreview(pub Option<[u8; 4]>);
 

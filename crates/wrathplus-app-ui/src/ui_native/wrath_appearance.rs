@@ -46,7 +46,7 @@ fn chair_step(chair: &mut BarberChair, stand_state: Option<u8>) -> bool {
 
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<crate::entities::BarberPreview>()
-        .add_systems(Startup, load_barber.after(wrathplus_assets::AssetSet::Open))
+        .add_systems(Update, load_barber)
         .add_systems(
             Update,
             (
@@ -66,9 +66,16 @@ pub(crate) struct BarberTables {
     cost: Option<wrathplus_formats::BarberCostBase>,
 }
 
-fn load_barber(mut commands: Commands, assets: Option<Res<wrathplus_assets::WorldAssets>>) {
+/// Loaded once the assets exist (they are not up at Startup in every client).
+fn load_barber(
+    mut commands: Commands,
+    assets: Option<Res<wrathplus_assets::WorldAssets>>,
+    loaded: Option<Res<BarberTables>>,
+) {
     use wrathplus_assets::LockRecover;
-    let Some(assets) = assets else { return };
+    let Some(assets) = assets.filter(|_| loaded.is_none()) else {
+        return;
+    };
     let mut chain = assets.chain.lock_recover();
     commands.insert_resource(BarberTables {
         styles: wrathplus_formats::load_barber_styles(&mut chain).ok(),
@@ -169,8 +176,9 @@ fn feed_barber(
             race: s.unit_race()?,
             sex: s.unit_gender()?,
             level: s.unit_level().unwrap_or(1),
+            // The shop's skin slot is our face (core patch 009): PLAYER_BYTES byte 1.
             look: [
-                s.player_skin().unwrap_or(0),
+                s.player_face().unwrap_or(0),
                 s.player_hair_style().unwrap_or(0),
                 s.player_hair_color().unwrap_or(0),
                 s.player_facial_hair().unwrap_or(0),
@@ -205,8 +213,8 @@ fn feed_barber(
     }
     let shown = script
         .wrath_barber_preview()
-        .map(|(hair_style, hair_color, facial_hair, skin)| {
-            [skin, hair_style, hair_color, facial_hair].map(|v| u8::try_from(v).unwrap_or(0))
+        .map(|(hair_style, hair_color, facial_hair, face)| {
+            [face, hair_style, hair_color, facial_hair].map(|v| u8::try_from(v).unwrap_or(0))
         });
     if preview.0 != shown {
         preview.0 = shown;

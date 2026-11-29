@@ -266,9 +266,11 @@ pub(in crate::entities) fn resolve_equipment(
                 s.player_hair_color().unwrap_or(0),
                 s.player_facial_hair().unwrap_or(0),
             ];
+            eq.face = Some(s.player_face().unwrap_or(0));
             // The barber chair's preview, our own body only, as the designer's above.
             if let Some(look) = barber.as_deref().and_then(|b| b.0).filter(|_| is_self) {
-                eq.look = look;
+                eq.face = Some(look[0]);
+                eq.look = [eq.look[0], look[1], look[2], look[3]];
             }
             if current_equipment != Some(&eq) {
                 commands.entity(entity).insert(eq);
@@ -914,8 +916,10 @@ mod tests {
         app.add_systems(Update, resolve_equipment);
         app.update();
         let look = |e| app.world().get::<Equipment>(e).expect("resolved").look;
-        assert_eq!(look(me), [1, 2, 3, 4]);
+        assert_eq!(look(me), [0, 2, 3, 4]);
         assert_eq!(look(other), [0; 4]);
+        let face = |e| app.world().get::<Equipment>(e).expect("resolved").face;
+        assert_eq!((face(me), face(other)), (Some(1), Some(0)));
     }
 
     /// `PLAYER_FLAGS`' `HIDE_HELM 0x400` and `HIDE_CLOAK 0x800` zero the resolved display ids.

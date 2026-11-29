@@ -199,13 +199,16 @@ const GO_TYPE_AURA_GENERATOR: i32 = 30;
 /// The highest type the type factory's jump table (`0x5f76cc`) covers; 21 GUARDPOST has no case
 /// and takes `default:` with every out-of-range type.
 const GO_TYPE_MAX: i32 = 30;
+/// Our server also uses the 3.3.5 types 31..=35 (32 BARBER_CHAIR, 34 GUILD_BANK): they take a normal strategy, not
+/// `default:`, or a barber chair can never be used (lab).
+const GO_TYPE_LAST_33X: i32 = 35;
 const GO_TYPE_GUARDPOST: i32 = 21;
 
 /// Whether the type factory gives this type its `default:` strategy (`0x5f76a0`): a static
 /// placeholder (vtable `0x80b188`) whose `+0x14` (`0x5f36f0`) and `+0xc` both answer false, so the
 /// object shows nothing. No 1.12 data sends such a type; the flag predicate alone would pass it.
 fn strategy_is_default(type_id: i32) -> bool {
-    type_id == GO_TYPE_GUARDPOST || !(0..=GO_TYPE_MAX).contains(&type_id)
+    type_id == GO_TYPE_GUARDPOST || !(0..=GO_TYPE_LAST_33X).contains(&type_id)
 }
 /// `GAMEOBJECT_TYPE_TEXT` (9), a readable book or plaque: the Inspect magnifier (`0x5f5890`).
 pub const GO_TYPE_TEXT: i32 = 9;

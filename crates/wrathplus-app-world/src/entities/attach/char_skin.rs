@@ -92,6 +92,10 @@ pub(super) fn resolve_char_look(
         // create mask (`Object.cpp:1149`), and an absent field is 0, so each customization byte
         // defaults to 0.
         let s = &stores.get(entity).ok()?.0;
+        let face = equipment
+            .and_then(|e| e.face)
+            .or_else(|| s.player_face())
+            .unwrap_or(0);
         let [skin, hair_style, hair_color, facial_hair] = equipment.map_or_else(
             || {
                 [
@@ -106,15 +110,13 @@ pub(super) fn resolve_char_look(
         return Some(CharLook {
             race: s.unit_race()?,
             class: s.unit_class().unwrap_or(0),
-            face: s.player_face().unwrap_or(0),
+            face,
             sex: s.unit_gender()?,
             skin,
             hair_style,
             hair_color,
             facial_hair,
-            body: BodySkin::Composite {
-                face: s.player_face().unwrap_or(0),
-            },
+            body: BodySkin::Composite { face },
         });
     }
     None
