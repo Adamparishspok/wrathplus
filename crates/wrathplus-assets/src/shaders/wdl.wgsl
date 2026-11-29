@@ -63,6 +63,19 @@ fn frame_rgb_mod2x(c: vec3<f32>) -> vec3<f32> {
 struct WdlVsOut {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+}
+
+fn hash2(c: vec2<f32>) -> f32 {
+    return fract(sin(dot(c, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+// Value noise in [0, 1].
+fn vnoise(x: vec2<f32>) -> f32 {
+    let i = floor(x);
+    let f = fract(x);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash2(i), hash2(i + vec2<f32>(1.0, 0.0)), u.x),
+               mix(hash2(i + vec2<f32>(0.0, 1.0)), hash2(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
 }
 
 struct WdlFsOut {
@@ -77,6 +90,7 @@ fn vertex(in: Vertex) -> WdlVsOut {
     out.world_position =
         mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(in.position, 1.0));
     out.clip_position = position_world_to_clip(out.world_position.xyz);
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(in.normal, in.instance_index);
     return out;
 }
 
@@ -99,20 +113,35 @@ fn fragment(in: WdlVsOut) -> WdlFsOut {
     if (w.fog_color.w > 0.5) {
         rgb = w.fog_color.xyz;
     }
-    // The painted sky (row 20.z): aerial perspective rather than a flat slab. The hull gets a lit
-    // grass-to-rock colour from its face slope and the scene light, then the fog covers 62-75% of it
-    // by distance, so far ridges read as hazy relief against the sky.
+    // The painted sky (row 20.z): aerial perspective rather than a flat slab. The hull reads as pine
+    // forest (a dark blue-green with per-tree stipple and wider patches, rock on the steep faces),
+    // lit by the scene light on the smooth hull normal, then hazed by distance (darker and bluer
+    // near, toward the fog colour far) with mist pooled low between the ridges.
     if (w.fog_color.w > 0.5 && w.point_count.z > 0.5) {
-        var n = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
-        if (dot(n, view.world_position.xyz - in.world_position.xyz) < 0.0) {
-            n = -n;
+        let p = in.world_position.xyz;
+        var n = vec3<f32>(0.0, 1.0, 0.0);
+        if (dot(in.world_normal, in.world_normal) > 1e-6) {
+            n = normalize(in.world_normal);
         }
         let up = clamp(n.y, 0.0, 1.0);
         let lit = max(dot(n, normalize(-w._light_sun.xyz)), 0.0);
-        let albedo = mix(vec3<f32>(0.44, 0.42, 0.40), vec3<f32>(0.30, 0.42, 0.24), smoothstep(0.6, 0.92, up));
-        let surf = albedo * (w._light_ambient.xyz + w._light_diffuse.xyz * lit);
-        let far = select(1.0, smoothstep(farclip, farclip * 3.0, eye_z), farclip > 0.0);
-        rgb = mix(surf, w.fog_color.xyz, mix(0.62, 0.75, far));
+        let trees = hash2(floor(p.xz / 7.0));
+        let patch = vnoise(p.xz / 90.0);
+        var forest = mix(vec3<f32>(0.10, 0.17, 0.14), vec3<f32>(0.19, 0.25, 0.15), patch);
+        forest *= 0.78 + 0.44 * trees;
+        let rock = vec3<f32>(0.34, 0.33, 0.33) * (0.85 + 0.3 * patch);
+        let albedo = mix(rock, forest, smoothstep(0.55, 0.85, up));
+        var surf = albedo * (w._light_ambient.xyz + w._light_diffuse.xyz * lit);
+        let eye_z = max(-(view.view_from_world * vec4<f32>(p, 1.0)).z, 0.0);
+        let fc = select(800.0, farclip, farclip > 0.0);
+        let far = smoothstep(fc * 0.9, fc * 4.0, eye_z);
+        surf *= mix(vec3<f32>(0.80, 0.90, 1.08), vec3<f32>(1.0), far);
+        rgb = mix(surf, w.fog_color.xyz, mix(0.30, 0.82, far));
+        // Valley mist: dense at the hull's feet, gone 70 yd above the eye, broken into banks.
+        let rise = p.y - view.world_position.y;
+        let mist = (1.0 - smoothstep(-20.0, 70.0, rise)) * (0.55 + 0.45 * vnoise(p.xz / 260.0 + vec2<f32>(3.1, 7.7)));
+        let mist_rgb = w.fog_color.xyz * 1.2 + vec3<f32>(0.03);
+        rgb = mix(rgb, mist_rgb, clamp(mist * 0.75, 0.0, 1.0));
     }
 
     var out: WdlFsOut;

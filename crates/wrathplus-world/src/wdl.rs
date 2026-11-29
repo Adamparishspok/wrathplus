@@ -191,8 +191,8 @@ fn stream_wdl(
             .iter()
             .map(|p| wow_to_bevy(*p).to_array())
             .collect();
-        // A constant normal and zero UV satisfy the `StandardMaterial` pipeline; the shader reads
-        // neither.
+        // Smooth normals for the painted lane's lit hull (`wdl.wgsl`); zero UV satisfies the
+        // `StandardMaterial` pipeline.
         let n = positions.len();
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
@@ -202,6 +202,7 @@ fn stream_wdl(
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n]);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; n]);
         mesh.insert_indices(Indices::U32(tile.indices));
+        mesh.compute_smooth_normals();
         let e = commands
             .spawn((
                 Mesh3d(meshes.add(mesh)),
