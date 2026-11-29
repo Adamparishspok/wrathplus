@@ -184,6 +184,10 @@ pub fn cast_pick_ray_inflated(
         .collect()
 }
 
+/// The GameObject mouse pick's pass-2 halo, in model units (times the part's scale). The reference's
+/// 1.0 made a herb's hover area many times its leaves; a small margin keeps thin geometry hittable.
+const GO_HALO: f32 = 0.1;
+
 /// The entity walk; a blob hit carries its member's identity ([`PickBlob`]).
 fn cast_pick_ray_impl(
     ray: Ray3d,
@@ -208,7 +212,7 @@ fn cast_pick_ray_impl(
                 let bound = if inflate {
                     Aabb {
                         center: aabb.center,
-                        half_extents: aabb.half_extents + bevy::math::Vec3A::ONE,
+                        half_extents: aabb.half_extents + bevy::math::Vec3A::splat(GO_HALO),
                     }
                 } else {
                     *aabb
@@ -226,7 +230,7 @@ fn cast_pick_ray_impl(
                 let bound = if inflate {
                     Aabb {
                         center: aabb.center,
-                        half_extents: aabb.half_extents + bevy::math::Vec3A::ONE,
+                        half_extents: aabb.half_extents + bevy::math::Vec3A::splat(GO_HALO),
                     }
                 } else {
                     *aabb
@@ -311,7 +315,7 @@ fn ray_submesh(
     let pos = |i: u32| {
         let p = wow_to_bevy(*geo.positions.get(i as usize)?) - center;
         Some(if inflate {
-            p + wow_to_bevy(geo.normals[i as usize])
+            p + wow_to_bevy(geo.normals[i as usize]) * GO_HALO
         } else {
             p
         })
@@ -604,13 +608,13 @@ mod tests {
         // Scale 2: the exact triangle spans x∈[8,12] at y=1; the halo shifts it to x∈[10,14].
         let gt =
             GlobalTransform::from(Transform::from_xyz(10.0, 1.0, 0.0).with_scale(Vec3::splat(2.0)));
-        // x=13: 1 world-unit past the exact edge (12), inside the ×2-scaled halo (14).
-        assert!(ray_submesh(&mesh.0, &gt, Vec3::new(13.0, 6.0, 0.0), Vec3::NEG_Y, false).is_none());
-        let hit = ray_submesh(&mesh.0, &gt, Vec3::new(13.0, 6.0, 0.0), Vec3::NEG_Y, true)
+        // x=11.1: 0.1 past the exact edge at z=0 (11), inside the ×2-scaled halo (11.2).
+        assert!(ray_submesh(&mesh.0, &gt, Vec3::new(11.1, 6.0, 0.0), Vec3::NEG_Y, false).is_none());
+        let hit = ray_submesh(&mesh.0, &gt, Vec3::new(11.1, 6.0, 0.0), Vec3::NEG_Y, true)
             .expect("the halo must catch a ray 1 world-unit past the silhouette");
         assert!((hit.distance - 5.0).abs() < 1e-4);
-        // The halo has its own edge: x=16 is 2 world-units past it.
-        assert!(ray_submesh(&mesh.0, &gt, Vec3::new(16.0, 6.0, 0.0), Vec3::NEG_Y, true).is_none());
+        // The halo has its own edge: x=13 is well past it.
+        assert!(ray_submesh(&mesh.0, &gt, Vec3::new(13.0, 6.0, 0.0), Vec3::NEG_Y, true).is_none());
     }
 
     #[test]
@@ -688,26 +692,26 @@ mod tests {
     #[test]
     fn inflated_cast_grows_the_broad_bound_with_the_halo() {
         let mut world = World::new();
-        // The mesh part: exact triangle spans x∈[-1,1] (bound half 1); +X normals → halo to x=2.
+        // The mesh part: exact triangle spans x∈[-1,1] (bound half 1); +X normals → halo to x=1.1.
         let herb = drawn(&mut world, Vec3::new(0.0, -10.0, 0.0), Vec3::splat(1.0))
             .insert(PickMesh(std::sync::Arc::new(wow_tri_with_x_normals())))
             .id();
-        // x=1.5: outside the exact bound, so the uninflated cast drops the candidate,
-        assert!(cast_in(&mut world, Vec3::new(1.5, 0.0, 0.0), Vec3::NEG_Y, false).is_empty());
-        // and inside the halo and the inflated bound.
-        let hits = cast_in(&mut world, Vec3::new(1.5, 0.0, 0.0), Vec3::NEG_Y, true);
+        // x=0.55: past the exact triangle's edge at z=0 (0.5), so the uninflated cast misses,
+        assert!(cast_in(&mut world, Vec3::new(0.55, 0.0, 0.0), Vec3::NEG_Y, false).is_empty());
+        // and inside the halo (0.6).
+        let hits = cast_in(&mut world, Vec3::new(0.55, 0.0, 0.0), Vec3::NEG_Y, true);
         assert_eq!(hits.first().map(|(e, _)| *e), Some(herb));
 
-        // The cube fallback: box spans x∈[-2,2] at y∈[-12,-8]; a ray at x=2.5 misses the exact
-        // cuboid and hits the inflated one at its grown near face (y=-7, entry 7).
+        // The cube fallback: box spans x∈[-2,2] at y∈[-12,-8]; a ray at x=2.05 misses the exact
+        // cuboid and hits the inflated one at its grown near face (y=-7.9, entry 7.9).
         let mut world = World::new();
         let cube = drawn(&mut world, Vec3::new(0.0, -10.0, 0.0), Vec3::splat(2.0))
             .insert(PickBox)
             .id();
-        assert!(cast_in(&mut world, Vec3::new(2.5, 0.0, 0.0), Vec3::NEG_Y, false).is_empty());
-        let hits = cast_in(&mut world, Vec3::new(2.5, 0.0, 0.0), Vec3::NEG_Y, true);
+        assert!(cast_in(&mut world, Vec3::new(2.05, 0.0, 0.0), Vec3::NEG_Y, false).is_empty());
+        let hits = cast_in(&mut world, Vec3::new(2.05, 0.0, 0.0), Vec3::NEG_Y, true);
         assert_eq!(hits.first().map(|(e, _)| *e), Some(cube));
-        assert!((hits[0].1 - 7.0).abs() < 1e-4, "{hits:?}");
+        assert!((hits[0].1 - 7.9).abs() < 1e-4, "{hits:?}");
     }
 
     /// A test placement identity.

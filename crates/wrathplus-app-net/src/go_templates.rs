@@ -42,6 +42,9 @@ pub struct GoTemplate {
     /// The `PageTextMaterial.dbc` id `GetQuestBackgroundMaterial` answers for a quest from this
     /// object (`0x5f5950`): QUESTGIVER (2) and TEXT (9) read `data[2]`, GOOBER (10) `data[9]`.
     pub quest_material: Option<u32>,
+    /// A quest object: CHEST(3) `data[8]` or GOOBER(10) `data[1]` names a quest, so only a holder
+    /// may use it, the one the server marks with `GO_DYNFLAG_LO_ACTIVATE`.
+    pub quest_id: u32,
 }
 
 /// A MEETINGSTONE template's area slot, `data[2]`, which 1.12's highlight term compares with the
@@ -138,6 +141,11 @@ impl GameObjectTemplates {
             10 => Some(data[9].max(0) as u32),
             _ => None,
         };
+        let quest_id = match type_id {
+            3 => data[8].max(0) as u32,
+            10 => data[1].max(0) as u32,
+            _ => 0,
+        };
         self.templates.insert(
             entry,
             Some(GoTemplate {
@@ -149,6 +157,7 @@ impl GameObjectTemplates {
                 mo_transport,
                 text_page,
                 quest_material,
+                quest_id,
             }),
         );
     }

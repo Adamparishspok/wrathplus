@@ -62,6 +62,11 @@ impl Default for UiClock {
     }
 }
 
+/// A glue screen that shows the live world behind it (the lab's camp stands in the zone): while
+/// set, the world is live and streams around the camera though no character is in it.
+#[derive(Resource, Default)]
+pub struct WorldBehindGlue(pub bool);
+
 /// The reference's `uiScale` CVar: the VM's screen is `768/uiScale` units tall, so
 /// `uiScale = 768/screenH` is pixel-perfect. Tests pin the `Default` 1.0.
 #[derive(Resource)]

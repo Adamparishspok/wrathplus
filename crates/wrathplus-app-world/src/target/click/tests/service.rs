@@ -221,3 +221,67 @@ fn a_corpse_takes_its_own_gather_trade_or_nothing() {
         }
     }
 }
+
+/// The lab's quest gather objects (`013_lab_quests.sql`: Standing Reeds 990451, Tangled Net Float
+/// 990450): CHEST, no template flags, lock 57 (slot 0 empty, then `Open` and `Treasure`), the
+/// quest in `data[8]`. Reported in play by a character not on the quest: AzerothCore sends no
+/// activate bit then, yet the object lit for everyone, as only `INTERACT_COND` gated it. A holder
+/// sees the gear (grayed out of reach); anyone else the arrow, as a 3.3.5 client shows.
+#[test]
+fn a_quest_chest_shows_the_gear_only_to_a_holder() {
+    use wrathplus_formats::{LockCatalog, LockSlot, LOCK_KEY_SKILL, MAX_LOCK_SLOTS};
+    const F_BYTES1: u16 = Field::GameobjectBytes1.index();
+    const F_DYN: u16 = Field::GameobjectDynamic.index();
+    const REEDS: u64 = 0xF110_0F1C_F300_0001; // entry 990451
+    let mut slots = [LockSlot::default(); MAX_LOCK_SLOTS];
+    for (slot, index) in [(1, 5), (2, 6)] {
+        slots[slot] = LockSlot {
+            key_type: LOCK_KEY_SKILL,
+            index,
+            skill: 0,
+            action: 0,
+        };
+    }
+    let cursor_at = |at: Vec3, dyn_flags: u32| {
+        let (mut world, _vendor, _rx) = walking_world(Vec3::new(30.0, 0.0, 0.0), false);
+        world.insert_resource(crate::go_templates::Locks(LockCatalog::from_rows([(57, slots)])));
+        let mut templates = crate::go_templates::GameObjectTemplates::default();
+        let mut data = [0; 24];
+        data[..4].copy_from_slice(&[57, 990_451, 0, 1]);
+        data[8] = 990_212;
+        templates.insert(990_451, 3, "Standing Reeds".into(), &data);
+        world.insert_resource(templates);
+        let reeds = world
+            .spawn((
+                Guid(REEDS),
+                // State 1 (ready), type 3, anim 255; flags 0 as AzerothCore sends this template.
+                store(&[(F_BYTES1, 0xFF00_0301), (F_DYN, dyn_flags)]),
+                Transform::from_translation(at),
+            ))
+            .id();
+        let hovered_object = HoveredObject {
+            target: Some(reeds),
+            guid: Some(REEDS),
+            distance: at.length(),
+        };
+        world
+            .run_system_once(move |inputs: cursor_mode::CursorInputs| {
+                cursor_mode::classify(&inputs, &Hovered::default(), &hovered_object)
+            })
+            .unwrap()
+            .0
+    };
+    // ACTIVATE | SPARKLE, `GameObject::BuildValuesUpdate` for a quest holder.
+    let near = cursor_at(Vec3::new(2.0, 0.0, 0.0), 0x9);
+    assert_eq!(near.kind, cursor_mode::CursorKind::Interact, "{near:?}");
+    assert!(!near.unable, "in reach: lit");
+    let far = cursor_at(Vec3::new(20.0, 0.0, 0.0), 0x9);
+    assert_eq!(far.kind, cursor_mode::CursorKind::Interact, "{far:?}");
+    assert!(far.unable, "out of reach: grayed");
+    let not_on_quest = cursor_at(Vec3::new(2.0, 0.0, 0.0), 0);
+    assert_eq!(
+        not_on_quest.kind,
+        cursor_mode::CursorKind::Point,
+        "no activate bit: not usable"
+    );
+}

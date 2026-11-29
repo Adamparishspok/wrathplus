@@ -117,6 +117,7 @@ fn sync_celestial_linear(
 fn apply_celestial_visibility(
     skybox: Res<crate::skybox::SkyboxWeight>,
     underwater: Res<crate::liquid::Underwater>,
+    painted: Res<crate::sky::PaintedSky>,
     mut suns: Query<(&SunSprite, &mut Visibility), Without<MoonSprite>>,
     mut moons: Query<(&MoonSprite, &mut Visibility), Without<SunSprite>>,
     mut stars: Query<&mut Visibility, (With<StarDome>, Without<SunSprite>, Without<MoonSprite>)>,
@@ -135,16 +136,18 @@ fn apply_celestial_visibility(
             *vis = target;
         }
     };
+    // The painted sky draws its own sun disc, moon and stars on the dome; only the sun's
+    // lens-flare glare stays, for its cloud and terrain occlusion.
+    let off = painted.enabled;
     for (sprite, mut vis) in &mut suns {
-        set(&mut vis, want(matches!(sprite.part, SunPart::Disc)));
+        let disc = matches!(sprite.part, SunPart::Disc);
+        set(&mut vis, if off && disc { Visibility::Hidden } else { want(disc) });
     }
     for (sprite, mut vis) in &mut moons {
-        set(
-            &mut vis,
-            want(matches!(sprite.part, MoonPart::Disc | MoonPart::Moon02)),
-        );
+        let in_pass = matches!(sprite.part, MoonPart::Disc | MoonPart::Moon02);
+        set(&mut vis, if off { Visibility::Hidden } else { want(in_pass) });
     }
     for mut vis in &mut stars {
-        set(&mut vis, want(true));
+        set(&mut vis, if off { Visibility::Hidden } else { want(true) });
     }
 }

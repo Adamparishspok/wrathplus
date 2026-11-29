@@ -34,6 +34,13 @@ pub struct CloudExt {
     #[texture(100)]
     #[sampler(101)]
     pub(crate) texels: Handle<Image>,
+    /// The painted lane ([`crate::sky::PaintedSky`]): `x` 1 when on, `y` the cloud cover, `z` the
+    /// lightning flash, `w` the storm blend. All zero leaves the shader's default path.
+    #[uniform(102)]
+    pub(crate) weather: Vec4,
+    /// `rgb` the celestial tint (sun or moon colour, sRGB), `w` 1 by day, 0 by night.
+    #[uniform(102)]
+    pub(crate) light: Vec4,
 }
 
 impl MaterialExtension for CloudExt {
@@ -156,6 +163,8 @@ pub(super) fn setup_cloud_layer(
         },
         extension: CloudExt {
             texels: image.clone(),
+            weather: Vec4::ZERO,
+            light: Vec4::ZERO,
         },
     });
     commands.spawn((

@@ -280,6 +280,10 @@ pub struct GoOverrides {
     /// TRAP: its template's lock id names no `Lock.dbc` row, so 12340's gate (`0x7112a0` via
     /// `0x70ef30`) refuses it, cursor and mouseover alike. False while either is unknown.
     pub trap_lockless: bool,
+    /// Its template names a quest ([`crate::go_templates::GoTemplate::quest_id`]): gated on the
+    /// activate bit as `INTERACT_COND` is. AzerothCore sets that bit only for a holder (or a GM),
+    /// so a quest chest it sends with flags 0 lit for everyone. False while unanswered.
+    pub quest_gated: bool,
 }
 
 /// `GAMEOBJECT_TYPE_MEETINGSTONE` (23): its `+0x14` (`0x5f6990`) is only
@@ -322,7 +326,8 @@ fn highlightable_flags(
     if flags & GO_FLAG_IN_USE_OR_NO_INTERACT != 0 {
         return false;
     }
-    if flags & GO_FLAG_INTERACT_COND != 0 && dyn_flags & GO_DYNFLAG_ACTIVATE == 0 {
+    let gated = flags & GO_FLAG_INTERACT_COND != 0 || overrides.quest_gated;
+    if gated && dyn_flags & GO_DYNFLAG_ACTIVATE == 0 {
         return false;
     }
     true
@@ -406,6 +411,7 @@ impl GoOverrides {
                 queued_area,
             ),
             trap_lockless: trap_lockless(tmpl.map(|t| t.lock_id), locks),
+            quest_gated: tmpl.is_some_and(|t| t.quest_id != 0),
         }
     }
 }

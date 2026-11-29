@@ -39,8 +39,11 @@ pub struct CharSelectPlugin {
 fn publish_world_live(
     state: Res<State<ClientState>>,
     mut live: ResMut<wrathplus_world::schedule::WorldLive>,
+    behind: Option<Res<crate::app_core::ui_flags::WorldBehindGlue>>,
 ) {
-    let now = wrathplus_world::schedule::WorldLive(*state.get() == ClientState::InWorld);
+    let now = wrathplus_world::schedule::WorldLive(
+        *state.get() == ClientState::InWorld || behind.is_some_and(|b| b.0),
+    );
     if *live != now {
         *live = now;
     }

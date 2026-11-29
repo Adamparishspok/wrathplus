@@ -193,6 +193,7 @@ pub(super) fn per_frame_blob_bytes() -> u64 {
 fn build_light_data(
     light: Res<WowLighting>,
     modern: Option<Res<crate::modern_lighting::ModernLighting>>,
+    painted: Option<Res<crate::sky::PaintedSky>>,
     debug: Res<DebugState>,
     view: Res<ViewDistance>,
     cam: Query<&GlobalTransform, With<WorldCamera>>,
@@ -243,6 +244,11 @@ fn build_light_data(
         modern.as_deref().copied().unwrap_or_default(),
         cam_pos.y,
     );
+    // Row 20 `.z`: the painted sky ([`crate::sky::PaintedSky`]), which `wdl.wgsl` reads to shade the
+    // far band as hazy relief instead of the flat fog slab. Off, the lane stays 0.
+    if painted.is_some_and(|p| p.enabled) {
+        rows[20][2] = 1.0;
+    }
     let mut pts: Vec<(f32, Vec3, f32, [f32; 3])> = lights_q
         .iter()
         .filter(|(_, _, rooms)| {

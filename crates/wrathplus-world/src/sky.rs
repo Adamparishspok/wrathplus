@@ -55,6 +55,47 @@ pub struct SkyExt {
     /// none), `y` the sun azimuth `atan2(sun.z, sun.x)` in radians, `zw` reserved.
     #[uniform(100)]
     pub(crate) warp: Vec4,
+    /// The painted lane ([`PaintedSky`]): `xyz` the visible sun, camera to sun, `w` 1 when on (0
+    /// leaves the reference dome above untouched).
+    #[uniform(100)]
+    pub(crate) sun: Vec4,
+    /// `xyz` the white moon, camera to moon, `w` its phase in [0, 1): 0 new, 0.5 full.
+    #[uniform(100)]
+    pub(crate) moon: Vec4,
+    /// `rgb` the celestial tint (sun or moon colour, sRGB), `w` the star alpha.
+    #[uniform(100)]
+    pub(crate) tint: Vec4,
+    /// `x` the storm blend, `y` the cloud cover, `z` the lightning flash, `w` the sun disc scale.
+    #[uniform(100)]
+    pub(crate) weather: Vec4,
+    /// `x` the star-field rotation (radians, one turn a game day), `y` the aurora strength.
+    #[uniform(100)]
+    pub(crate) extra: Vec4,
+}
+
+/// The painted sky, opt-in (the lab sets it): a scattering gradient tinted by the `Light.dbc`
+/// stops with a golden sun-side glow, a procedural sun with halo, a phased moon with glow and
+/// twinkling stars on the dome, and cloud cover and lightning on the cloud dome. Off (the
+/// default), every sky shader keeps its reference path.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct PaintedSky {
+    pub enabled: bool,
+    /// Extra cloud cover, 0 clear to 1 overcast, on top of the storm blend.
+    pub cloud_cover: f32,
+    /// Lightning flash brightness this frame, 0 to 1.
+    pub flash: f32,
+    /// Aurora strength on clear nights, 0 off to 1.
+    pub aurora: f32,
+    /// A fixed moon phase in [0, 1) (0 new, 0.5 full); `None` follows the game day count.
+    pub moon_phase: Option<f32>,
+}
+
+impl PaintedSky {
+    /// Moon phase in [0, 1) (0 new, 0.5 full) for a continuous game day count: a lunar month of
+    /// eight game days, so a week of play sees every phase.
+    pub fn moon_phase(day: f64) -> f32 {
+        (day / 8.0).rem_euclid(1.0) as f32
+    }
 }
 
 impl MaterialExtension for SkyExt {
@@ -94,6 +135,7 @@ pub(crate) struct SkyPlugin;
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(MaterialPlugin::<SkyMaterial>::default())
+            .init_resource::<PaintedSky>()
             .add_systems(Startup, setup_sky.after(AssetSet::Open))
             .add_systems(
                 Update,
@@ -183,6 +225,11 @@ fn setup_sky(
             sky4: col([0.78, 0.86, 0.95]),
             fog: col([0.55, 0.72, 0.92]),
             warp: Vec4::ZERO, // update_sky_colors fills S + sun azimuth each frame
+            sun: Vec4::ZERO,
+            moon: Vec4::ZERO,
+            tint: Vec4::ZERO,
+            weather: Vec4::ZERO,
+            extra: Vec4::ZERO,
         },
     });
     commands.spawn((
@@ -244,6 +291,8 @@ fn apply_sky_visibility(
 /// Push the time-of-day sky stops and fog colour (`WowLighting`) into the dome material.
 fn update_sky_colors(
     light: Res<WowLighting>,
+    painted: Res<PaintedSky>,
+    time: Res<crate::lighting::WorldTime>,
     modern: Option<Res<crate::modern_lighting::ModernLighting>>,
     dome: Query<&MeshMaterial3d<SkyMaterial>, With<Sky>>,
     mut materials: ResMut<Assets<SkyMaterial>>,
@@ -272,6 +321,32 @@ fn update_sky_colors(
         if modern.is_some_and(|m| m.linear_hdr) { 1.0 } else { 0.0 },
         0.0,
     );
+    // The painted lane; all zero when off, so the reference path never re-uploads for it.
+    let q = |v: f32| wrathplus_assets::quantize(v, 4096.0);
+    let (sun, moon, tint, weather, extra) = if painted.enabled {
+        let c = light.celestial_dir.normalize_or(Vec3::Y);
+        let m = light.moon_dir_white.normalize_or(Vec3::NEG_Y);
+        let t = light.celestial_tint;
+        (
+            Vec4::new(q(c.x), q(c.y), q(c.z), 1.0),
+            Vec4::new(q(m.x), q(m.y), q(m.z), q(painted.moon_phase.unwrap_or_else(|| PaintedSky::moon_phase(time.day)))),
+            Vec4::new(t[0], t[1], t[2], q(light.star_alpha)),
+            Vec4::new(
+                q(light.storm_bcc),
+                q(painted.cloud_cover),
+                q(painted.flash),
+                q(light.sun_disc_scale),
+            ),
+            Vec4::new(
+                q(time.minute_f / 1440.0 * std::f32::consts::TAU),
+                q(painted.aurora),
+                0.0,
+                0.0,
+            ),
+        )
+    } else {
+        (Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, Vec4::ZERO)
+    };
     wrathplus_assets::write_gated(
         &mut materials,
         &handle.0,
@@ -283,6 +358,11 @@ fn update_sky_colors(
                 || m.extension.sky4 != sky[4]
                 || m.extension.fog != fog
                 || m.extension.warp != warp
+                || m.extension.sun != sun
+                || m.extension.moon != moon
+                || m.extension.tint != tint
+                || m.extension.weather != weather
+                || m.extension.extra != extra
         },
         |m| {
             m.extension.sky0 = sky[0];
@@ -292,6 +372,11 @@ fn update_sky_colors(
             m.extension.sky4 = sky[4];
             m.extension.fog = fog;
             m.extension.warp = warp;
+            m.extension.sun = sun;
+            m.extension.moon = moon;
+            m.extension.tint = tint;
+            m.extension.weather = weather;
+            m.extension.extra = extra;
         },
     );
 }

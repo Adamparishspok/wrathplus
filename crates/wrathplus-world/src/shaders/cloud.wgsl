@@ -1,20 +1,124 @@
-// The cloud dome. Its colour is CPU-side as in the reference: the kernel's `0x6cfb00` port builds
-// the image the reference binds as its texture (`0x58ac70`). This stage applies the dome's rim
-// fade (`0x6d0530`) and blends the raw gamma texels premultiplied. Depth is the far pin in
-// `sky_vertex.wgsl`.
+// The cloud dome. The kernel's texture (`0x58ac70`) still sets WHERE clouds are (coverage in alpha,
+// the time-of-day gradient and sun glow in rgb), but it is only 128x128 and 4 octaves, which read as
+// blurry smears. This stage keeps it as the large-scale layout and adds the shape: a planar-projected
+// 6-octave fbm with a soft threshold (billowy edges), a self-shadow tap toward the sun (lit tops,
+// shaded bellies, bright rims) and a slow drift. Depth is the far pin in `sky_vertex.wgsl`.
 
 #import bevy_pbr::forward_io::VertexOutput
+#import bevy_pbr::mesh_view_bindings::{globals, lights, view}
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var cloud_tex: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var cloud_samp: sampler;
+// The painted lane (`PaintedSky`), all zero when off: weather x on, y cover, z flash, w storm;
+// light rgb the sun or moon colour, w 1 by day.
+struct CloudWeather {
+    weather: vec4<f32>,
+    light: vec4<f32>,
+};
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> cw: CloudWeather;
+
+fn hash2(p: vec2<i32>) -> f32 {
+    var h = u32(p.x) * 374761393u + u32(p.y) * 668265263u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return f32(h) * (1.0 / 4294967295.0);
+}
+
+fn vnoise(p: vec2<f32>) -> f32 {
+    let i = vec2<i32>(floor(p));
+    let f = fract(p);
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    return mix(
+        mix(hash2(i), hash2(i + vec2<i32>(1, 0)), u.x),
+        mix(hash2(i + vec2<i32>(0, 1)), hash2(i + vec2<i32>(1, 1)), u.x),
+        u.y,
+    );
+}
+
+fn fbm(p_in: vec2<f32>, octaves: i32) -> f32 {
+    var p = p_in;
+    var a = 0.5;
+    var s = 0.0;
+    var norm = 0.0;
+    for (var i = 0; i < octaves; i++) {
+        s += a * vnoise(p);
+        norm += a;
+        // Rotate a little each octave so the lattice axes do not line up.
+        p = vec2<f32>(p.x * 1.6 + p.y * 1.2, p.y * 1.6 - p.x * 1.2) + vec2<f32>(7.3, 3.1);
+        a *= 0.5;
+    }
+    return s / norm;
+}
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let texel = textureSample(cloud_tex, cloud_samp, in.uv);
-    var a = texel.a;
+    let painted = cw.weather.x > 0.5;
+    // The cap is recentred, so its normal is not the view ray; the painted lane projects along the
+    // real ray, so the deck meets the horizon fade instead of ending in the mesh rim's hard edge.
+    let ray = normalize(in.world_position.xyz - view.world_position.xyz);
+    let dir = select(normalize(in.world_normal), ray, painted);
+    var a_rim = 1.0;
 #ifdef VERTEX_COLORS
-    a *= in.color.a; // the dome's rim fade (ring alphas)
+    a_rim = in.color.a; // the dome's rim fade (ring alphas)
 #endif
-    // Premultiplied gamma blend; the RGB is already the reference's byte math.
-    return vec4<f32>(texel.rgb * a, a);
+
+    // Planar projection: clouds shrink toward the horizon, as on a flat deck.
+    let drift = vec2<f32>(0.010, 0.004) * globals.time;
+    let p = dir.xz / (dir.y * 0.85 + 0.10) * 1.9 + drift;
+
+    let n = fbm(p, 6);
+    let cover = max(cw.weather.y, cw.weather.w);
+    // The kernel's coverage (near binary: its tone curve saturates) lowers the threshold where it is
+    // dense; the painted lane's weather cover lowers it further, to a closed deck at 1.
+    var thr = 0.585 - 0.09 * texel.a;
+    if painted {
+        // The 128-texel kernel only nudges the threshold here: at full weight its near-binary
+        // coverage cut blocky outlines low in the sky. Weather cover closes the deck.
+        thr = 0.61 - 0.035 * texel.a - 0.36 * cover;
+    }
+    // Edges soften toward the horizon, where the projection stretches the noise.
+    let soft = select(0.0, 0.14 * (1.0 - smoothstep(0.0, 0.35, dir.y)), painted);
+    let body = smoothstep(thr, thr + 0.09 + soft, n); // crisp-ish billowy edge
+    let thick = smoothstep(thr, thr + 0.22, n); // 0 at the rim, 1 in the core
+
+    // One tap toward the sun: thinner there means this is a sun-facing edge.
+    var l = vec3<f32>(0.3, 0.8, 0.3);
+    if lights.n_directional_lights > 0u {
+        l = lights.directional_lights[0].direction_to_light;
+    }
+    let toward = normalize(l.xz + vec2<f32>(0.0001, 0.0001));
+    let n_sun = fbm(p + toward * 0.10, 4);
+    let lit = clamp(0.55 + (n - n_sun) * 7.0, 0.0, 1.0) * (1.0 - 0.6 * thick);
+
+    // Kernel colour carries the hour's tint and glow; light it up or shade it down.
+    let base = texel.rgb;
+    let bright = mix(base, vec3<f32>(1.0), 0.25);
+    let belly = base * vec3<f32>(0.50, 0.58, 0.80);
+    var col = mix(belly, bright, lit);
+    col += base * (1.0 - thick) * 0.22; // thin rim glows
+    if painted {
+        // Lit by the sun or moon colour, silver-lined; heavy weather darkens the bellies to slate.
+        let lc = cw.light.rgb;
+        let top = mix(base, lc, 0.25);
+        let under = base * mix(vec3<f32>(0.62, 0.66, 0.80), vec3<f32>(0.38, 0.40, 0.46), cw.weather.w);
+        col = mix(under, top, lit);
+        col += lc * (1.0 - thick) * 0.12 * (1.0 - 0.7 * cw.weather.w);
+        col *= 1.0 - 0.35 * cw.weather.w * thick;
+        // Internal billows, so a thick core is never one flat grey.
+        col *= 0.86 + 0.28 * fbm(p * 3.1 + vec2<f32>(5.2, 1.3), 3);
+        // Night clouds stay dim and greyed, moonlit only at the rims.
+        let night = 1.0 - cw.light.w;
+        let grey = dot(col, vec3<f32>(0.3, 0.5, 0.2));
+        col = mix(col, vec3<f32>(grey) * vec3<f32>(0.75, 0.8, 1.0), 0.5 * night) * mix(1.0, 0.45, night);
+        col = mix(col, vec3<f32>(0.85, 0.88, 1.0), cw.weather.z * 0.7);
+    }
+
+    let horizon = smoothstep(0.0, 0.10, dir.y);
+    var a = body * a_rim * horizon * (0.72 + 0.28 * thick);
+    if painted {
+        // An overcast deck is opaque, a fair-weather one keeps its soft edges.
+        a = body * a_rim * horizon * mix(0.72 + 0.28 * thick, 1.0, cover);
+    }
+    return vec4<f32>(col * a, a);
 }

@@ -779,6 +779,10 @@ impl Plugin for PortraitPlugin {
             .add_systems(Startup, setup_booths)
             // The variant-cache reaper: booth twins die with their world source material.
             .add_systems(Update, (light::reap_dead_variants, feed_gx_aspect))
+            .add_systems(
+                Update,
+                follow_world_light.in_set(wrathplus_world::lighting::LightingConsumeSet),
+            )
             // The test bake owns the booths when its env is set; the chain orders the shared
             // camera, booth and image access.
             .add_systems(
@@ -941,6 +945,33 @@ pub(crate) fn spawn_warm_booth(
         ))
         .id();
     (cam, layer)
+}
+
+/// A glue screen standing in the live world (`WorldBehindGlue`, the lab's camp) lights its body panes with the world's own
+/// light, time of day, weather and flash included; the reference widget light comes back when it leaves.
+fn follow_world_light(
+    behind: Option<Res<crate::app_core::ui_flags::WorldBehindGlue>>,
+    lighting: Option<Res<wrathplus_world::lighting::WowLighting>>,
+    booth_light: Res<BoothLight>,
+    queue: Res<bevy::render::renderer::RenderQueue>,
+    mut was: Local<bool>,
+) {
+    let (Some(buffer), on) = (booth_light.pane.buffer.as_ref(), behind.is_some_and(|b| b.0)) else {
+        return;
+    };
+    let blob = match (on, lighting.filter(|l| l.fog_end > 1.0)) {
+        (true, Some(l)) => {
+            *was = true;
+            let dir = l.sun_dir.try_normalize().unwrap_or(Vec3::NEG_Y);
+            wrathplus_world::lighting::LightBlob::model(l.ambient, l.diffuse, dir).dial(0.4)
+        }
+        _ if *was => {
+            *was = false;
+            model_pane_light()
+        }
+        _ => return,
+    };
+    blob.write(&queue, buffer);
 }
 
 /// Startup: one booth per slot, with its image, a model root, and a camera rendering that slot's

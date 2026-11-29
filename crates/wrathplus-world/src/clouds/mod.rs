@@ -70,6 +70,7 @@ impl Plugin for CloudsPlugin {
                         .after(crate::skybox::SkyboxResolve)
                         .after(crate::liquid::SubmersionVerdict),
                     layer::sync_cloud_linear,
+                    sync_cloud_weather.in_set(crate::lighting::LightingConsumeSet),
                 ),
             )
             // Camera-anchored after transform propagation, like the sky dome.
@@ -150,4 +151,36 @@ fn tick_clouds(
             }
         }
     }
+}
+
+/// Feeds the painted lane's weather and light into the cloud material, write-gated.
+fn sync_cloud_weather(
+    painted: Res<crate::sky::PaintedSky>,
+    light: Res<crate::lighting::WowLighting>,
+    layer: Option<Res<layer::CloudLayer>>,
+    mut materials: ResMut<Assets<layer::CloudMaterial>>,
+) {
+    let Some(layer) = layer else {
+        return;
+    };
+    let q = |v: f32| wrathplus_assets::quantize(v, 256.0);
+    let (weather, tint) = if painted.enabled {
+        let t = light.celestial_tint;
+        let day = (light.celestial_dir.y * 6.0 + 0.5).clamp(0.0, 1.0);
+        (
+            Vec4::new(1.0, q(painted.cloud_cover), q(painted.flash), q(light.storm_bcc)),
+            Vec4::new(q(t[0]), q(t[1]), q(t[2]), q(day)),
+        )
+    } else {
+        (Vec4::ZERO, Vec4::ZERO)
+    };
+    wrathplus_assets::write_gated(
+        &mut materials,
+        &layer.material,
+        |m| m.extension.weather != weather || m.extension.light != tint,
+        |m| {
+            m.extension.weather = weather;
+            m.extension.light = tint;
+        },
+    );
 }

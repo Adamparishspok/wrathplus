@@ -148,10 +148,13 @@ pub(super) fn gate_world_camera(
     state: Res<State<crate::app_core::state::ClientState>>,
     loading: Res<crate::loading_screen::LoadingScreen>,
     cover: Res<crate::loading_screen::EntryCover>,
+    behind: Option<Res<crate::app_core::ui_flags::WorldBehindGlue>>,
     mut cams: Query<&mut Camera, With<WorldCamera>>,
 ) {
+    // A glue screen that stands in the live world (`WorldBehindGlue`) draws it through this camera.
     let active = (*state.get() == crate::app_core::state::ClientState::InWorld
-        || loading.covering())
+        || loading.covering()
+        || behind.is_some_and(|b| b.0))
         && !cover.owes_a_present();
     for mut cam in &mut cams {
         if cam.is_active != active {

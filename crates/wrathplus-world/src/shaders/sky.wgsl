@@ -3,7 +3,7 @@
 // per fragment by elevation. Depth is the far pin in `sky_vertex.wgsl`; this writes colour only.
 #import bevy_pbr::{
     forward_io::VertexOutput,
-    mesh_view_bindings::view,
+    mesh_view_bindings::{view, globals},
 }
 
 struct SkyColors {
@@ -14,6 +14,12 @@ struct SkyColors {
     sky4: vec4<f32>, // 1.8°
     fog: vec4<f32>,  // horizon (0°) and below: LightIntBand row 7
     warp: vec4<f32>, // x = dawn/dusk warp strength S (0 = off), y = sun azimuth (rad), z = linear-HDR lane, w reserved
+    // The painted lane (`PaintedSky`), all zero when off.
+    sun: vec4<f32>,     // xyz camera to sun, w = 1 painted on
+    moon: vec4<f32>,    // xyz camera to moon, w = phase 0 new .. 0.5 full
+    tint: vec4<f32>,    // rgb celestial colour (sRGB), w = star alpha
+    weather: vec4<f32>, // x storm blend, y cloud cover, z lightning flash, w sun disc scale
+    extra: vec4<f32>,   // x star rotation (rad), y aurora strength
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> sky: SkyColors;
 
@@ -40,10 +46,205 @@ fn warp_one(base: vec3<f32>, g: f32, s: f32) -> vec3<f32> {
     return mix(mix(base, sky.sky1.rgb, s), sky.sky0.rgb, 0.7 * (-g) * s2);
 }
 
+// ---- The painted lane ------------------------------------------------------------------------
+
+fn hash3(p: vec3<i32>) -> f32 {
+    var h = u32(p.x) * 374761393u + u32(p.y) * 668265263u + u32(p.z) * 2246822519u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return f32(h) * (1.0 / 4294967295.0);
+}
+
+fn vnoise3(p: vec3<f32>) -> f32 {
+    let i = vec3<i32>(floor(p));
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = mix(mix(hash3(i), hash3(i + vec3<i32>(1, 0, 0)), u.x),
+                mix(hash3(i + vec3<i32>(0, 1, 0)), hash3(i + vec3<i32>(1, 1, 0)), u.x), u.y);
+    let b = mix(mix(hash3(i + vec3<i32>(0, 0, 1)), hash3(i + vec3<i32>(1, 0, 1)), u.x),
+                mix(hash3(i + vec3<i32>(0, 1, 1)), hash3(i + vec3<i32>(1, 1, 1)), u.x), u.y);
+    return mix(a, b, u.z);
+}
+
+// One star layer: a jittered point per lattice cell around the unit sphere, `keep` the fraction of
+// cells that hold one, twinkling on its own clock.
+fn star_layer(dir: vec3<f32>, scale: f32, keep: f32, size: f32) -> vec3<f32> {
+    let p = dir * scale;
+    let c = vec3<i32>(floor(p));
+    let h = hash3(c);
+    if (h > keep) { return vec3<f32>(0.0); }
+    let centre = vec3<f32>(c) + vec3<f32>(hash3(c + vec3<i32>(7, 1, 3)), hash3(c + vec3<i32>(2, 9, 5)), hash3(c + vec3<i32>(4, 4, 11)));
+    let d = length(p - centre);
+    let tw = 0.65 + 0.35 * sin(globals.time * (1.5 + 3.0 * h / keep) + h * 6283.0);
+    let b = smoothstep(size, 0.0, d) * tw * (0.4 + 0.6 * fract(h * 917.0));
+    // Most stars white, some warm, some blue.
+    let k = fract(h * 53.0);
+    let tint = select(select(vec3<f32>(1.0), vec3<f32>(1.0, 0.85, 0.7), k < 0.25), vec3<f32>(0.75, 0.85, 1.0), k > 0.8);
+    return tint * b;
+}
+
+// Two orthonormal axes across a body's disc at `c`.
+fn disc_axes(c: vec3<f32>) -> mat2x3<f32> {
+    var r = cross(vec3<f32>(0.0, 1.0, 0.0), c);
+    if (dot(r, r) < 1e-6) { r = vec3<f32>(1.0, 0.0, 0.0); }
+    r = normalize(r);
+    return mat2x3<f32>(r, cross(c, r));
+}
+
+
+// Rotate `v` about unit `k` by `a` (Rodrigues).
+fn rotate(v: vec3<f32>, k: vec3<f32>, a: f32) -> vec3<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return v * c + cross(k, v) * s + k * dot(k, v) * (1.0 - c);
+}
+
+// Aurora curtains, fragment-only: march a stack of horizontal planes, warp each hit sideways with
+// noise, and keep thin bright folds; green low, violet high, fading toward the horizon.
+fn aurora(dir: vec3<f32>) -> vec3<f32> {
+    if (dir.y < 0.04) { return vec3<f32>(0.0); }
+    let up = smoothstep(0.04, 0.30, dir.y);
+    let t = globals.time * 0.05;
+    var acc = vec3<f32>(0.0);
+    let steps = 14;
+    for (var i = 0; i < steps; i++) {
+        let fi = f32(i) / f32(steps);
+        let hgt = 1.0 + fi * 1.2;
+        let p = dir.xz * (hgt / dir.y) * 0.25;
+        let w = vnoise3(vec3<f32>(p * 0.9, t)) * 2.2 + vnoise3(vec3<f32>(p * 2.3, t * 1.7)) * 0.6;
+        let band = abs(fract(p.x * 0.35 + w * 0.5) - 0.5);
+        // Thin folds, broken into vertical rays along the curtain, gated to a few patches of sky.
+        let rays = 0.55 + 0.45 * vnoise3(vec3<f32>(p.y * 9.0 + w * 4.0, fi * 0.5, t * 2.0));
+        let fold = smoothstep(0.035, 0.0, band) * rays * smoothstep(0.35, 0.75, vnoise3(vec3<f32>(p * 0.5, t * 0.6 + 3.0)));
+        let colr = mix(vec3<f32>(0.15, 1.0, 0.55), vec3<f32>(0.55, 0.25, 1.0), smoothstep(0.35, 1.0, fi));
+        acc += colr * fold * (1.0 - fi) * 0.11;
+    }
+    return acc * up;
+}
+
+fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
+    let up = dir.y;
+    let h = max(up, 0.0);
+    let sun = normalize(sky.sun.xyz);
+    let moon = normalize(sky.moon.xyz);
+    let sun_col = sky.tint.rgb;
+    let storm = sky.weather.x;
+    let cover = max(sky.weather.y, storm);
+    // 1 with the sun well up, 0 by nautical twilight.
+    let day = smoothstep(-0.18, 0.12, sun.y);
+    // Golden hour: the sun near the horizon, either side of it.
+    let golden = (1.0 - smoothstep(0.05, 0.40, sun.y)) * smoothstep(-0.25, -0.02, sun.y);
+
+    // Gradient from the Light.dbc stops, eased the way the eye sees an open sky: a broad pale band
+    // near the horizon, the deep colour only toward the zenith.
+    let hor = mix(sky.sky4.rgb, sky.sky3.rgb, 0.35);
+    let mid = sky.sky2.rgb;
+    let zen = sky.sky0.rgb;
+    var col = mix(hor, mid, 1.0 - exp(-h * 7.0));
+    col = mix(col, mix(sky.sky1.rgb, zen, 0.6), smoothstep(0.12, 0.65, h));
+    col = mix(col, zen, smoothstep(0.55, 1.0, h));
+    // Below the eye line the fog colour, so the dome meets the world's haze.
+    col = mix(col, sky.fog.rgb, smoothstep(0.0, -0.06, up));
+
+    // Rayleigh-ish: the horizon whitens through the thick air, by day.
+    let air = exp(-h * 22.0);
+    col = mix(col, vec3<f32>(0.90, 0.94, 1.0), 0.22 * air * day * (1.0 - 0.6 * storm));
+
+    // Mie forward scatter around the sun: a wide glow and a tight aureole, in its colour.
+    let cs = dot(dir, sun);
+    let fwd = max(cs, 0.0);
+    // Mixed toward a warm gold rather than added: orange added onto blue reads hot pink.
+    let mie = pow(fwd, 6.0) * 0.30 + pow(fwd, 40.0) * 0.35 + pow(fwd, 400.0) * 0.35;
+    let gold = mix(sun_col, vec3<f32>(1.0, 0.80, 0.50), 0.5);
+    col = mix(col, gold, clamp(mie, 0.0, 0.85) * smoothstep(-0.12, 0.02, sun.y) * (1.0 - 0.85 * storm));
+    // Golden hour: the low sky warms on the sun's side and blushes rose opposite it.
+    let az_sun = normalize(vec2<f32>(sun.x, sun.z) + vec2<f32>(1e-5, 0.0));
+    let az_dir = normalize(vec2<f32>(dir.x, dir.z) + vec2<f32>(1e-5, 0.0));
+    let side = dot(az_sun, az_dir) * 0.5 + 0.5; // 1 toward the sun, 0 away
+    let band = exp(-h * 4.5);
+    // Gold-orange toward the sun, a soft blue with a faint rose blush away from it.
+    let warm = mix(vec3<f32>(0.62, 0.62, 0.72), vec3<f32>(1.0, 0.64, 0.30), pow(side, 1.6));
+    col = mix(col, warm, band * golden * (0.25 + 0.45 * pow(side, 3.0)) * (1.0 - 0.8 * storm));
+
+    // Stars and a faint milky band, behind everything else; they fade out with the dawn.
+    let night = sky.tint.w * (1.0 - storm) * (1.0 - 0.7 * sky.weather.y) * smoothstep(0.0, 0.18, h);
+    if (night > 0.001) {
+        // The field turns once a game day about a tilted pole.
+        let pole = normalize(vec3<f32>(0.0, 0.8, 0.6));
+        let sd = rotate(dir, pole, sky.extra.x);
+        var stars = star_layer(sd, 120.0, 0.16, 0.16) * 1.4 + star_layer(sd, 260.0, 0.10, 0.13) * 0.8;
+        // The band: a tilted great circle, broken by noise.
+        let axis = normalize(vec3<f32>(0.35, 0.55, 0.76));
+        let g = exp(-pow(dot(sd, axis) / 0.22, 2.0));
+        let n = vnoise3(sd * 6.0) * 0.6 + vnoise3(sd * 15.0) * 0.4;
+        let milky = g * smoothstep(0.35, 0.85, n) * vec3<f32>(0.20, 0.20, 0.30);
+        stars += star_layer(sd, 420.0, 0.35 * g, 0.12) * 0.5;
+        col += (stars + milky) * night;
+        if (sky.extra.y > 0.0) {
+            col += aurora(dir) * sky.extra.y * night;
+        }
+    }
+
+    // The moon: a lit sphere by the phase, faint by day, with a soft cool glow at night.
+    let cm = dot(dir, moon);
+    let moon_r = radians(2.6);
+    let moon_vis = smoothstep(-0.02, 0.06, moon.y) * (1.0 - 0.9 * cover);
+    let phase_a = sky.moon.w * 6.2831853;
+    let illum = 0.5 - 0.5 * cos(phase_a); // lit fraction
+    let night_k = 1.0 - day;
+    if (moon_vis > 0.0) {
+        col += vec3<f32>(0.62, 0.70, 0.95) * (pow(max(cm, 0.0), 1500.0) * 0.32 + pow(max(cm, 0.0), 180.0) * 0.16 + pow(max(cm, 0.0), 30.0) * 0.05)
+            * illum * night_k * moon_vis;
+        if (cm > cos(moon_r * 1.1)) {
+            let ax = disc_axes(moon);
+            let uv = vec2<f32>(dot(dir, ax[0]), dot(dir, ax[1])) / sin(moon_r);
+            let r2 = dot(uv, uv);
+            if (r2 < 1.0) {
+                let nrm = vec3<f32>(uv, sqrt(1.0 - r2));
+                // Light from behind (new) round to in front (full), swinging across the disc.
+                let ldir = vec3<f32>(sin(phase_a), 0.0, -cos(phase_a));
+                let lit = smoothstep(-0.06, 0.12, dot(nrm, ldir));
+                let maria = 0.70 + 0.30 * (vnoise3(vec3<f32>(uv * 3.2, 1.7)) * 0.65 + vnoise3(vec3<f32>(uv * 9.0, 4.1)) * 0.35);
+                let limb = 0.75 + 0.25 * nrm.z;
+                let surf = vec3<f32>(0.84, 0.84, 0.80) * maria * limb * lit + vec3<f32>(0.10, 0.12, 0.18) * (1.0 - lit);
+                let edge = smoothstep(1.0, 0.92, r2);
+                // By day the unlit side shows sky, the lit side a pale ghost.
+                let a = edge * mix(1.0, lit * 0.45, day) * moon_vis;
+                col = mix(col, surf, a);
+            }
+        }
+    }
+
+    // The sun: a hot disc with a soft limb, a tight halo and bloom, warmer and larger when low.
+    let sun_vis = smoothstep(-0.03, 0.02, sun.y) * (1.0 - 0.92 * storm);
+    if (sun_vis > 0.0) {
+        let r = radians(1.25) * mix(1.0, max(sky.weather.w, 1.0), 0.45);
+        let ang = acos(clamp(cs, -1.0, 1.0));
+        let core = mix(vec3<f32>(1.0, 0.98, 0.92), vec3<f32>(1.0, 0.72, 0.40), golden);
+        let disc = smoothstep(r * 1.06, r * 0.88, ang);
+        let limb = 1.0 - 0.25 * pow(clamp(ang / r, 0.0, 1.0), 2.0);
+        let halo = exp(-ang / (r * 1.4)) * 0.55 + exp(-ang / (r * 6.0)) * 0.22;
+        col = mix(col, mix(gold, core, 0.5), clamp(halo, 0.0, 1.0) * sun_vis);
+        col = mix(col, core * limb * 1.15, disc * sun_vis);
+    }
+
+    // Lightning: the whole sky lights cold.
+    col = mix(col, vec3<f32>(0.80, 0.85, 1.0), sky.weather.z * 0.55);
+    return col;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let dir = normalize(in.world_position.xyz - view.world_position.xyz);
     let elev = degrees(asin(clamp(dir.y, -1.0, 1.0))); // −90..90, 0 = horizon
+    if (sky.sun.w > 0.5) {
+        var p = painted_sky(dir);
+        if (sky.warp.z > 0.5) {
+            let g = max(p, vec3<f32>(0.0));
+            p = select(pow((g + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), g / 12.92, g <= vec3<f32>(0.04045));
+        }
+        return vec4<f32>(p, 1.0);
+    }
 
     // Dawn/dusk warp (`0x6d0f50`): only the four mid rings, never the apex or the fog rim, and
     // never brighter. The reference bakes it per vertex at 24 azimuth segments and interpolates,

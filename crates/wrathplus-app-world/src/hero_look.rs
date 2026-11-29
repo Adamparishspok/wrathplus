@@ -75,7 +75,8 @@ pub struct Body {
     /// WoW's CharSections face rows sit on the skin texture). Missing file = the faces keep the glTF's face texture.
     pub face_base: Option<String>,
     /// In the world the player keeps its M2 (our body on WoW's skeleton in the lab-models pack, textured by
-    /// CharSections and equipment like a stock character); `base` then only serves the character camp.
+    /// CharSections and equipment like a stock character). It is the one standard player model: the camp's create
+    /// preview and select rows stand the same M2 (mmo-bevy-lab docs/player-model.md); `base` dresses glTF NPCs only.
     #[serde(default)]
     pub wow_model: bool,
     #[serde(default)]

@@ -35,7 +35,7 @@ struct WowLight {
     fog_color: vec4<f32>,      // 4 rgb = Light.dbc row 7 (gamma 0..1); w = enable (>0.5 ⇒ blend)
     fog_params: vec4<f32>,     // 5 xy = scene fog start/end (unread); w = farclip wall (0 = off)
     _rows_6_19: array<vec4<f32>, 14>,
-    point_count: vec4<f32>,    // 20 y = the linear-HDR lane
+    point_count: vec4<f32>,    // 20 y = the linear-HDR lane, z = the painted sky (`PaintedSky`)
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(90) var<storage, read> w: WowLight;
 
@@ -98,6 +98,21 @@ fn fragment(in: WdlVsOut) -> WdlFsOut {
     var rgb = vec3<f32>(1.0);
     if (w.fog_color.w > 0.5) {
         rgb = w.fog_color.xyz;
+    }
+    // The painted sky (row 20.z): aerial perspective rather than a flat slab. The hull gets a lit
+    // grass-to-rock colour from its face slope and the scene light, then the fog covers 62-75% of it
+    // by distance, so far ridges read as hazy relief against the sky.
+    if (w.fog_color.w > 0.5 && w.point_count.z > 0.5) {
+        var n = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
+        if (dot(n, view.world_position.xyz - in.world_position.xyz) < 0.0) {
+            n = -n;
+        }
+        let up = clamp(n.y, 0.0, 1.0);
+        let lit = max(dot(n, normalize(-w._light_sun.xyz)), 0.0);
+        let albedo = mix(vec3<f32>(0.44, 0.42, 0.40), vec3<f32>(0.30, 0.42, 0.24), smoothstep(0.6, 0.92, up));
+        let surf = albedo * (w._light_ambient.xyz + w._light_diffuse.xyz * lit);
+        let far = select(1.0, smoothstep(farclip, farclip * 3.0, eye_z), farclip > 0.0);
+        rgb = mix(surf, w.fog_color.xyz, mix(0.62, 0.75, far));
     }
 
     var out: WdlFsOut;
