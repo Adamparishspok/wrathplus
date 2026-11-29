@@ -1152,7 +1152,9 @@ end
 -- another wrapped verb, is the planner's own doing; `classify(args)` says what it does.
 local function wrap(fn, classify)
   return function(a, b, ...)
-    local mine = port.depth == 0 and not (Agent and Agent.starting)
+    -- Only inside a port call: a script that captured the wrapped verb in one (a global AgentMoveTo wrapper
+    -- built by a bot's Lua) calls it for ever after, and every walk of the runner's own would hold the runner.
+    local mine = port.saved ~= nil and port.depth == 0 and not (Agent and Agent.starting)
     -- Deeper from here (the hold's own stop of the action, the verb's own calls) is not the planner's.
     port.depth = port.depth + 1
     if mine then

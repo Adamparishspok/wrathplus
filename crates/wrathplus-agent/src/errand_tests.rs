@@ -108,6 +108,23 @@ fn a_walk_the_planner_starts_holds_the_runner_until_it_ends_and_says_what_it_pre
 }
 
 #[test]
+fn a_verb_captured_in_a_port_call_does_not_hold_the_runner_for_its_own_walks() {
+    let mut script = goals();
+    script.run("Goals.on = true").unwrap();
+    ticks(&mut script, 1.0);
+    // A bot wraps AgentMoveTo inside a port call: its `orig` is the planner-hold wrapper.
+    let reply = crate::lua::run(
+        &script,
+        "local orig = AgentMoveTo function AgentMoveTo(...) return orig(...) end",
+        BUDGET,
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+    // Outside a call, the runner's own walk through it is not the planner's.
+    script.run("AgentMoveTo(500, 0)").unwrap();
+    assert_eq!(text(&script, "return tostring(Goals.holding())"), "nil");
+}
+
+#[test]
 fn a_walk_stopped_short_ends_the_errand_as_an_interruption_and_it_starts_again() {
     let mut script = goals();
     script.run(FULL).unwrap();
