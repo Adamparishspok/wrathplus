@@ -420,7 +420,7 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
     let gd = max(distance(cam.xz, world_pos.xz), 1.0);
 
     // Ripple: a gentle swell and a little chop, both flattened with distance (anti-banding).
-    let near = 1.0 - smoothstep(12.0, 70.0, gd);
+    let near = 1.0 - smoothstep(8.0, 45.0, gd);
     let m1 = nmap(in.uv * 0.42 + vec2<f32>(0.011, 0.005) * t, 4.0, 0.0);
     let m2 = nmap(in.uv * 1.7 + vec2<f32>(-0.019, 0.012) * t, 6.0, 11.0);
     let s_big = (m1.xy - 0.5) * mix(0.05, 0.22, near);
@@ -433,8 +433,11 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
     let to_light = -normalize(wow_light.light_sun.xyz);
     let lit = clamp(wow_light.light_ambient.rgb + wow_light.light_diffuse.rgb * 0.55, vec3<f32>(0.1), vec3<f32>(1.0));
 
-    // Analytic dusk sky for the reflection where the copy has no sky.
-    let r = reflect(-v, n);
+    // The mirror's normal: the slope scaled by the view's elevation. Far out the reflected ray is
+    // only ~0.02 above level, so even a flattened ripple swung the sample between bright walls and
+    // dark roofs and drew white-grey horizontal bars across the far water.
+    let graze = clamp(v.y * 5.0, 0.08, 1.0);
+    let r = reflect(-v, normalize(vec3<f32>(slope.x * graze, 1.0, slope.y * graze)));
     let rxz = r.xz + vec2<f32>(1e-4, 0.0);
     let lxz = to_light.xz + vec2<f32>(1e-4, 0.0);
     let sunward = pow(max(dot(normalize(rxz), normalize(lxz)), 0.0), 4.0);
@@ -450,10 +453,22 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
     let vp_uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     let dims = vec2<f32>(textureDimensions(view_transmission_texture));
     let suv = (view.viewport.xy + vp_uv * view.viewport.zw) / dims;
-    var refl_scene = scene_at(clamp(suv, vec2<f32>(0.0), vec2<f32>(1.0)));
+    let suv_c = clamp(suv, vec2<f32>(0.0), vec2<f32>(1.0));
+    // Two taps a few pixels apart vertically soften the mirror's edges.
+    var refl_scene = 0.5 * (scene_at(suv_c + vec2<f32>(0.0, -0.003)) + scene_at(suv_c + vec2<f32>(0.0, 0.003)));
+    // Warm-bright texels (lit windows, lanterns) smear into vertical columns: four taps above and
+    // below the mirror point, kept only where they are bright and amber.
+    var smear = vec3<f32>(0.0);
+    for (var j = 0; j < 4; j = j + 1) {
+        let o = select(0.02, 0.045, j == 0 || j == 3) * select(1.0, -1.0, j < 2);
+        let c = scene_at(clamp(suv_c + vec2<f32>(0.0, o), vec2<f32>(0.0), vec2<f32>(1.0)));
+        let lw = smoothstep(0.30, 0.60, dot(c, vec3<f32>(0.30, 0.55, 0.15)))
+            * smoothstep(1.10, 1.45, c.r / (c.b + 0.02));
+        smear += amber(c) * lw * select(0.55, 0.30, abs(o) > 0.03);
+    }
     // Lit glass (lanterns, windows) mirrors as warm gold, not white.
     let lum = dot(refl_scene, vec3<f32>(0.30, 0.55, 0.15));
-    refl_scene = mix(refl_scene, min(amber(refl_scene) * 1.2, vec3<f32>(1.0)), smoothstep(0.55, 0.9, lum));
+    refl_scene = mix(refl_scene, min(amber(refl_scene) * 0.7, vec3<f32>(1.0)), smoothstep(0.55, 0.9, lum));
     // shortcut: the sky is the near-black clear colour in the copy; a true-black world pixel would
     // read as sky. A depth prepass would tell them apart, if the camera ever gains one.
     let scene_w = smoothstep(0.001, 0.006, max(refl_scene.r, max(refl_scene.g, refl_scene.b)))
@@ -461,7 +476,11 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
         * smoothstep(0.0, 0.02, suv.x) * smoothstep(1.0, 0.98, suv.x);
     // The mirror is a little greener than the world above it (the painting's teal lake), and hazed
     // toward the fog: the lab's mist layers draw after the copy, so they are not in it.
-    let refl = mix(mix(sky, refl_scene, scene_w), fog, 0.15) * vec3<f32>(0.95, 1.0, 1.0);
+    // Mid-distance mirror contrast is pulled toward a soft mean (r6: "metallic and fragmented").
+    let mirror = mix(sky, refl_scene, scene_w);
+    let mean = vec3<f32>(dot(mirror, vec3<f32>(0.30, 0.55, 0.15)));
+    let calm = 0.20 + 0.15 * smoothstep(20.0, 90.0, gd);
+    let refl = mix(mix(mirror, mean * vec3<f32>(0.85, 1.0, 1.02), calm), fog, 0.15) * vec3<f32>(0.95, 1.0, 1.0);
 
     // Body: dark teal by depth.
     let k = 1.0 - exp(-d / 1.3);
@@ -505,36 +524,46 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
         let lp = vec3<f32>(pr.x, 2.0 * world_pos.y - pr.y, pr.z);
         let to_l = lp - cam;
         let dist = length(to_l);
-        if (dist < 1.0 || distance(lp.xz, world_pos.xz) > 140.0) {
+        if (dist < 1.0 || distance(lp.xz, world_pos.xz) > 260.0) {
             continue;
         }
         let dl = to_l / dist;
         let right = normalize(cross(dl, vec3<f32>(0.0, 1.0, 0.0)));
         let q = e - dl;
-        let sy = clamp(28.0 * cam_h / (gd * gd), 0.01, 0.2);
+        let sy = clamp(28.0 * cam_h / (gd * gd), 0.02, 0.2);
         let sx = clamp(0.6 / dist, 0.002, 0.03);
         let axp = dot(q, right) + s_fine.x * 0.05 + 0.25 * sx * sin(t * 1.7 + world_pos.z * 0.9);
         let ayp = q.y + s_big.y * 0.03;
         var streak = exp(-0.5 * axp * axp / (sx * sx)) * exp(-0.5 * ayp * ayp / (sy * sy));
         streak = streak * (0.80 + 0.20 * sin(gd * 0.8 - t * 1.4 + f32(i)));
-        glow += amber(wow_light.points[2u * i + 1u].rgb) * streak;
+        // Far lamps (the village, 150-250 yd) stay readable as columns, as painted.
+        glow += amber(wow_light.points[2u * i + 1u].rgb) * streak * clamp(dist / 40.0, 1.0, 4.0);
     }
-    rgb += min(glow, vec3<f32>(1.5)) * 0.9;
+    rgb += (min(glow, vec3<f32>(1.5)) * 0.9 + min(smear, vec3<f32>(1.0)) * fres) * 0.6;
 
     // Opacity: see-through shallows, a mirror in the deep and at grazing angles.
     var alpha = mix(0.55, 0.95, k);
     alpha = alpha + (1.0 - alpha) * fres;
 
     // Shore foam: a soft grey-teal wash, capped well under white.
-    let foam = shore_foam(in.uv, t, d);
+    // Foam only near the camera: out on the lake the shoals' foam drew as white-grey horizontal
+    // bars across the mirror (G6 raters).
+    let foam = shore_foam(in.uv, t, d) * near;
     rgb = mix(rgb, vec3<f32>(0.55, 0.64, 0.64) * clamp(lit.g, 0.3, 0.9), foam * 0.5);
     alpha = max(alpha, foam * 0.7);
     alpha = clamp(alpha * smoothstep(0.0, 0.10, d + foam * 0.06), 0.0, 1.0);
+    // Shoreline: a thin soft foam line in the shallowest few cm, its reach broken by noise, and
+    // the sand under the thin water darkened as wet; both are 0 at d = 0, so no hard cut.
+    let ln = nmap(in.uv * 2.3 + vec2<f32>(0.004, 0.007) * t, 3.0, 7.0).b;
+    let line = smoothstep(0.0, 0.02, d) * (1.0 - smoothstep(0.03, 0.09 + 0.08 * ln, d)) * mix(0.35, 1.0, near);
+    rgb = mix(rgb, vec3<f32>(0.80, 0.84, 0.82) * clamp(lit.g * 1.1, 0.35, 0.95), line * 0.7);
+    alpha = max(alpha, line * 0.6);
+    let wet = smoothstep(0.0, 0.03, d) * (1.0 - smoothstep(0.05, 0.35, d));
 
     rgb = apply_fog(rgb, world_pos, in.room_fog);
     // Composite over the copy (the transmissive phase draws without blending).
     let here = in.clip_position.xy / dims;
-    return vec4<f32>(mix(scene_at(here), rgb, alpha), 1.0);
+    return vec4<f32>(mix(scene_at(here) * (1.0 - 0.35 * wet), rgb, alpha), 1.0);
 }
 
 // Every arm below writes gamma under straight alpha; the exit decodes once on the linear lane.
