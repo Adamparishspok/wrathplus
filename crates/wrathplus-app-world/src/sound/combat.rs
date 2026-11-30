@@ -426,7 +426,8 @@ fn combat_sounds(
         let Some(weight) = swing_weight(wielded, offhand, &subs.0) else {
             continue; // a non-weapon in the hand: `0x623870` returns false and nothing plays
         };
-        let Some(kit) = swings.0.kit(weight, swing.hit_info & HITINFO_CRITICAL != 0) else {
+        let (subclass, _) = swing_weapon(wielded, offhand, mats);
+        let Some(kit) = swings.0.kit_for(subclass, weight, swing.hit_info & HITINFO_CRITICAL != 0) else {
             continue; // `0x457f63`'s `swingType >= 3` bail: silence, never a fallback weight
         };
         play(
@@ -644,13 +645,69 @@ fn combat_sounds(
     }
 }
 
+/// Ranged shots (our extension: the reference plays these from the bow's own M2 events, ours carry none). On a ranged
+/// spell's GO (`Attributes & 0x2`) the caster's ranged weapon subclass picks its fire and flight kits from
+/// `WeaponSwingSounds2` rows (`SwingType` 128+/192+ subclass) and each struck target its impact kit.
+fn ranged_sounds(
+    mut gos: MessageReader<crate::creature_anim::SpellGoTargets>,
+    swings: Option<Res<WeaponSwings>>,
+    spells: Option<Res<crate::app_core::state::Spells>>,
+    units: Query<(&Transform, Option<&Wielded>)>,
+    kits: Option<ResMut<SoundKits>>,
+    assets: Option<Res<WorldAssets>>,
+    mut out: NonSendMut<SoundOutput>,
+    config: Res<SoundConfig>,
+    listener: Res<AudioListener>,
+) {
+    use wrathplus_formats::RangedSound as R;
+    if gos.is_empty() {
+        return;
+    }
+    let (Some(swings), Some(spells), Some(mut kits), Some(assets)) = (swings, spells, kits, assets) else {
+        gos.clear();
+        return;
+    };
+    let listener = listener.pos;
+    let mut play = |kit: Option<u32>, pos: Vec3| {
+        let Some(kit) = kit else { return };
+        if let Err(e) = play_kit_ext(
+            &mut kits,
+            &assets,
+            &mut out,
+            &config,
+            listener,
+            KitRef::Id(kit),
+            Some(pos),
+            SoundCategory::Sfx,
+            PlayExtras { bus: Bus::WEAPON_SWING, ..default() },
+        ) {
+            warn!("ranged shot (kit {kit}): {e:#}");
+        }
+    };
+    for go in gos.read() {
+        if !spells.catalog.get(go.spell_id).is_some_and(|d| d.attributes & 0x2 != 0) {
+            continue;
+        }
+        let Ok((tr, Some(w))) = units.get(go.caster) else { continue };
+        let Some((2, sub)) = w.ranged else { continue };
+        let sub = u32::from(sub);
+        play(swings.0.ranged_kit(sub, R::Fire), tr.translation + Vec3::Y * 1.2);
+        play(swings.0.ranged_kit(sub, R::Flight), tr.translation + Vec3::Y * 1.2);
+        for hit in &go.hits {
+            if let Ok((t, _)) = units.get(*hit) {
+                play(swings.0.ranged_kit(sub, R::Impact), t.translation + Vec3::Y);
+            }
+        }
+    }
+}
+
 /// Registration hook for [`super::SoundPlugin`].
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(
         Startup,
         (load_weapon_impacts, load_weapon_swings).after(AssetSet::Open),
     )
-    .add_systems(Update, combat_sounds.in_set(WorldStage::Present));
+    .add_systems(Update, (combat_sounds, ranged_sounds).in_set(WorldStage::Present));
 }
 
 #[cfg(test)]
