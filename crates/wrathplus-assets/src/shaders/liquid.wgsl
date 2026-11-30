@@ -462,9 +462,9 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
     for (var j = 0; j < 4; j = j + 1) {
         let o = select(0.02, 0.045, j == 0 || j == 3) * select(1.0, -1.0, j < 2);
         let c = scene_at(clamp(suv_c + vec2<f32>(0.0, o), vec2<f32>(0.0), vec2<f32>(1.0)));
-        let lw = smoothstep(0.30, 0.60, dot(c, vec3<f32>(0.30, 0.55, 0.15)))
-            * smoothstep(1.10, 1.45, c.r / (c.b + 0.02));
-        smear += amber(c) * lw * select(0.55, 0.30, abs(o) > 0.03);
+        let lw = smoothstep(0.16, 0.42, dot(c, vec3<f32>(0.30, 0.55, 0.15)))
+            * smoothstep(0.95, 1.25, c.r / (c.b + 0.02));
+        smear += amber(c) * lw * select(0.95, 0.55, abs(o) > 0.03);
     }
     // Lit glass (lanterns, windows) mirrors as warm gold, not white.
     let lum = dot(refl_scene, vec3<f32>(0.30, 0.55, 0.15));
@@ -484,7 +484,9 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
 
     // Body: dark teal by depth.
     let k = 1.0 - exp(-d / 1.3);
-    let body = mix(vec3<f32>(0.07, 0.25, 0.27), vec3<f32>(0.03, 0.12, 0.14), k) * lit;
+    var body = mix(vec3<f32>(0.07, 0.25, 0.27), vec3<f32>(0.03, 0.12, 0.14), k) * lit;
+    // Lighter, greener shallows so the water meets the bank without a dark strip.
+    body = mix(body, vec3<f32>(0.20, 0.32, 0.28) * lit, (1.0 - smoothstep(0.0, 0.9, d)) * 0.7);
     // One step less mirror than W5 (playtest: "slightly too reflective").
     let fres = clamp(0.30 + 0.48 * pow(1.0 - ndv, 4.0), 0.0, 0.76);
     var rgb = mix(body, refl, fres);
@@ -540,7 +542,7 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
         // Far lamps (the village, 150-250 yd) stay readable as columns, as painted.
         glow += amber(wow_light.points[2u * i + 1u].rgb) * streak * clamp(dist / 40.0, 1.0, 4.0);
     }
-    rgb += (min(glow, vec3<f32>(1.5)) * 0.9 + min(smear, vec3<f32>(1.0)) * fres) * 0.6;
+    rgb += (min(glow, vec3<f32>(1.5)) * 0.9 + min(smear, vec3<f32>(1.2)) * max(fres, 0.5) * 1.2) * 0.85;
 
     // Opacity: see-through shallows, a mirror in the deep and at grazing angles.
     var alpha = mix(0.55, 0.95, k);
@@ -565,7 +567,7 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
     rgb = apply_fog(rgb, world_pos, in.room_fog);
     // Composite over the copy (the transmissive phase draws without blending).
     let here = in.clip_position.xy / dims;
-    return vec4<f32>(mix(scene_at(here) * (1.0 - 0.35 * wet), rgb, alpha), 1.0);
+    return vec4<f32>(mix(scene_at(here) * (1.0 - 0.08 * wet), rgb, alpha), 1.0);
 }
 
 // Every arm below writes gamma under straight alpha; the exit decodes once on the linear lane.
