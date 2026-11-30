@@ -751,7 +751,7 @@ mod tests {
         let layer = images.get(&layer_h).expect("layer array present");
         assert_eq!(
             layer.texture_descriptor.size.width, 256,
-            "layer array packed at LAYER_TEX_SIZE"
+            "layer array packed at layer_tex_size()"
         );
         assert!(
             layer.texture_descriptor.mip_level_count > 1,

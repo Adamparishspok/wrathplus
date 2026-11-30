@@ -21,7 +21,7 @@ use wrathplus_formats::{
 
 use crate::coords::wow_to_bevy;
 use crate::terrain::{
-    alpha_array_image, layer_array_image, pack_layers, shadow_array_image, RawLayer, LAYER_TEX_SIZE,
+    alpha_array_image, layer_array_image, pack_layers, shadow_array_image, RawLayer, layer_tex_size,
 };
 
 /// A loaded ADT tile; the app builds its meshes with [`chunk_to_mesh`].
@@ -307,7 +307,7 @@ async fn finish_tile(tile: TileMesh, ctx: &mut LoadContext<'_>) -> Result<AdtTil
         packed.format,
         packed.data.len() >> 10
     );
-    let layer_array = layer_array_image(LAYER_TEX_SIZE, layer_count, packed);
+    let layer_array = layer_array_image(layer_tex_size(), layer_count, packed);
     let alpha_array = alpha_array_image(ALPHA_MAP_SIZE, alpha_count, alpha_buf);
     let shadow_array = shadow_array_image(SHADOW_MAP_SIZE, shadow_count, shadow_buf);
 
