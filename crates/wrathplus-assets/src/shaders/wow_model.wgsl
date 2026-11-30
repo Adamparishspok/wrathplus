@@ -819,7 +819,30 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     let is_wmo = m.model_flags.x > 0.5;
     let is_interior = m.model_flags.z > 0.5;
     let use_doodad_shade = (wow_light.light_sun.w > 0.5) && !is_clutter && !is_wmo;
-    let lit_exterior = select(lit_nl, lit_doodad, use_doodad_shade);
+    // Entity M2s outside (players, creatures, GameObjects; `points[511]` = [rim, form]): the SH
+    // lobe wraps the sun so far round that a body reads flat, so `form` blends toward a harder
+    // N·L with the key ×1.15 and the ambient ×0.85 at form 1 (×0.45 overnight, so night gains
+    // contrast, not brightness).
+    let m2_knobs = wow_light.points[511];
+    let is_entity = m.sun_scale.x >= 0.85 && m.sun_scale.x < 1.5 && !is_wmo && !is_interior;
+    var lit_ent = lit_doodad;
+    if (is_entity && use_doodad_shade && m2_knobs.y > 0.0) {
+        let f = m2_knobs.y;
+        let hard = clamp(
+            ambient_nl * (1.0 - f * (0.15 + 0.4 * wow_light.grade.x))
+                + wow_light.light_diffuse.rgb * (ndotl * sun_visibility * intensity * (1.0 + 0.15 * f)),
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
+        lit_ent = mix(lit_doodad, hard, clamp(f, 0.0, 1.0));
+        // Overcast lift, by day only: as the key's share of the light falls (rain cuts the sun),
+        // raise the body up to +25% at form 1 so it does not sink below the scene.
+        let key = dot(wow_light.light_diffuse.rgb, vec3<f32>(0.333)) * intensity;
+        let share = key / max(key + dot(wow_light.light_ambient.rgb, vec3<f32>(0.333)), 1e-3);
+        let lift = 0.25 * f * (1.0 - share) * (1.0 - wow_light.grade.x);
+        lit_ent = clamp(lit_ent * (1.0 + lift), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    let lit_exterior = select(lit_nl, lit_ent, use_doodad_shade);
     // WMO interior groups (`groupFlags & 0x48 == 0`) by batch class (`tint.w`): INT (1) is unlit
     // `tex × MOCV`; TRANS (2) is the reference's two passes, lit × MOCV.a + unlit × (1 − MOCV.a),
     // as one lerp; EXT (0) is `lit_nl`. A WINDOW batch (MOMT 0x20) on the interior drawer lights
@@ -888,7 +911,14 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         }
     }
     let sidn_e = m.sidn.rgb * (wow_light.grade.x * sidn_w);
-    let point_diffuse = in.point_lit;
+    // Entity M2s with `form` on: the torch sum rolls off into the headroom the lit term leaves,
+    // `(1 − lit)(1 − e^−p)`, so a close torch keeps its N·L side-to-side gradient and the albedo
+    // instead of saturating the whole body to flat full-bright.
+    var point_diffuse = in.point_lit;
+    if (is_entity && m2_knobs.y > 0.0) {
+        let rolled = max(vec3<f32>(1.0) - lit, vec3<f32>(0.0)) * (vec3<f32>(1.0) - exp(-in.point_lit));
+        point_diffuse = mix(in.point_lit, rolled, clamp(m2_knobs.y, 0.0, 1.0));
+    }
 
     // The hover/target highlight (tag bit 31): the scene's committed ambient
     // (`0x614576`-`0x6145bd`), added to the batch colour inside the final clamp, lit or unlit
@@ -968,6 +998,27 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         let lh = normalize(vec3<f32>(L.x, 0.0, L.z) + vec3<f32>(1e-5, 0.0, 0.0));
         let toward = max(dot(-vdir, lh), 0.0);
         lit_rgb += sd * (0.75 * pow(1.0 - max(dot(n_lit, vdir), 0.0), 2.0) * toward * sun_low * sun_visibility);
+    }
+    // Entity form shaping, exposure-independent: scale the lit result 0.6..1.4 by half-Lambert
+    // toward the key (the sun, or the moon side when the sun is below the horizon, lifted 30%
+    // toward up) so every grade keeps a lit and a shaded side at about the same mean.
+    if (is_entity && !is_emissive && m2_knobs.y > 0.0) {
+        let key_dir = normalize(select(-L, L, L.y > -0.05) + vec3<f32>(0.0, 0.3, 0.0));
+        let h = clamp(dot(n_lit, key_dir) * 0.5 + 0.5, 0.0, 1.0);
+        lit_rgb *= mix(1.0, 0.6 + 0.8 * h, clamp(m2_knobs.y, 0.0, 1.0));
+    }
+    // Entity rim: a thin fresnel edge (pow 4) in the light's own colour, sliding from the sky
+    // ambient (floor: overcast, night) to the sun/moon as it moves behind the body from the camera,
+    // plus the nearby torches' warmth, added as light so it reads as a backlight on dark plate.
+    // `points[511].x` is the strength (0 off).
+    if (is_entity && m2_knobs.x > 0.0) {
+        let vdir = normalize(view.world_position.xyz - in.world_position.xyz); // to-eye
+        let fres = pow(1.0 - clamp(dot(n_lit, vdir), 0.0, 1.0), 4.0);
+        let back = clamp(dot(-vdir, L) * 0.5 + 0.5, 0.0, 1.0);
+        let rim_c = wow_light.light_ambient.rgb * 0.5
+            + wow_light.light_diffuse.rgb * (sun_visibility * (0.45 + 1.2 * back * back))
+            + 0.6 * min(in.point_lit, vec3<f32>(1.0));
+        lit_rgb += rim_c * (m2_knobs.x * fres);
     }
     var rgb = select(lit_rgb, unlit_rgb, is_emissive) + stage_add;
     if (is_wmo && m.wmo_unified.w > 0.5) {
