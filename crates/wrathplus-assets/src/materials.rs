@@ -457,6 +457,11 @@ pub struct LiquidExt {
     /// `y` = frame count, `z` = scroll flag, `w` = clock enable.
     #[uniform(102)]
     pub anim: Vec4,
+    /// The painted lake's sky (`liquid.wgsl::painted_lake`), synced each frame by
+    /// `liquid::surface::sync_painted_sky`: `0..5` the `Light.dbc` SkyColor stops (zenith to the
+    /// last ring, gamma rgb), `5.xyz` the visible sun (camera to sun). Zero off the painted arm.
+    #[uniform(102)]
+    pub sky: [Vec4; 6],
     /// The shared global light, read in both stages (the vertex stage evaluates the sun sheen).
     #[storage(90, read_only, buffer, visibility(vertex, fragment))]
     pub light_buf: Buffer,

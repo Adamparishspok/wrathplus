@@ -99,6 +99,10 @@ impl Plugin for LiquidPlugin {
             .add_systems(Startup, surface::setup_liquid.after(AssetSet::Open))
             .add_systems(
                 Update,
+                surface::sync_painted_sky.run_if(|| surface::painted_water()),
+            )
+            .add_systems(
+                Update,
                 (
                     // After the portal pass publishes this frame's `CameraInteriorClaim`: a
                     // frame-old room flashes the wrong atmosphere on every doorway crossing.

@@ -514,7 +514,36 @@ pub(super) fn liquid_ext(
                 1.0
             },
         ),
+        sky: [Vec4::ZERO; 6],
         light_buf,
+    }
+}
+
+/// Copy the time-of-day sky stops and the sun into the painted lake materials, so its mirror's
+/// sky matches the dome (`sky.rs::update_sky_colors`, same quantization, write-gated).
+pub(super) fn sync_painted_sky(
+    light: Option<Res<crate::lighting::WowLighting>>,
+    assets: Option<Res<LiquidAssets>>,
+    mut materials: ResMut<Assets<LiquidMaterial>>,
+) {
+    let (Some(light), Some(wrath)) = (light, assets.as_ref().and_then(|a| a.wrath.as_ref())) else {
+        return;
+    };
+    let mut sky = [Vec4::ZERO; 6];
+    for (s, c) in sky.iter_mut().zip(light.sky.iter()) {
+        let q = wrathplus_assets::quant255(*c);
+        *s = Vec4::new(q[0], q[1], q[2], 0.0);
+    }
+    let q = |v: f32| wrathplus_assets::quantize(v, 4096.0);
+    let c = light.celestial_dir.normalize_or(Vec3::Y);
+    sky[5] = Vec4::new(q(c.x), q(c.y), q(c.z), 0.0);
+    for handle in wrath.materials() {
+        wrathplus_assets::write_gated(
+            &mut materials,
+            handle,
+            |m| m.extension.path.y > 0.5 && m.extension.path.w > 0.5 && m.extension.sky != sky,
+            |m| m.extension.sky = sky,
+        );
     }
 }
 

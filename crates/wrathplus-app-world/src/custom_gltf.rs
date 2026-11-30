@@ -624,9 +624,11 @@ pub(crate) fn make_unlit(
     glow_params: Res<glow::GlowParams>,
     mut glow_set: ResMut<glow::GlowMaterials>,
     mat_names: Query<&bevy::gltf::GltfMaterialName>,
+    roots: Query<&SceneRoot>,
     assets: Res<AssetServer>,
 ) {
     let mut glow_meshes = Vec::new();
+    let mut glow_mask_hit = false;
     let gain = gains.get(ready.entity).map_or(1.0, |g| g.0);
     let lit = crate::tuning::WorldTuning::get(&tuning).model_light.lit && !lab_modern();
     let mut n = 0;
@@ -641,12 +643,12 @@ pub(crate) fn make_unlit(
                 lit_set.0.insert(h.0.id());
                 let mask = if glow_params.enabled && m.emissive_texture.is_none() { glow::mask_for(&h.0, &assets) } else { None };
                 let masked = mask.is_some();
+                glow_mask_hit |= masked;
                 if mask.is_some() {
                     m.emissive_texture = mask;
                 }
-                if glow_params.enabled
-                    && glow::register(&mut glow_set, h.0.id(), m, mat_names.get(e).ok().map(|n| n.0.as_str()), masked)
-                {
+                let mname = mat_names.get(e).ok().map(|n| n.0.as_str());
+                if glow_params.enabled && glow::register(&mut glow_set, h.0.id(), m, mname, masked) {
                     glow_meshes.push(e);
                 }
                 if let Some(img) = m
@@ -669,6 +671,12 @@ pub(crate) fn make_unlit(
         }
     }
     if !glow_meshes.is_empty() {
+        info!(
+            "glow: {} {} meshes, {}",
+            roots.get(ready.entity).ok().and_then(|r| r.0.path()).map_or_else(|| format!("{:?}", ready.entity), |p| p.to_string()),
+            glow_meshes.len(),
+            if glow_mask_hit { "mask" } else { "name" }
+        );
         commands.entity(ready.entity).insert(glow::GlowBuilding { meshes: glow_meshes, ..default() });
     }
     info!(

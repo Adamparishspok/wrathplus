@@ -248,6 +248,11 @@ fn build_light_data(
     // far band as hazy relief instead of the flat fog slab. Off, the lane stays 0.
     if painted.is_some_and(|p| p.enabled) {
         rows[20][2] = 1.0;
+        // Row 20 `.w`: the painted dusk rim/warm tint (terrain + M2 shaders). `WOW_RIM=0` kills it.
+        static RIM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *RIM.get_or_init(|| std::env::var("WOW_RIM").as_deref() != Ok("0")) {
+            rows[20][3] = 1.0;
+        }
     }
     let mut pts: Vec<(f32, Vec3, f32, [f32; 3])> = lights_q
         .iter()

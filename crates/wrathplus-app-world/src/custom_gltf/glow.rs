@@ -3,7 +3,7 @@
 //! Art convention (no code needed): a material whose name contains `glow` or `window_lit` (any case)
 //! is emissive warm gold ([`GOLD`]). A material with a real glTF emissive factor or emissive map is
 //! honoured too, with the same time-of-day scaling. Scale = `day_floor + (1 - day_floor) * night`,
-//! where `night` follows the visible sun's elevation (full below -4 deg, zero above 18 deg).
+//! where `night` follows the visible sun's elevation (full at or below 5 deg, ~0.7 at 15 deg, zero above 34 deg).
 //! Each scene with lit materials gets at most one point light (not per window), only within
 //! [`CULL`] yd of the camera, and at most [`MAX_LIGHTS`] in the world; the lake's reflections
 //! pick it up for gold streaks.
@@ -24,13 +24,13 @@ use bevy::prelude::*;
 use wrathplus_world::lighting::WowLighting;
 use wrathplus_world::view::WorldCamera;
 
-pub(super) const GOLD: [f32; 3] = [1.0, 0.72, 0.35];
+pub(super) const GOLD: [f32; 3] = [1.0, 0.55, 0.22]; // ~2200 K lantern amber
 const CULL: f32 = 70.0;
 const MAX_LIGHTS: usize = 8;
 const LIGHT_RANGE: f32 = 14.0;
 /// Visible-sun elevation (degrees) where the glow is full / gone.
-const FULL_AT: f32 = -4.0;
-const GONE_AT: f32 = 18.0;
+const FULL_AT: f32 = 5.0;
+const GONE_AT: f32 = 34.0; // smoothstep: ~0.7 at 15 deg (painting's lit windows at sunset)
 
 #[derive(Resource, Clone, Copy, Debug)]
 pub(crate) struct GlowParams {
@@ -84,8 +84,10 @@ pub(super) fn glow_scale(night: f32, day_floor: f32) -> f32 {
 
 /// The painted-window mask beside a `custom://` glb for this material handle, if the file exists.
 pub(super) fn mask_for(h: &Handle<StandardMaterial>, assets: &AssetServer) -> Option<Handle<Image>> {
-    let path = h.path()?;
-    if path.source().to_string() != "custom" {
+    let path = h.path();
+    debug!("glow: mask_for path {path:?}");
+    let path = path?;
+    if !path.source().to_string().contains("custom") {
         return None;
     }
     let n: String = path.label()?.strip_prefix("Material")?.chars().take_while(char::is_ascii_digit).collect();
@@ -123,6 +125,7 @@ pub(super) fn register(
         [1.0, 1.0, 1.0] // emissive map with a zero factor: the map is the colour
     };
     set.base.insert(id, base);
+    set.last = f32::NAN; // force tend_glow to paint late-streamed materials even when the sun is steady
     m.emissive = LinearRgba::new(0.0, 0.0, 0.0, 0.0);
     true
 }
@@ -148,7 +151,7 @@ pub(super) fn tend_glow(
     let Some(l) = lighting else { return };
     let night = night_factor(l.celestial_dir.y);
     let k = glow_scale(night, params.day_floor) * params.strength;
-    if (k - set.last).abs() > 0.004 {
+    if set.last.is_nan() || (k - set.last).abs() > 0.004 {
         set.last = k;
         for (id, base) in &set.base {
             if let Some(m) = materials.get_mut(*id) {
@@ -225,7 +228,8 @@ mod tests {
     fn dark_at_noon_lit_at_dusk_and_night() {
         let y = |deg: f32| deg.to_radians().sin();
         assert_eq!(night_factor(y(60.0)), 0.0);
-        assert!(night_factor(y(5.0)) > 0.3 && night_factor(y(5.0)) < 0.9);
+        assert_eq!(night_factor(y(5.0)), 1.0);
+        assert!((night_factor(y(15.0)) - 0.7).abs() < 0.05);
         assert_eq!(night_factor(y(-20.0)), 1.0);
         assert!((glow_scale(0.0, 0.06) - 0.06).abs() < 1e-6);
         assert_eq!(glow_scale(1.0, 0.06), 1.0);

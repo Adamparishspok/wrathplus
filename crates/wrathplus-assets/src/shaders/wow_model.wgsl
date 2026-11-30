@@ -954,6 +954,18 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         let unlit_sum = unlit_c * inst_tint + highlight;
         unlit_rgb = unlit_tex * clamp(unlit_sum, vec3<f32>(0.0), vec3<f32>(1.0));
     }
+    // Painted dusk (row 20.z lane, 20.w = WOW_RIM switch), exterior M2s only: a low sun warms the
+    // lit result and backlights silhouettes seen toward the sun (additive, <=0.35).
+    if (wow_light.point_count.z > 0.5 && wow_light.point_count.w > 0.5 && !is_wmo && !is_interior) {
+        let sun_low = 1.0 - smoothstep(0.342, 0.707, L.y); // full below 20 deg, gone by 45
+        let sd = wow_light.light_diffuse.rgb;
+        let warm = sd / max(max(sd.r, max(sd.g, sd.b)), 1e-3);
+        lit_rgb *= mix(vec3<f32>(1.0), warm, 0.3 * sun_low * clamp(dot(n_lit, L) + 0.3, 0.0, 1.0));
+        let vdir = normalize(view.world_position.xyz - in.world_position.xyz); // to-eye
+        let lh = normalize(vec3<f32>(L.x, 0.0, L.z) + vec3<f32>(1e-5, 0.0, 0.0));
+        let toward = max(dot(-vdir, lh), 0.0);
+        lit_rgb += sd * (0.35 * pow(1.0 - max(dot(n_lit, vdir), 0.0), 3.0) * toward * sun_low * sun_visibility);
+    }
     var rgb = select(lit_rgb, unlit_rgb, is_emissive) + stage_add;
     if (is_wmo && m.wmo_unified.w > 0.5) {
         rgb = base.rgb * in.unified_light;

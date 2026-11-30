@@ -41,6 +41,9 @@ struct LiquidParams {
     // y = frame count; z = scroll flag (WMO magma/slime only, liquid nibbles 6/7); w = clock
     // enable (0 on a deterministic run).
     anim: vec4<f32>,
+    // The painted lake's sky: 0..4 the Light.dbc SkyColor stops (zenith first), 5.xyz the visible
+    // sun, camera to sun (`surface::sync_painted_sky`); zero until synced.
+    sky: array<vec4<f32>, 6>,
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> w: LiquidParams;
 
@@ -363,6 +366,33 @@ fn scene_at(uv: vec2<f32>) -> vec3<f32> {
     return frame_to_gamma(textureSampleLevel(view_transmission_texture, view_transmission_sampler, uv, 0.0).rgb);
 }
 
+// The dome's colour along `dir`, after `sky.wgsl::painted_sky` (gradient from the SkyColor stops,
+// a gold glow around the sun, the golden-hour warm band on the sun's side), without clouds or
+// stars. `fallback` until the stops arrive.
+fn lake_sky(dir: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    if (dot(w.sky[5].xyz, w.sky[5].xyz) < 0.5) {
+        return fallback;
+    }
+    let sun = normalize(w.sky[5].xyz);
+    let h = max(dir.y, 0.0);
+    let hor = mix(w.sky[4].rgb, w.sky[3].rgb, 0.35);
+    var col = mix(hor, w.sky[2].rgb, 1.0 - exp(-h * 7.0));
+    col = mix(col, mix(w.sky[1].rgb, w.sky[0].rgb, 0.6), smoothstep(0.12, 0.65, h));
+    col = mix(col, w.sky[0].rgb, smoothstep(0.55, 1.0, h));
+    let fwd = max(dot(dir, sun), 0.0);
+    let mie = pow(fwd, 6.0) * 0.30 + pow(fwd, 40.0) * 0.35;
+    col = mix(col, vec3<f32>(1.0, 0.80, 0.50), clamp(mie, 0.0, 0.85) * smoothstep(-0.12, 0.02, sun.y));
+    let golden = (1.0 - smoothstep(0.05, 0.40, sun.y)) * smoothstep(-0.25, -0.02, sun.y);
+    let side = dot(normalize(sun.xz + vec2<f32>(1e-5, 0.0)), normalize(dir.xz + vec2<f32>(1e-5, 0.0))) * 0.5 + 0.5;
+    let warm = mix(vec3<f32>(0.62, 0.62, 0.72), vec3<f32>(1.0, 0.64, 0.30), pow(side, 1.6));
+    return mix(col, warm, exp(-h * 4.5) * golden * (0.25 + 0.45 * pow(side, 3.0)));
+}
+
+// Lamp light as a ~2200 K amber of the same brightness.
+fn amber(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(1.0, 0.58, 0.22) * dot(c, vec3<f32>(0.30, 0.55, 0.15)) * 1.5;
+}
+
 // ── The painted lake (`path.w` = 1, our own packs' water) ────────────────────────────────────
 //
 // The launcher painting's lake: deep teal, near-mirror, reflecting the dusk sky and the dark
@@ -375,7 +405,9 @@ fn scene_at(uv: vec2<f32>) -> vec3<f32> {
 //               run along the ray (never nearer than 1.5x the water's own distance, so it stays
 //               above the horizon) stands in for a depth march. The sky draws after the world
 //               (`sky_order`), so the copy is the black clear colour there; those pixels, and rays
-//               leaving the frame, take an analytic dusk sky (orange toward the sun, lilac away).
+//               leaving the frame, take the dome's own gradient (`lake_sky`, off the synced
+//               SkyColor stops and sun).
+//   sun path    a gold glitter column under the sun, toward the camera; lamp streaks are amber.
 //   blend       the shader composites over the copy itself (`mix(behind, water, alpha)`), since
 //               the transmissive phase does not alpha-blend.
 // The ripple normal fades toward flat with distance: at grazing angles the raw normal map turned
@@ -409,7 +441,7 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
     let fog = wow_light.fog_color.rgb;
     let sky_far = fog * vec3<f32>(0.80, 0.80, 0.95);
     let sky_sun = clamp(fog * vec3<f32>(1.45, 0.90, 0.60) + vec3<f32>(0.10, 0.03, 0.0), vec3<f32>(0.0), vec3<f32>(1.0));
-    let sky = mix(sky_far, sky_sun, sunward * 0.8);
+    let sky = lake_sky(r, mix(sky_far, sky_sun, sunward * 0.8));
 
     // Screen-space reflection: project a point along the reflected ray into the opaque copy.
     let run = max(80.0, 1.5 * gd);
@@ -418,7 +450,10 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
     let vp_uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     let dims = vec2<f32>(textureDimensions(view_transmission_texture));
     let suv = (view.viewport.xy + vp_uv * view.viewport.zw) / dims;
-    let refl_scene = scene_at(clamp(suv, vec2<f32>(0.0), vec2<f32>(1.0)));
+    var refl_scene = scene_at(clamp(suv, vec2<f32>(0.0), vec2<f32>(1.0)));
+    // Lit glass (lanterns, windows) mirrors as warm gold, not white.
+    let lum = dot(refl_scene, vec3<f32>(0.30, 0.55, 0.15));
+    refl_scene = mix(refl_scene, min(amber(refl_scene) * 1.2, vec3<f32>(1.0)), smoothstep(0.55, 0.9, lum));
     // shortcut: the sky is the near-black clear colour in the copy; a true-black world pixel would
     // read as sky. A depth prepass would tell them apart, if the camera ever gains one.
     let scene_w = smoothstep(0.001, 0.006, max(refl_scene.r, max(refl_scene.g, refl_scene.b)))
@@ -426,11 +461,11 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
         * smoothstep(0.0, 0.02, suv.x) * smoothstep(1.0, 0.98, suv.x);
     // The mirror is a little greener than the world above it (the painting's teal lake), and hazed
     // toward the fog: the lab's mist layers draw after the copy, so they are not in it.
-    let refl = mix(mix(sky, refl_scene, scene_w), fog, 0.18) * vec3<f32>(0.90, 0.98, 1.0);
+    let refl = mix(mix(sky, refl_scene, scene_w), fog, 0.15) * vec3<f32>(0.95, 1.0, 1.0);
 
     // Body: dark teal by depth.
     let k = 1.0 - exp(-d / 1.3);
-    let body = mix(vec3<f32>(0.08, 0.24, 0.25), vec3<f32>(0.035, 0.11, 0.12), k) * lit;
+    let body = mix(vec3<f32>(0.07, 0.25, 0.27), vec3<f32>(0.03, 0.12, 0.14), k) * lit;
     let fres = clamp(0.40 + 0.60 * pow(1.0 - ndv, 4.0), 0.0, 0.95);
     var rgb = mix(body, refl, fres);
 
@@ -440,10 +475,22 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
     let sun_up = smoothstep(0.0, 0.2, to_light.y);
     let warm = mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.6) * vec3<f32>(1.0, 0.80, 0.52);
     rgb += warm * (pow(nh, 120.0) * 0.30 + pow(nh, 18.0) * 0.06) * sun_up;
+    // Sun glitter path: a soft gold column on the water under the sun, toward the camera, broken
+    // into sparkles by the raw (unflattened) chop. Painterly, not physical: a near-mirror would
+    // only show the sun's disc.
+    let sun_dir = select(to_light, normalize(w.sky[5].xyz), dot(w.sky[5].xyz, w.sky[5].xyz) > 0.5);
+    let az = max(dot(normalize(-v.xz + vec2<f32>(1e-5, 0.0)), normalize(sun_dir.xz + vec2<f32>(1e-5, 0.0))), 0.0);
+    let column = pow(az, 90.0) * smoothstep(-0.05, 0.10, sun_dir.y);
+    let chop = (m2.xy - 0.5) * 1.1;
+    let ng = normalize(vec3<f32>(chop.x, 1.0, chop.y));
+    let glit = pow(max(dot(ng, normalize(sun_dir + v)), 0.0), 60.0);
+    let gold = lake_sky(normalize(sun_dir * vec3<f32>(1.0, 0.25, 1.0)), vec3<f32>(1.0, 0.62, 0.32)) * vec3<f32>(1.0, 0.85, 0.65);
+    rgb = mix(rgb, gold, column * 0.45);
+    rgb += vec3<f32>(1.0, 0.78, 0.45) * glit * column * 1.2;
 
     // Lamp and window streaks: each point light mirrored below the surface, matched against the
     // view ray. Streak length is fixed in yards: d(ground) = gd^2 / h * d(e.y), so sigma_y =
-    // L * h / gd^2 (L = 16 yd either side); width ~0.6 yd with a slow wobble.
+    // L * h / gd^2 (L = 28 yd either side); width ~0.6 yd with a slow wobble, amber (~2200 K).
     let e = -v;
     let cam_h = max(cam.y - world_pos.y, 0.5);
     let count = min(u32(wow_light.point_count.x), 24u);
@@ -459,13 +506,13 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
         let dl = to_l / dist;
         let right = normalize(cross(dl, vec3<f32>(0.0, 1.0, 0.0)));
         let q = e - dl;
-        let sy = clamp(16.0 * cam_h / (gd * gd), 0.008, 0.12);
+        let sy = clamp(28.0 * cam_h / (gd * gd), 0.01, 0.2);
         let sx = clamp(0.6 / dist, 0.002, 0.03);
         let axp = dot(q, right) + s_fine.x * 0.05 + 0.25 * sx * sin(t * 1.7 + world_pos.z * 0.9);
         let ayp = q.y + s_big.y * 0.03;
         var streak = exp(-0.5 * axp * axp / (sx * sx)) * exp(-0.5 * ayp * ayp / (sy * sy));
         streak = streak * (0.80 + 0.20 * sin(gd * 0.8 - t * 1.4 + f32(i)));
-        glow += wow_light.points[2u * i + 1u].rgb * vec3<f32>(1.0, 0.78, 0.45) * streak;
+        glow += amber(wow_light.points[2u * i + 1u].rgb) * streak;
     }
     rgb += min(glow, vec3<f32>(1.5)) * 0.9;
 

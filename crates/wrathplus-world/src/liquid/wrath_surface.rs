@@ -115,6 +115,13 @@ pub(crate) struct WrathLiquidAssets {
     warned: Mutex<HashSet<u32>>,
 }
 
+impl WrathLiquidAssets {
+    /// Every lane's material (shared handles repeat).
+    pub(super) fn materials(&self) -> impl Iterator<Item = &Handle<LiquidMaterial>> {
+        self.lanes.values().map(|l| &l.material)
+    }
+}
+
 /// Build every catalog row's lane, one frame array and material per (pattern, arm).
 pub(super) fn build_wrath_lanes(
     catalogs: &LiquidCatalogs,

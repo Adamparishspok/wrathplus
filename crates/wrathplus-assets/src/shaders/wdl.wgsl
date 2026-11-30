@@ -137,8 +137,9 @@ fn fragment(in: WdlVsOut) -> WdlFsOut {
         let far = smoothstep(fc * 0.9, fc * 4.0, eye_z);
         surf *= mix(vec3<f32>(0.80, 0.90, 1.08), vec3<f32>(1.0), far);
         // Hazed hard even at the near edge: past the far clip the hull is a backdrop silhouette, and a
-        // dark forest band reads as a black slab against the dusk sky (hero shot F0). Pale toward the fog.
-        rgb = mix(surf, w.fog_color.xyz, mix(0.62, 0.92, far));
+        // dark forest band reads as a black slab against the dusk sky (hero shot F0). 0.90 at the near edge matches
+        // the detailed terrain at the far clip (scene fog ~0.94 there), so no hard seam where the two meet (W2).
+        rgb = mix(surf, w.fog_color.xyz, mix(0.90, 0.97, far));
         // Valley mist: dense at the hull's feet, gone 70 yd above the eye, broken into banks.
         let rise = p.y - view.world_position.y;
         let mist = (1.0 - smoothstep(-20.0, 70.0, rise)) * (0.55 + 0.45 * vnoise(p.xz / 260.0 + vec2<f32>(3.1, 7.7)));
