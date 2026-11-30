@@ -106,6 +106,9 @@ pub struct EmitterSpec {
     pub follow: bool,
     /// Above 0, draw a velocity streak this many seconds long instead of a quad (wind lines).
     pub streak: f32,
+    /// Flipbook atlas `[rows, cols]` (powers of two): the cells play in order over the particle's life,
+    /// birth to `mid` in segment A, `mid` to death in B (flames, impact bursts).
+    pub tiles: [u16; 2],
 }
 
 impl Default for EmitterSpec {
@@ -133,11 +136,19 @@ impl Default for EmitterSpec {
             up: false,
             follow: false,
             streak: 0.0,
+            tiles: [1, 1],
         }
     }
 }
 
 impl EmitterSpec {
+    /// The flipbook's two segment ramps: cells `0..k` up to `mid`, `k..n` after it.
+    fn cells(&self) -> [CellRamp; 2] {
+        let n = (self.tiles[0].max(1) * self.tiles[1].max(1)).max(1);
+        let k = ((f32::from(n) * self.mid).round() as u16).clamp(1, n);
+        [CellRamp::new(0, k - 1), CellRamp::new(k.min(n - 1), n - 1)]
+    }
+
     /// The M2 emitter this spec stands for, every track constant.
     pub fn emitter_def(&self) -> ParticleEmitterDef {
         // M2 file flags: 0x10 model space, 0x100 sphere up, 0x1000 flat quad, 0x8000 burst.
@@ -161,8 +172,8 @@ impl EmitterSpec {
             geometry_model: None,
             recursion_model: None,
             texture: None,
-            tile_rows: 1,
-            tile_cols: 1,
+            tile_rows: self.tiles[0],
+            tile_cols: self.tiles[1],
             head_tail: u8::from(self.streak > 0.0),
             timing: EmitTiming::constant(self.rate),
             params: EmitParams::constant(ParamsNow {
@@ -195,8 +206,8 @@ impl EmitterSpec {
                 mid: self.mid,
                 color: self.colors,
                 scale: self.sizes,
-                head_cells: [CellRamp::new(0, 0); 2],
-                tail_cells: [CellRamp::new(0, 0); 2],
+                head_cells: self.cells(),
+                tail_cells: self.cells(),
                 repeat: [1.0; 2],
                 head_track: Vec::new(),
                 tail_track: Vec::new(),
@@ -609,6 +620,18 @@ pub fn spawn_own(commands: &mut Commands, root: Entity, fx: &OwnEffect, persiste
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flipbook_cells_split_at_mid() {
+        let e = EmitterSpec { tiles: [4, 4], mid: 0.5, ..Default::default() };
+        let d = e.emitter_def();
+        assert_eq!((d.tile_rows, d.tile_cols), (4, 4));
+        let ol = &d.over_life;
+        assert_eq!((ol.sample(0.0).head_cell, ol.sample(0.49).head_cell), (0, 7));
+        assert_eq!((ol.sample(0.51).head_cell, ol.sample(1.0).head_cell), (8, 15));
+        let one = EmitterSpec::default().emitter_def();
+        assert_eq!((one.over_life.sample(0.3).head_cell, one.over_life.sample(0.9).head_cell), (0, 0));
+    }
 
     #[test]
     fn vfx_paths_are_told_apart_from_models() {
