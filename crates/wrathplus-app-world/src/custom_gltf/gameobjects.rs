@@ -13,6 +13,10 @@ use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 use bevy::scene::SceneInstanceReady;
 
+/// A walk-through art file at or above this render scale (`@k`, a banner totem at 3.5) is still too big for
+/// the camera to sit inside: it gets a camera-only hull (the body passes, the boom stops).
+pub(super) const CAMERA_HULL_SCALE: f32 = 2.0;
+
 pub(super) const GO_DISPLAYS_ENV: &str = "WRATHPLUS_CUSTOM_GLTF_GO_DISPLAYS";
 
 /// One `GO_DISPLAYS_ENV` entry as (display, file, scale, solid).
@@ -90,8 +94,19 @@ pub(super) fn dress_gameobjects(
                 avian3d::prelude::ColliderConstructor::ConvexHullFromMesh,
             ))
             .observe(super::own_static_bodies);
+        } else if camera_hull(k) {
+            e.insert(avian3d::prelude::ColliderConstructorHierarchy::new(
+                avian3d::prelude::ColliderConstructor::ConvexHullFromMesh,
+            )
+            .with_default_layers(wrathplus_world::collision::camera_layers()))
+            .observe(super::own_static_bodies);
         }
     }
+}
+
+/// Whether a non-solid GameObject art of render scale `k` gets the camera-only hull.
+fn camera_hull(k: f32) -> bool {
+    k >= CAMERA_HULL_SCALE
 }
 
 /// Show a door's glTF only while it is closed: a static glTF cannot swing open as a door M2 does,
@@ -169,9 +184,15 @@ fn mark_pick_parts(
 
 #[cfg(test)]
 mod tests {
-    use super::{art_shown, mark_pick_parts, parse_entry};
+    use super::{art_shown, camera_hull, mark_pick_parts, parse_entry};
     use bevy::prelude::*;
     use wrathplus_world::interact::{GoPickPart, PickBox};
+
+    #[test]
+    fn only_big_walk_through_art_gets_a_camera_hull() {
+        assert!(camera_hull(3.5)); // banner totem
+        assert!(!camera_hull(1.0) && !camera_hull(0.5)); // lamps, brambles, rails
+    }
 
     /// The glTF's meshes, however deep, become pick parts of the GameObject; its bare nodes do not.
     /// The hover pick then walks a hit up `ChildOf` to the object (`target::hover_go_tests`).

@@ -48,7 +48,7 @@ pub(crate) fn walk_layers() -> CollisionLayers {
 }
 
 /// `CollisionLayers` for a WMO's camera/LOS collider, which the body query never hits.
-pub(crate) fn camera_layers() -> CollisionLayers {
+pub fn camera_layers() -> CollisionLayers {
     CollisionLayers::new(CollisionLayer::Camera, LayerMask::ALL)
 }
 
