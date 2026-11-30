@@ -27,12 +27,14 @@ Walking (`AgentMoveTo`, and the goal runner's travel) needs a navmesh. With `WOW
 pointing at an `mmaps` folder made from your own game files (Manager, **Server** page: **Prepare
 server data**, then **Make navigation meshes**; or `wrathplus-manager --make-navmesh`) the client
 routes locally. Without one it asks the realm, when the realm runs `mod-agent-nav` (the open beta
-does); `status` says which is in use.
+does); `client_status` says which is in use.
 
 On the public beta realm, see [Play on the WrathPlus open beta](../../docs/BETA.md#the-example-agent).
 
-- **The planner** has exactly the six tools of the client's MCP server (`../mcp`): `lua`,
-  `screenshot`, `events`, `status`, `modules`, `save_module`. It has no files, shell or web.
+- **The planner** has eight of the tools of the client's MCP server (`../mcp`): `run_snippet`,
+  `take_screenshot`, `read_events`, `client_status`, `list_files`, `read_file`, `write_file` and
+  `edit_file` (its files being its Lua modules in the client). It has no shell or web, and no
+  other files.
   Its system prompt (`src/prompt.ts`) steers it to put anything routine or fast into its own Lua
   modules built on `wp.engine` and `wp.values`, which run every frame in the client, and to keep
   its own calls for decisions and fixes.
@@ -96,9 +98,29 @@ On the public beta realm, see [Play on the WrathPlus open beta](../../docs/BETA.
   A built-in that keeps ending as a no-op (a quest giver visit that changes nothing) is named
   with the agent's own loaded modules as the first suspects, and a MEMORY.md line that says an
   area is exhausted or unreachable is set against the live goal facts that say otherwise.
-  Scores go to `<notes>/reflections.jsonl`. Every `save_module` is kept as a version in
+  Scores go to `<notes>/reflections.jsonl`. Every `write_file` and `edit_file` is kept as a version in
   `<notes>/modules/<name>/` with `changelog.jsonl` (`src/modules.ts`); `module_versions`,
   `note_change` and `rollback_module` are its tools.
+- **Rules it sets itself** (`src/notes.ts`, `agents/mcp/src/rules.ts`): a limit the planner puts
+  on its own play (a road it will not take, a zone it skips, a fact it overrides to hold the
+  runner back) is recorded with `rule_set` (what, why, what carries it out, and `since`: when it
+  was first made, for a rule recorded later) in `<notes>/rules.json`, or as a
+  `-- rule: what | why: reason | set: YYYY-MM-DD HH:MM` line in the header of the module that
+  enforces it. Every reflection lists each rule with what has happened since it was made (XP,
+  quests, deaths, new places; from the MCP server's scorecard samples, else the reflection
+  windows). Without `since` the cost counts from the record and the line says "since recorded";
+  at a stall the review asks the planner to re-record an older rule with `since`. When XP has been flat for three reviews in a row, or no quest handed in
+  for four hours (`WRATHPLUS_AGENT_STALL_XP_REVIEWS`, `WRATHPLUS_AGENT_STALL_QUEST_HOURS`; `0`
+  turns one off), the review says so and asks for a decision. A concrete change is the expected
+  answer, which may be to revise (`rule_set` with `replaces`) or drop (`rule_drop`) one of its
+  rules; keeping things as they are is the exception and takes an argument (`rule_keep` with
+  `because` and `drop_if`, what would make it drop the rule). A revision is the same rule: its cost
+  counts from the first rule of its `replaces` chain, and every keep along the chain is kept
+  (`keeps` in rules.json). At a stall, each rule kept or rewritten at two or more reviews since the
+  stall began is shown with how often, the planner's last reasons and its last `drop_if`, and the
+  planner is asked for the strongest case for dropping it before it decides; its last MEMORY.md
+  `keep:` line is quoted back. It never suggests which change, and nothing removes, expires or
+  refuses a rule or a keep: the planner decides.
 
 ## Run it
 

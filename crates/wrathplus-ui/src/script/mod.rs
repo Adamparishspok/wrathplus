@@ -48,6 +48,7 @@ mod wrath_friends_frame;
 mod wrath_guild_bank;
 mod wrath_macro_icons;
 mod wrath_override_bindings;
+mod wrath_player_names;
 mod wrath_session;
 mod wrath_static_popup;
 mod wrath_unit_casts;
@@ -79,6 +80,7 @@ pub use wrath_friends_frame::{
 };
 pub use wrath_guild_bank::{WrathGuildBankItemLog, WrathGuildBankMoneyLog, WrathGuildBankSlot};
 pub use wrath_petition_vendor::{WrathPetitionItem, WrathPetitionVendorRequest};
+pub use wrath_player_names::PlayerNameInfo;
 pub use wrath_quest_poi::{blob::QuestBlobDraw, WrathQuestPoi, WrathQuestPoiBlob};
 pub use wrath_static_popup::{WrathInstanceLock, WrathPopupRequest, WrathPopupState};
 pub use wrath_titles::WrathCharTitle;
@@ -223,11 +225,14 @@ mod wrath_input_sides;
 mod wrath_macro_api;
 mod wrath_modifiers;
 pub use wrath_input_sides::ModifierKeys;
-pub use wrath_macro_api::{ExplicitMacroBind, RunningMacro};
+pub use wrath_macro_api::RunningMacro;
+mod wrath_macro_reader;
+pub use wrath_macro_reader::{MacroCommand, MacroRecord};
 mod wrath_worldmap;
 pub use tooltip_links::{GlyphLinkCatalog, QuestLinkView, TalentLinkView};
 pub use wrath_achievements::{
-    WrathAchievement, WrathAchievementCategory, WrathAchievementCriterion, WrathAchievementMetadata,
+    WrathAchievement, WrathAchievementCategory, WrathAchievementCriterion,
+    WrathAchievementMetadata, WrathAchievementTable,
 };
 mod wrath_calendar;
 mod wrath_char_state;
@@ -237,6 +242,7 @@ mod wrath_gm_survey;
 mod wrath_inspect_talents;
 mod wrath_macro_options;
 mod wrath_modified_click;
+mod wrath_port_gates;
 mod wrath_quest_queries;
 mod wrath_quests_completed;
 mod wrath_ready_check;
@@ -244,12 +250,15 @@ mod wrath_saved_instances;
 mod wrath_state_queries;
 pub use wrath_char_state::{power_regen as wrath_power_regen, WrathCharState, WrathUnitExtra};
 mod wrath_tutorial;
-pub use wrath_inspect_talents::{WrathInspectGroup, WrathInspectTalents};
+pub use wrath_inspect_talents::{WrathInspectGroup, WrathInspectTalents, WrathTalentGroups};
 mod wrath_server_time;
 mod wrath_talent_preview;
-pub use wrath_currency::{WrathCurrencyEntry, WrathCurrencySnapshot};
+pub use wrath_currency::{WrathCurrencyCategory, WrathCurrencyEntry, WrathCurrencySnapshot};
 pub use wrath_tutorial::WrathTutorialRequest;
+mod wrath_achievement_format;
+mod wrath_achievement_listing;
 mod wrath_achievement_progress;
+mod wrath_achievement_tracked;
 mod wrath_item_count;
 mod wrath_item_lookups;
 mod wrath_item_services;
@@ -259,7 +268,9 @@ mod wrath_items;
 mod wrath_sockets;
 mod wrath_spell_range;
 mod wrath_spell_use;
-pub use wrath_achievement_progress::{WrathAchievementProgress, WrathAchievementRequest};
+pub use wrath_achievement_progress::{
+    WrathAchievementProgress, WrathAchievementRequest, WrathCriteriaProgress,
+};
 pub use wrath_equipment::{
     EquipmentSetRequest, EquipmentSetView, EQUIPMENT_SET_IGNORED_SLOT, EQUIPMENT_SET_SLOTS,
 };
@@ -333,7 +344,7 @@ pub use battlefield_score::{
 pub use bind_confirm::PendingEquipAnswer;
 pub use calls::{NearestMode, ScriptCall};
 pub use camera_view::{CameraViewRequest, CAMERA_VIEW_COUNT};
-pub use channel::{ChannelCommand, ZoneChannelRow};
+pub use channel::{ChannelCommand, JoinedChannel, ZoneChannelRow};
 pub use char_stats::{
     weapon_subclass_skill, BankBagSlots, InvSlotView, InventorySlots, UnitCombatStats,
     BANK_BAG_SLOT_COUNT, INVENTORY_SLOT_COUNT, SKILL_DEFENSE, SKILL_UNARMED,
@@ -342,7 +353,8 @@ pub use chat_misc::EmoteRequest;
 pub use chat_send::ChatSend;
 pub use chat_types::ChatTypeColor;
 pub use chat_window::{
-    message_group_index, ChatWindowLook, COMBAT_LOG_GROUPS_START, MESSAGE_GROUPS,
+    message_group_index, ChatWindowGeometry, ChatWindowLook, COMBAT_LOG_GROUPS_START,
+    MESSAGE_GROUPS,
 };
 pub use container::{
     BagAutoStore, ContainerMove, ContainerSlot, ContainerState, EnchantView, PendingWrap,
@@ -400,7 +412,7 @@ pub use loot_roll::wrath::{
 };
 pub use loot_roll::{LootRollEntry, LootRollsState};
 pub use macros::{
-    macro_action_id, macro_action_word, MacroBinding, MacroState, MacroView, CHARACTER_MACRO_BASE,
+    macro_action_id, macro_action_word, MacroState, MacroView, CHARACTER_MACRO_BASE,
     MAX_ACCOUNT_MACROS, MAX_CHARACTER_MACROS, MAX_MACRO_BODY, MAX_MACRO_NAME,
 };
 pub use mail::wrath::{
@@ -463,8 +475,8 @@ pub use unit::{
 pub use weapon_enchant::WeaponEnchant;
 pub use who_sort::{WhoSortChain, WhoSortKey};
 pub use worldmap::{
-    DungeonFloorView, MapSelection, WorldMapAreaView, WorldMapContinentView, WorldMapLandmarkView,
-    WorldMapOverlayView, WorldMapState, WorldMapZoneView,
+    DungeonFloorView, MapPos, MapSelection, WorldMapAreaView, WorldMapContinentView,
+    WorldMapLandmarkView, WorldMapOverlayView, WorldMapState, WorldMapZoneView,
 };
 pub use worldstate::WorldStateUiView;
 pub use worn_display::WornDisplay;
@@ -831,6 +843,7 @@ impl UiScript {
             wrath_unit_casts::install(&lua)?;
             wrath_combat_log::install(&lua)?;
             wrath_chat_verbs::install(&lua)?;
+            wrath_player_names::install(&lua)?;
             wrath_inspect_talents::install(&lua)?;
             wrath_talent_preview::install(&lua)?;
             wrath_static_popup::install(&lua)?;

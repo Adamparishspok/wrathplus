@@ -750,8 +750,11 @@ fn sync_model_light(
     mut own: Query<(Entity, &mut DirectionalLight, &mut Transform), With<ModelSun>>,
     mut last: Local<Option<bool>>,
     inside: Res<CustomIndoors>,
+    map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
 ) {
     let t = crate::tuning::WorldTuning::get(&tuning).model_light;
+    // Our dungeon interiors (crypt 901, spire 902) take their own Light row's ambient (dark, cool), not the village's warm fixed one.
+    let warm_indoors = inside.0 && !map.is_some_and(|m| matches!(m.0, 901 | 902));
     if *last != Some(t.lit) {
         *last = Some(t.lit);
         for id in &set.0 {
@@ -766,11 +769,8 @@ fn sync_model_light(
             commands.entity(e).despawn();
         }
         if !t.lit {
-    map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
             for mut sun in &mut shadow_suns {
                 if sun.shadows_enabled {
-    // Our dungeon interiors (crypt 901, spire 902) take their own Light row's ambient (dark, cool), not the village's warm fixed one.
-    let warm_indoors = inside.0 && !map.is_some_and(|m| matches!(m.0, 901 | 902));
                     sun.illuminance = 0.0;
                 }
             }

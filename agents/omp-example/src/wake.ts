@@ -1,6 +1,8 @@
 // What wakes the planner, and the message it wakes to. The launcher long-polls the client's event
 // stream for these names only; everything else (combat, loot, walks) is the Lua controller's
-// business, which the planner reads itself with the `events` tool when it wants to.
+// business, which the planner reads itself with the `read_events` tool when it wants to.
+
+import type { Review } from "./rules.ts";
 
 export interface GameEvent {
   seq: number;
@@ -31,6 +33,8 @@ export const WAKE_EVENTS = [
   "AGENT_GOAL_BLOCKED",
   "AGENT_GOAL_DONE",
   "AGENT_HOLD_EXPIRED",
+  // What the character passes (wp.notice): notable, but batched (notice.ts), never one wake each.
+  "AGENT_NOTICED",
   // Counted for the check-ins' evidence, never waking the planner by themselves:
   "AGENT_ACTION_FAILED",
   "AGENT_PULL_REFUSED",
@@ -50,7 +54,7 @@ const URGENT = new Set([
   "TRADE_SHOW",
   "DUEL_REQUESTED",
 ]);
-const NOTABLE = new Set(["PLAYER_LEVEL_UP", "AGENT_GOAL_BLOCKED", "AGENT_GOAL_DONE", "AGENT_HOLD_EXPIRED"]);
+const NOTABLE = new Set(["PLAYER_LEVEL_UP", "AGENT_GOAL_BLOCKED", "AGENT_GOAL_DONE", "AGENT_HOLD_EXPIRED", "AGENT_NOTICED"]);
 const NEARBY = new Set(["CHAT_MSG_SAY", "CHAT_MSG_YELL", "CHAT_MSG_EMOTE", "CHAT_MSG_TEXT_EMOTE"]);
 
 const str = (v: unknown): string => (v === undefined || v === null ? "" : String(v));
@@ -112,6 +116,8 @@ export function describe(e: GameEvent): string {
     case "AGENT_HOLD_EXPIRED":
       if (a[2]) return `Your hold "${str(a[0])}" ended with its walk (${str(a[2])}) after ${str(a[1])} s: hold again or Goals.release().`;
       return `Your hold "${str(a[0])}" ran out after ${str(a[1])} s: hold again or Goals.release().`;
+    case "AGENT_NOTICED":
+      return `Noticed ${str(a[0])} ${str(a[1])}${a[3] === null || a[3] === undefined ? "" : ` ${Math.round(Number(a[3]))} yd`}${a[6] ? ` (${str(a[6])})` : ""}.`;
     case "AGENT_ACTION_FAILED":
       return `Goal action ${str(a[1])} (goal ${str(a[0])}) failed: ${clip(str(a[2]), 200)}`;
     case "AGENT_COMBAT_DONE":
@@ -134,6 +140,11 @@ export class Inbox {
     if (same) same.count += 1;
     else this.#items.push({ urgency, line, count: 1 });
     return urgency;
+  }
+
+  /** A line that is no single event (a batch of notices), at an urgency. */
+  note(line: string, urgency: Urgency): void {
+    this.#items.push({ urgency, line, count: 1 });
   }
 
   get size(): number {
@@ -270,20 +281,34 @@ export class Repeats {
 
 export type WakeReason = "events" | "checkin" | "start" | "restart" | "reflect";
 
-/** The message the planner wakes to. */
-export function wakeMessage(reason: WakeReason, lines: string[], status: string, minutesQuiet?: number, evidence: string[] = []): string {
+/** The message the planner wakes to. A check-in or reflection also carries the review: the rules
+ *  the agent set itself with what each has cost, and when an objective has stalled, the decision
+ *  it asks for (`rules.ts`). */
+export function wakeMessage(
+  reason: WakeReason,
+  lines: string[],
+  status: string,
+  minutesQuiet?: number,
+  evidence: string[] = [],
+  review: Review = { rules: [] },
+): string {
   const head: Record<WakeReason, string> = {
     start: "A new session starts. Read your notes and skills, check status and the scorecard, then get your controller playing.",
     restart: "The launcher restarted and this session resumes. Check status and your controller, then carry on.",
     events: "Something happened in the game.",
-    checkin: `Check-in (every ${minutesQuiet ?? "few"} minutes): your turn to improve the controller. Take the most costly recurring failure in the evidence below, or the scorecard's weakest objective or need. Study it: Goals.log and Goals.list(), Rotation.stats, the module or built-in involved (lua_doc), recent events. Then write or change a module for it (propose_module when it changes how you play), or write in notes/journal.md why you are not changing anything and what you would need to. "No changes" without that note is not an answer. See the improve-the-controller skill.`,
+    checkin: `Check-in (every ${minutesQuiet ?? "few"} minutes): your turn to improve the controller. Take the most costly recurring failure in the evidence below, or the scorecard's weakest objective or need. Study it: Goals.log and Goals.list(), Rotation.stats, the module or built-in involved (read_lua_doc), recent events. Then write or change a module for it (propose_file when it changes how you play), or write in notes/journal.md why you are not changing anything and what you would need to. "No changes" without that note is not an answer. See the improve-the-controller skill.`,
     reflect:
       "Reflection is due. Dispatch the `reflector` agent with the task tool (a fresh context with the same game tools) and wait for its report; then act on it: proposals it made are queued with the judge, notes it wrote are in notes/. Keep your own turn short.",
   };
   const body = lines.length ? `\n\nEvents since your last turn:\n${lines.map((l) => `- ${l}`).join("\n")}` : "";
-  const seen =
-    reason === "checkin" || reason === "reflect"
-      ? `\n\nEvidence since the last check-in:\n${evidence.length ? evidence.map((l) => `- ${l}`).join("\n") : "- (nothing failed, and no fights ended)"}`
-      : "";
-  return `[launcher ${new Date().toISOString()}] ${head[reason]}\n${status}${body}${seen}`;
+  const reviewed = reason === "checkin" || reason === "reflect";
+  const seen = reviewed
+    ? `\n\nEvidence since the last check-in:\n${evidence.length ? evidence.map((l) => `- ${l}`).join("\n") : "- (nothing failed, and no fights ended)"}`
+    : "";
+  const rules = reviewed && review.rules.length ? `\n\n${RULES_HEAD}\n${review.rules.map((l) => `- ${l}`).join("\n")}${review.note ? `\n${review.note}` : ""}` : "";
+  const decision = reviewed && review.decision ? `\n\n${review.decision}` : "";
+  const pass = reason === "reflect" && (rules || decision) ? "\n\nGive the reflector the rules and any stall above in its task." : "";
+  return `[launcher ${new Date().toISOString()}] ${head[reason]}\n${status}${body}${seen}${rules}${decision}${pass}`;
 }
+
+export const RULES_HEAD = "Rules you set yourself, and what has happened since each was set:";

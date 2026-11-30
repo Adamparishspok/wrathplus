@@ -54,7 +54,7 @@ pub struct RaidMemberInfo {
 
 /// The party and raid roster snapshot the app pushes whole when it changes
 /// ([`UiScript::set_party`]); the default is ungrouped.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PartyState {
     /// The other party members in `party1`..`party4` order, empty when ungrouped. The player is
     /// never in it, as in `SMSG_GROUP_LIST`; in a raid it is our own subgroup's slice.
@@ -76,8 +76,7 @@ pub struct PartyState {
     /// `GetNumRaidMembers()` is its length.
     pub raid: Vec<RaidMemberInfo>,
     /// `GetLootMethod`'s method: `"freeforall"`, `"roundrobin"`, `"master"`, `"group"` or
-    /// `"needbeforegreed"`. Empty, the default, reads as `"freeforall"`, the reference's answer
-    /// before any group.
+    /// `"needbeforegreed"`; empty reads as `"group"`, 12340's boot value (`[0xacc6c8]` = 3).
     pub loot_method: String,
     /// The master looter as a party index (`0` the player, `1..=4` a `members` slot),
     /// `GetLootMethod`'s second return.
@@ -85,8 +84,25 @@ pub struct PartyState {
     /// The master looter's guid (`0xbd1970`), `0` for none: `GetLootMethod`'s third return finds
     /// it in [`Self::raid`] and `GetRaidRosterInfo`'s eleventh compares it.
     pub master_looter_guid: u64,
-    /// `GetLootThreshold`'s item quality, `2..=4` once grouped.
+    /// `GetLootThreshold`'s item quality, 2 to 6; 2 ungrouped (`[0xacc6cc]`, re-stored at
+    /// `0x52d8b7` when a group clears).
     pub loot_threshold: u32,
+}
+
+impl Default for PartyState {
+    fn default() -> Self {
+        PartyState {
+            members: Vec::new(),
+            leader_index: 0,
+            leader_guid: 0,
+            own_guid: 0,
+            raid: Vec::new(),
+            loot_method: "group".into(),
+            master_looter: None,
+            master_looter_guid: 0,
+            loot_threshold: 2,
+        }
+    }
 }
 
 /// Outbound party and raid intents, drained by the app ([`UiScript::take_party_requests`]) into
@@ -126,7 +142,7 @@ pub enum PartyRequest {
         /// takes no threshold argument.
         threshold: Option<u32>,
     },
-    /// `SetLootThreshold(n)`.
+    /// `SetLootThreshold(n)`, 2 to 6 ([`super::wrath_group_verbs`]).
     LootThreshold(u32),
     /// `SetRaidTarget(unit, index)`: icon 1 to 8, or 0 to clear; the app resolves the token to a
     /// guid for `MSG_RAID_TARGET_UPDATE`.
@@ -142,8 +158,12 @@ pub enum PartyRequest {
     SwapSubgroup { index: u32, other: u32 },
     /// `PromoteByName(name)` (`CMSG_GROUP_SET_LEADER`, whose guid the app resolves).
     PromoteName(String),
-    /// `PromoteToAssistant(name)` / `DemoteAssistant(name)` (`CMSG_GROUP_ASSISTANT_LEADER`).
-    AssistantLeader { name: String, grant: bool },
+    /// Build 12340's `PromoteToLeader(unitOrName)` (`0x573e10`) with the guid its resolver found:
+    /// `CMSG_GROUP_SET_LEADER` with it (`0x573e7b`-`0x573eb0`).
+    PromoteGuid(u64),
+    /// Build 12340's `PromoteToAssistant` / `DemoteAssistant` (`0x573ef0`, `0x573fd0`) with the
+    /// guid `0x520190` found: `CMSG_GROUP_ASSISTANT_LEADER` with it and the flag.
+    AssistantLeader { guid: u64, grant: bool },
     /// `UninviteFromRaid(index)`: a 1-based raid row the app resolves to the name
     /// `CMSG_GROUP_UNINVITE` takes.
     UninviteRaid(u32),
@@ -185,12 +205,6 @@ impl super::UiScript {
         } else {
             model.ready_check.deadline = Some(now + READY_CHECK_SECONDS);
         }
-    }
-
-    /// Drain the ready-check lines composed since the last call; the reference prints each as a
-    /// `CHAT_MSG_SYSTEM` line (`0x49a870(text, 10)`).
-    pub fn take_ready_check_lines(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.model_mut().ready_check.lines)
     }
 
     /// Drain the party/loot intents queued since the last call.
@@ -309,10 +323,8 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         "GetLootMethod",
         lua.create_function(|lua, ()| {
             let model = lua.app_data_ref::<Model>().expect("model app_data");
-            // Never grouped, the reference reads zero-filled cells past `.data`'s end, and method
-            // 0 is `freeforall`.
             let method = if model.party.loot_method.is_empty() {
-                "freeforall"
+                "group"
             } else {
                 model.party.loot_method.as_str()
             };
@@ -334,7 +346,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
-    // GetLootThreshold() → the loot quality threshold.
+    // GetLootThreshold() (`0x52c2a0`) → the loot quality threshold, signed.
     g.set(
         "GetLootThreshold",
         lua.create_function(|lua, ()| {
@@ -400,14 +412,6 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
-    g.set(
-        "SetLootThreshold",
-        lua.create_function(|lua, n: u32| {
-            let mut model = lua.app_data_mut::<Model>().expect("model app_data");
-            model.party_requests.push(PartyRequest::LootThreshold(n));
-            Ok(())
-        })?,
-    )?;
     // SetRaidTarget(unit, index) is the engine verb. `SetRaidTargetIcon` is FrameXML's toggle
     // around it (`TargetFrame.lua:486`), and `TargetFrame.lua:488`, `:490` and `Bindings.xml:1160`
     // call it bare.
@@ -424,8 +428,8 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
 
     // ── The raid-management verbs ────────────────────────────────────────────
     // Each only marshals its arguments into a client call or a send (`SetRaidSubgroup 0x4bb990`,
-    // `SwapRaidSubgroup 0x4bbb00`, `PromoteToAssistant 0x4bbd20`, `UninviteFromRaid 0x48a580`,
-    // `SetRaidRosterSelection 0x4bb820`), so the verbs here queue a request.
+    // `SwapRaidSubgroup 0x4bbb00`, `UninviteFromRaid 0x48a580`, `SetRaidRosterSelection
+    // 0x4bb820`), so the verbs here queue a request.
     // SetRaidSubgroup(index, group) / SwapRaidSubgroup(index, other), the drag's two drops: a
     // non-number raises the usage error rather than queueing a zero.
     g.set(
@@ -462,18 +466,6 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
-    for (binding, grant) in [("PromoteToAssistant", true), ("DemoteAssistant", false)] {
-        g.set(
-            binding,
-            lua.create_function(move |lua, name: String| {
-                let mut model = lua.app_data_mut::<Model>().expect("model app_data");
-                model
-                    .party_requests
-                    .push(PartyRequest::AssistantLeader { name, grant });
-                Ok(())
-            })?,
-        )?;
-    }
     g.set(
         "UninviteFromRaid",
         lua.create_function(|lua, index: Value| {
@@ -520,52 +512,19 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
-    // ConfirmReadyCheck(ready) reads its argument as truth: the reference's No button passes no
-    // argument, Yes passes `1`.
-    g.set(
-        "ConfirmReadyCheck",
-        lua.create_function(|lua, ready: Value| {
-            let ready = !matches!(ready, Value::Nil | Value::Boolean(false));
-            let mut model = lua.app_data_mut::<Model>().expect("model app_data");
-            model
-                .party_requests
-                .push(PartyRequest::ReadyCheckAnswer(ready));
-            Ok(())
-        })?,
-    )?;
-    // SetRaidRosterSelection(index) / GetRaidRosterSelection(): a client-side cursor; the
-    // reference's `0x4bb820` writes a global and sends nothing.
-    g.set(
-        "SetRaidRosterSelection",
-        lua.create_function(|lua, index: Value| {
-            let index = number_arg(lua, index, "Usage: SetRaidRosterSelection(index)")?;
-            let mut model = lua.app_data_mut::<Model>().expect("model app_data");
-            model.raid_selection = i64::from(index);
-            Ok(())
-        })?,
-    )?;
-    g.set(
-        "GetRaidRosterSelection",
-        lua.create_function(|lua, ()| {
-            let model = lua.app_data_ref::<Model>().expect("model app_data");
-            Ok(model.raid_selection)
-        })?,
-    )?;
-
     Ok(())
 }
 
 /// The ready-check deadline, `0x7530` ms after the arm (`0x4ba535`, `0x4bb2b6`).
 const READY_CHECK_SECONDS: f64 = 30.0;
 
-/// The ready-check state: the armed deadline (`[0xb713f4]`), the members whose pending flag
-/// (`[entry+0x158]`) is set, and summary lines not yet pushed to chat. Outside [`PartyState`]
-/// because a roster push replaces that and this survives it.
+/// The ready-check state: the armed deadline (`[0xb713f4]`) and the members whose pending flag
+/// (`[entry+0x158]`) is set. Outside [`PartyState`] because a roster push replaces that and this
+/// survives it.
 #[derive(Debug, Default)]
 pub(crate) struct ReadyCheckState {
     pub(crate) deadline: Option<f64>,
     pub(crate) unanswered: Vec<u64>,
-    pub(crate) lines: Vec<String>,
 }
 
 /// `GetTime()`'s clock, the session seconds `UiScript::tick` advances.
@@ -600,7 +559,8 @@ fn ready_check_tick(lua: &Lua, model: &mut Model, now: f64) {
     } else {
         raw("RAID_MEMBERS_AFK").replacen("%s", &names.join(", "), 1)
     };
-    model.ready_check.lines.push(text);
+    // A `CHAT_MSG_SYSTEM` line (`0x49a870(text, 10)`) on the shared system-line queue.
+    super::ui_errors::system_line(lua, text);
 }
 
 /// The `0x322` handler's close test (`0x4ba498`-`0x4ba4cc`): a member holds the check open only
@@ -730,9 +690,10 @@ mod tests {
         let (method, master) = s
             .eval::<(String, Option<i64>)>("return GetLootMethod()")
             .unwrap();
-        // Never grouped reads method 0, `freeforall`; the `group` above is a real party's.
-        assert_eq!(method, "freeforall");
+        // Never grouped reads 12340's boot values, `group` and 2 (`0xacc6c8`, `0xacc6cc`).
+        assert_eq!(method, "group");
         assert_eq!(master, None);
+        assert_eq!(s.eval::<i64>("return GetLootThreshold()").unwrap(), 2);
     }
 
     // ── The raid trio (`UnitInRaid`, `GetRaidRosterInfo`, `IsRaidLeader`) ────────────────────
@@ -980,17 +941,24 @@ mod tests {
         assert!(s.take_party_requests().is_empty());
     }
 
-    /// `0x52dc20`'s order: not grouped (`0x50`) and not leading (`0x54`) are system lines and
-    /// queue nothing; then the `Usage:` gate and the whole-string method ("Invalid loot method");
+    /// `0x52dc20`'s order: not grouped (`0x50`) and not leading (`0x54`) are chat-kind messages
+    /// and queue nothing; then the `Usage:` gate and the whole-string method ("Invalid loot method");
     /// `master` needs a non-empty name (`0xfc`, a UI error) of us or a member (`0x51`). The send
     /// carries the current threshold; a third argument is `exactMatch`, never a threshold.
     #[test]
     fn set_loot_method_checks_the_group_the_leader_and_the_master_in_order() {
         let mut s = UiScript::new().unwrap();
-        s.run(r#"SetLootMethod("freeforall")"#).unwrap();
+        s.run(r#"SetLootMethod("freeforall") SetLootThreshold()"#)
+            .unwrap();
         s.set_party(two_member_party());
-        s.run(r#"SetLootMethod("freeforall")"#).unwrap();
+        s.run(r#"SetLootMethod("freeforall") SetLootThreshold()"#)
+            .unwrap();
         assert!(s.take_party_requests().is_empty(), "solo, then not leading");
+        // Both verbs raise the two refusals by key (`0x52dc3d`, `0x52dc68`; `0x52de60`).
+        let refusals = ["ERR_NOT_IN_GROUP", "ERR_NOT_LEADER"]
+            .map(|k| [k; 2])
+            .concat();
+        assert_eq!(s.take_ui_errors(), refusals);
         let mut party = two_member_party();
         (party.leader_guid, party.loot_threshold) = (party.own_guid, 3);
         s.set_party(party);
@@ -1004,6 +972,8 @@ mod tests {
         s.run(r#"SetLootMethod("master", "") SetLootMethod("master", "Zed")"#)
             .unwrap();
         assert_eq!(s.take_ui_errors(), ["ERR_SPECIFY_MASTER_LOOTER"]);
+        let not_in_group = ("ERR_TARGET_NOT_IN_GROUP_S", "Zed".to_string());
+        assert_eq!(s.take_ui_errors_s(), [not_in_group]);
         s.run(r#"SetLootMethod("GROUP", nil, 4) SetLootMethod("master", "bob")"#)
             .unwrap();
         let req = |method: &str, master_name: Option<&str>| PartyRequest::LootMethod {
@@ -1015,6 +985,12 @@ mod tests {
             s.take_party_requests(),
             [req("group", None), req("master", Some("bob"))]
         );
+        let err = |c: &str| s.run(c).unwrap_err().to_string();
+        assert!(err("SetLootThreshold()").contains("Usage: SetLooThreshold(threshold)"));
+        assert!(err("SetLootThreshold(1)").contains("threshold must be between 2 and 6"));
+        assert!(err("SetLootThreshold(7)").contains("between 2 and 6"));
+        s.run("SetLootThreshold(6.9)").unwrap();
+        assert_eq!(s.take_party_requests(), [PartyRequest::LootThreshold(6)]);
     }
 
     #[test]
@@ -1242,7 +1218,9 @@ mod tests {
             SwapRaidSubgroup(7, 12)
             PromoteByName("Alice")
             PromoteToAssistant("Bob")
-            DemoteAssistant("Bob")
+            DemoteAssistant("bo")
+            PromoteToAssistant("bo", true)
+            DemoteAssistant("Zed")
             UninviteFromRaid(9)
             DoReadyCheck()
             "#,
@@ -1258,12 +1236,13 @@ mod tests {
                     other: 12
                 },
                 PartyRequest::PromoteName("Alice".into()),
+                // `0x520190`: a prefix unless exactMatch; a miss sends nothing.
                 PartyRequest::AssistantLeader {
-                    name: "Bob".into(),
+                    guid: 0xB0B,
                     grant: true
                 },
                 PartyRequest::AssistantLeader {
-                    name: "Bob".into(),
+                    guid: 0xB0B,
                     grant: false
                 },
                 PartyRequest::UninviteRaid(9),
@@ -1271,39 +1250,34 @@ mod tests {
             ]
         );
         assert!(s.take_party_requests().is_empty(), "the drain empties");
+        for verb in ["PromoteToAssistant", "DemoteAssistant"] {
+            let err = s.run(&format!("{verb}()")).unwrap_err().to_string();
+            assert!(err.contains(&format!("Usage: {verb}(name)")), "{err}");
+        }
         // `0x574a59`: below level 10 ConvertToRaid sends nothing.
         s.model_mut().player_req.level = 9;
         s.run("ConvertToRaid()").unwrap();
         assert!(s.take_party_requests().is_empty());
     }
 
-    /// The reference's No button passes no argument, Yes passes `1`.
+    /// `0x572bc0` keeps the row's guid and clears on a row the roster lacks (`0x572c3e`);
+    /// `0x572c50` answers where that guid sits now.
     #[test]
-    fn confirm_ready_check_treats_an_absent_argument_as_not_ready() {
+    fn the_raid_roster_selection_is_a_member_by_guid() {
         let mut s = UiScript::new().unwrap();
-        s.run("ConfirmReadyCheck(1) ConfirmReadyCheck() ConfirmReadyCheck(false) ConfirmReadyCheck(0)")
-            .unwrap();
-        assert_eq!(
-            s.take_party_requests(),
-            vec![
-                PartyRequest::ReadyCheckAnswer(true),
-                PartyRequest::ReadyCheckAnswer(false),
-                PartyRequest::ReadyCheckAnswer(false),
-                // `0` is true in Lua.
-                PartyRequest::ReadyCheckAnswer(true),
-            ]
-        );
-    }
-
-    #[test]
-    fn the_raid_roster_selection_is_a_local_cursor() {
-        let mut s = UiScript::new().unwrap();
-        assert_eq!(s.eval::<i64>("return GetRaidRosterSelection()").unwrap(), 0);
+        let get = |s: &UiScript| s.eval::<i64>("return GetRaidRosterSelection()").unwrap();
+        s.run("SetRaidRosterSelection(1)").unwrap();
+        assert_eq!(get(&s), 0, "no roster, no member");
+        let mut raid = ten_player_raid();
+        s.set_party(raid.clone());
+        s.run("SetRaidRosterSelection(3.9)").unwrap();
+        assert_eq!(get(&s), 3);
+        raid.raid.remove(0);
+        s.set_party(raid.clone());
+        assert_eq!(get(&s), 2, "the member, wherever the roster puts them");
         s.run("SetRaidRosterSelection(11)").unwrap();
-        assert_eq!(
-            s.eval::<i64>("return GetRaidRosterSelection()").unwrap(),
-            11
-        );
+        assert_eq!(get(&s), 0, "a miss clears it");
+        assert!(s.run("SetRaidRosterSelection()").is_err());
         assert!(
             s.take_party_requests().is_empty(),
             "nothing about a selection goes on the wire"
@@ -1329,7 +1303,8 @@ mod tests {
 
     // ── The ready-check timeout ─────────────────────────────────────────────
 
-    /// A member's client arms the deadline, never clears it, and never prints.
+    /// A member's client arms the deadline, never clears it, and never prints; the leader's
+    /// force-close prints on the shared system-line queue.
     #[test]
     fn the_tick_is_inert_for_a_non_leader() {
         let mut s = UiScript::new().unwrap();
@@ -1340,7 +1315,12 @@ mod tests {
         s.ready_check_request(false);
         s.set_now(130.0);
         s.run("CheckReadyCheckTime()").unwrap();
-        assert!(s.take_ready_check_lines().is_empty());
+        assert!(s.take_system_lines().is_empty());
         assert_eq!(s.model_mut().ready_check.deadline, Some(130.0));
+        s.set_party(PartyState {
+            own_guid: 0xA11CE,
+            ..two_member_party()
+        });
+        assert_eq!(s.take_system_lines(), ["No players are AFK"]);
     }
 }

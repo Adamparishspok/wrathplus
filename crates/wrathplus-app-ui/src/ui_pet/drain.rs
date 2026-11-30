@@ -42,15 +42,16 @@ pub struct PetPress<'w, 's> {
 }
 
 impl PetPress<'_, '_> {
-    /// `CastPetAction(slot)`, a 1-based bar slot.
-    pub fn press_slot(&mut self, slot: u32) {
+    /// `CastPetAction(slot[, unit])`, a 1-based bar slot and the unit's guid, else the selection
+    /// (`0x5d4210` takes `[0xbd07b0]` for a zero guid).
+    pub fn press_slot(&mut self, slot: u32, target: Option<u64>) {
         if let Some(native) = &self.bar.native {
             if let Some(entry) = slot
                 .checked_sub(1)
                 .and_then(|i| native.actions.get(i as usize))
                 .copied()
             {
-                self.press_native(entry);
+                self.press_native(entry, target.filter(|&g| g != 0));
             }
             return;
         }
@@ -72,14 +73,14 @@ impl PetPress<'_, '_> {
     /// number only labels logs.
     pub fn order(&mut self, packed: u32) {
         if self.bar.native.is_some() {
-            self.press_native(wrathplus_protocol::wrath_pet::Action(packed));
+            self.press_native(wrathplus_protocol::wrath_pet::Action(packed), None);
         } else {
             self.press(0, PetActionEntry::from(packed));
         }
     }
 
     /// Native action dispatch never narrows a spell ID through the Vanilla entry helper.
-    fn press_native(&mut self, entry: wrathplus_protocol::wrath_pet::Action) {
+    fn press_native(&mut self, entry: wrathplus_protocol::wrath_pet::Action, target: Option<u64>) {
         let Some(store) = self.pet.usable_pet(&self.bar) else {
             return;
         };
@@ -116,39 +117,30 @@ impl PetPress<'_, '_> {
             return;
         }
         let possessing = possessing(Some(store), self.pet.self_guid.0);
-        let mut target_guid = self.selection.guid.unwrap_or(0);
+        let mut target_guid = target.or(self.selection.guid).unwrap_or(0);
+        // 12340's Attack (`0x5d44c7`-`0x5d4556`) asks `0x72bdb0` with the pet as actor and errors
+        // off: a pass raises the latch (`0x5d4509`), and with it down nothing follows
+        // (`0x5d4524`); up, a failed press still repaints and sends at the rewritten guid.
+        // Labelled: one pet, not every unit we control (`[0xc234fc]`), and `PetAttack`'s unit
+        // argument (`0x5d561a`, which skips the pick) is not read.
         if kind == 7 && id == PET_COMMAND_ATTACK {
-            if crate::ui_action::attack_actor_refusal(
-                Some(store),
-                self.pet.self_guid.0,
-                &mut self.ui_errors,
-            ) {
+            let spells = self.spells.as_deref();
+            let has_spell = |id| spells.is_some_and(|s| s.catalog.get(id).is_some());
+            let me = self.pet.self_guid.0;
+            let passes =
+                !crate::target::attack_gate::pet_attack_actor_refused(store, me, has_spell)
+                    && self.pick.pet_target(
+                        store,
+                        &mut target_guid,
+                        &mut self.selection,
+                        &mut self.seam,
+                    );
+            self.bar.attacking |= passes;
+            if !self.bar.attacking {
                 return;
             }
-            let Some(guid) = self.pick.target(
-                None,
-                &mut self.selection,
-                &mut self.seam,
-                &mut self.ui_errors,
-            ) else {
-                return;
-            };
-            target_guid = guid;
         }
-        if let Some(native) = self.bar.native.as_mut() {
-            if kind == 6 {
-                native.react = id as u8;
-            }
-            if kind == 7 && (id == PET_COMMAND_STAY || id == PET_COMMAND_FOLLOW) {
-                native.command = id as u8;
-            }
-        }
-        if kind == 6 || (kind == 7 && id <= PET_COMMAND_FOLLOW) {
-            self.bar.bar_signals = self.bar.bar_signals.wrapping_add(1);
-        }
-        if kind == 7 && id == PET_COMMAND_ATTACK && possessing {
-            self.bar.attacking = true;
-        }
+        apply_native_order(&mut self.bar, kind, id);
         if let Some(display) = display.filter(|_| is_spell) {
             arm_pet_gcd(
                 &mut self.bar,
@@ -409,8 +401,28 @@ pub(super) fn toggle_slot_autocast(bar: &mut PetBar, slot: u32) -> Option<PetAct
     Some(flipped)
 }
 
-/// `PetStopAttack`'s core (`0x4bd650`): send `CMSG_PET_STOP_ATTACK` and lower the latch, or do
-/// nothing when it is already down (`0x4bd65e`). Returns whether it sent.
+/// A native order's local state: the reaction or Stay/Follow command it sets, its repaint, and
+/// Attack's latch. 12340 raises the latch for a pet passing `0x72bdb0` (`0x5d4509`), then fires
+/// `PET_BAR_UPDATE` (`0x5d4530`) whenever it is up, a repeat Attack's included.
+pub(super) fn apply_native_order(bar: &mut PetBar, kind: u8, id: u32) {
+    if let Some(native) = bar.native.as_mut() {
+        if kind == 6 {
+            native.react = id as u8;
+        }
+        if kind == 7 && (id == PET_COMMAND_STAY || id == PET_COMMAND_FOLLOW) {
+            native.command = id as u8;
+        }
+    }
+    if kind == 6 || (kind == 7 && id <= PET_COMMAND_ATTACK) {
+        bar.bar_signals = bar.bar_signals.wrapping_add(1);
+    }
+    if kind == 7 && id == PET_COMMAND_ATTACK {
+        bar.attacking = true;
+    }
+}
+
+/// `PetStopAttack`'s core (`0x5d4650`): send `CMSG_PET_STOP_ATTACK` and lower the latch, or do
+/// nothing when it is already down (`0x5d4659`). Returns whether it sent.
 pub(super) fn stop_pet_attack(bar: &mut PetBar, commands: &NetCommands) -> bool {
     let pet_guid = bar.guid();
     if !bar.attacking || pet_guid == 0 {
@@ -421,17 +433,28 @@ pub(super) fn stop_pet_attack(bar: &mut PetBar, commands: &NetCommands) -> bool 
     true
 }
 
-/// `0x493910`'s entry gate: the old-target clear runs only when a selection existed (`0x493937`)
-/// and is being replaced or dropped (`0x493949`/`0x493951`).
+/// `0x5241b0`'s entry gate: the old-target clear runs only when a selection existed (`0x5241d4`)
+/// and is being replaced or dropped.
 pub(super) fn old_target_cleared(previous: Option<u64>, now: Option<u64>) -> bool {
     previous.is_some() && previous != now
 }
 
-/// The old-target clear's `PetStopAttack` (`0x493910`, at `0x493a18` when `0x5ee5a0` finds a
-/// possessed unit at `0x493a0f`). It sits before the notify branch, so every selection writer runs
-/// it; a re-select runs no clear (`0x493540`).
+/// Whether a selection change calls the pet off: the old-target clear (`0x5241b0`) runs
+/// `PetStopAttack` only while we control another unit (`0x6dd060` at `0x5242bb`), so a hunter's
+/// retarget leaves the pet fighting.
+pub(super) fn old_target_stops_pet(
+    previous: Option<u64>,
+    now: Option<u64>,
+    vehicle: Option<&crate::net::wrath_vehicle::VehicleState>,
+) -> bool {
+    old_target_cleared(previous, now)
+        && vehicle.is_some_and(|v| v.possessed.is_some() || v.controlling)
+}
+
+/// The old-target clear's `PetStopAttack` (`0x5242c4`); a re-select runs no clear.
 pub(crate) fn pet_stop_on_old_target_clear(
     selection: Res<Selection>,
+    vehicle: Option<Res<crate::net::wrath_vehicle::VehicleState>>,
     mut previous: Local<Option<u64>>,
     mut bar: ResMut<PetBar>,
     commands: Res<NetCommands>,
@@ -440,10 +463,10 @@ pub(crate) fn pet_stop_on_old_target_clear(
     if *previous == now {
         return;
     }
-    let cleared = old_target_cleared(*previous, now);
+    let stops = old_target_stops_pet(*previous, now, vehicle.as_deref());
     *previous = now;
-    if cleared && stop_pet_attack(&mut bar, &commands) {
-        debug!("ui_pet: the old-target clear called the pet off (0x493a18)");
+    if stops && stop_pet_attack(&mut bar, &commands) {
+        debug!("ui_pet: the old-target clear called the pet off (0x5242c4)");
     }
 }
 

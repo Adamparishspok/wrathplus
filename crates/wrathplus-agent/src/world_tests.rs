@@ -1,6 +1,7 @@
 //! Tests for `world`: the snapshot's Lua view, orders, and NPC services.
 
 use super::*;
+use mlua::Lua;
 
 #[test]
 fn guids_round_trip_as_hex_text() {
@@ -18,7 +19,20 @@ fn quest_status_bytes_read_as_markers() {
     assert_eq!(quest_marker(8), Some("available"));
     assert_eq!(quest_marker(5), Some("incomplete"));
     assert_eq!(quest_marker(10), Some("reward"));
+    // A quest only far below us: the grey "!", kept apart from "available".
+    assert_eq!(quest_marker(2), Some("available_low"));
+    assert_eq!(quest_marker(4), Some("available_low"));
+    assert_eq!(quest_marker(1), None);
     assert_eq!(quest_marker(0), None);
+}
+
+#[test]
+fn a_lock_reads_as_its_cursor_word() {
+    assert_eq!(lock_word(Some("GatherHerbs")), Some("GatherHerbs"));
+    assert_eq!(lock_word(Some("Mine")), Some("Mine"));
+    assert_eq!(lock_word(Some("PickLock")), Some("PickLock"));
+    assert_eq!(lock_word(Some("")), None);
+    assert_eq!(lock_word(None), None);
 }
 
 #[test]
@@ -47,6 +61,15 @@ fn lua_reads_the_snapshot_and_sends_orders() {
                 distance: 80.0,
                 ..Default::default()
             },
+            Seen {
+                guid: 0x30,
+                kind: "gameobject",
+                name: Some("Copper Vein".into()),
+                distance: 90.0,
+                go_type: Some(3),
+                lock: Some("Mine"),
+                ..Default::default()
+            },
         ];
     }
     let lua = Lua::new();
@@ -63,6 +86,8 @@ fn lua_reads_the_snapshot_and_sends_orders() {
         ("Deputy Willem", "available", 1)
     );
     assert_eq!(facing, 1.5);
+    let lock: String = lua.load("return AgentNearby()[3].lock").eval().unwrap();
+    assert_eq!(lock, "Mine");
     let sent: bool = lua
         .load("return AgentInteract('0x0000000000000010')")
         .eval()
@@ -157,6 +182,21 @@ fn creature_ranks_and_critters_reach_lua() {
             distance: 12.0,
             ..Default::default()
         },
+        // A flight master whose node is not known yet (its green "!"), and one whose is.
+        Seen {
+            guid: 0x4,
+            kind: "unit",
+            distance: 14.0,
+            taxi: Some(false),
+            ..Default::default()
+        },
+        Seen {
+            guid: 0x5,
+            kind: "unit",
+            distance: 15.0,
+            taxi: Some(true),
+            ..Default::default()
+        },
     ];
     let lua = Lua::new();
     install(&lua, &handles).unwrap();
@@ -168,6 +208,11 @@ fn creature_ranks_and_critters_reach_lua() {
         .eval()
         .unwrap();
     assert_eq!(read, "elite nil normal true nil");
+    let taxi: String = lua
+        .load("local n = AgentNearby() return tostring(n[3].taxi) .. ' ' .. n[4].taxi .. ' ' .. n[5].taxi")
+        .eval()
+        .unwrap();
+    assert_eq!(taxi, "nil unknown known");
 }
 
 /// Under a cinematic the list is what the server's camera sees: `AgentNearby` says so in a second

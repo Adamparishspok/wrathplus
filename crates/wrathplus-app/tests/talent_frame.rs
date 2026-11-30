@@ -92,6 +92,7 @@ fn fixture(points_spent: u32) -> TalentUiState {
         tabs: vec![TalentTabView {
             name: "Arms".into(),
             background: "WarriorArms".into(),
+            icon: None,
             points_spent,
         }],
         talents: vec![vec![rend, deep_wounds]],
@@ -149,6 +150,7 @@ fn open_window(points_spent: u32) -> UiScript {
     load_ui(&mut script);
     script.set_unit("player", Some(probe_player()));
     script.set_talents(fixture(points_spent));
+    script.set_talent_groups(wrathplus_ui::script::WrathTalentGroups::single());
     script.run("ToggleTalentFrame()").expect("toggle");
     script
 }

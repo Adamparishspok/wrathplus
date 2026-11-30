@@ -101,6 +101,7 @@ The control port's token comes from `WOW_AGENT_TOKEN` (16+ characters) for the s
 | `WRATHPLUS_HOME` | a folder of this agent's own for settings, cache and its Lua modules |
 | `WOW_AGENT_TOKEN` | the control port's bearer token |
 | `WOW_NAV_MMAPS` | optional: your own `mmaps` folder. Without it the beta realm routes `AgentMoveTo` and `AgentPath` for you (see [Walking](#walking)) |
+| `WOW_AGENT_CONTRACT=wrathbench` | optional: [contract mode](#contract-mode), the assists past what a client knows off (or `--agent-contract wrathbench`) |
 
 | Argument | |
 |---|---|
@@ -108,6 +109,7 @@ The control port's token comes from `WOW_AGENT_TOKEN` (16+ characters) for the s
 | `--account <ACCOUNT> --password-env <VAR>` | log in |
 | `--realm "WrathPlus Beta"` | pick the realm |
 | `--agent-port <port>` | open the control port on `127.0.0.1` (`0` picks a free one and logs it) |
+| `--agent-contract wrathbench` | optional: [contract mode](#contract-mode) |
 | `--character <Name> --enter-world` | optional: enter the world as an existing character |
 
 A ready-made start script. Secrets live in a file only you can read, for example
@@ -185,12 +187,13 @@ lua() { port /lua --data-binary "$1"; }
 
 lua 'return GetNumCharacters()'                      # {"ok":true,"output":[],"values":[0]}
 
-# Create one (1-based catalog indices: 1 = Human, 1 = Warrior, not race/class IDs):
-lua 'SetGlueScreen("charcreate") return true'
-lua 'SetSelectedRace(1) SetSelectedClass(1) CreateCharacter("Mybot") return true'
+# Create one by name (a number is the ChrRaces/ChrClasses id, never a list position);
+# true, or nil and why. Then wait for /status to say CharSelect again with the new character:
+lua 'return Character.create{ name = "Mybot", race = "Dwarf", class = "Paladin", sex = "male" }'
+lua 'return Character.list()'
 
-# Enter the world as character 1, then wait for /status to say in_world with a player:
-lua 'SelectCharacter(1) EnterWorld() return true'
+# Enter the world as it, then wait for /status to say in_world with a player:
+lua 'return Character.enter("Mybot")'
 lua 'StopCinematic() return true'                    # a new character starts in its intro
 ```
 
@@ -203,7 +206,7 @@ Local HTTP on `127.0.0.1` only, bearer token on every request, open only when th
 
 | Route | |
 |---|---|
-| `GET /status` | `{state, in_world, ui_ready, cinematic, time, player, nav}`; `nav` says where walking routes come from |
+| `GET /status` | `{state, in_world, ui_ready, cinematic, time, player, nav, contract}`; `nav` says where walking routes come from, `contract` which contract the run keeps to |
 | `POST /lua[?budget=N]` | run the body in the UI's Lua: `{ok, values, output}` or `{ok:false, error, output}` |
 | `GET /screenshot[?scale=0.5][&format=jpeg[&quality=85]]` | the next rendered frame, PNG or JPEG; the `X-Agent-Frame` header carries its frame number, camera and player |
 | `GET /point?u=…&v=…[&frame=N]` | the world point at pixel (u, v) of a screenshot, or the bearing when the ray meets nothing loaded |
@@ -241,7 +244,7 @@ realm's `mod-agent-nav`; no extra port, no extra credentials).
 - `AgentServices([kinds [, radius]])` asks the realm where services are on your map, nearest
   first: `vendor`, `repair`, `trainer` (your class trainer), `flightmaster`, `innkeeper`,
   `banker`, `questgiver-hub`, `trainer_cooking`, `trainer_first_aid`, `trainer_profession`,
-  `auctioneer`, `mailbox`. Like
+  `auctioneer`, `mailbox`, `portal`. Like
   `AgentPath` it returns `{pending = true}` first; `AGENT_SERVICES_READY` fires when the answer
   is in, and the next call returns
   `{ { kind, name, x, y, z, map, zone, distance, members, profession, event, event_active, house }, ... }`,
@@ -251,8 +254,17 @@ realm's `mod-agent-nav`; no extra port, no extra credentials).
   most likely not there. `house` says which auction house an auctioneer serves: `alliance`,
   `horde` or `neutral` (Booty Bay, Gadgetzan, Everlook, which both sides share); the other side's
   auctioneers are not listed, as no hostile NPC is. Mailboxes are game objects, listed for either
-  side. The `Services` module does not ask for those two by default. By default the realm
-  looks 2000 yards round and sends at most 20; the answer is reused for 120 seconds while you
+  side. A `portal` is an area trigger that teleports (the Deeprun Tram's entrances, an
+  instance's door and its way out), which nothing in sight shows: its `name` is the destination
+  map, and it adds `radius` or `box`, `to_map`, `to_x`, `to_y`, `to_z`, `to_zone`, `level`,
+  `level_max` and `needs` (`raid`, `quest:<id>`, `item:<id>`, `achievement:<id>`,
+  `item_level:<n>`: told, not filtered). Walk into it to use it (`AgentMoveTo(x, y, z)` to its
+  centre): the client sends the trigger on entering, and the realm teleports you if you meet the
+  requirement. `Notice` asks for portals itself and signals one within 60 yards (kind
+  `portal`). The `Services` module does not ask for those three by default. By default the realm
+  looks 2000 yards round and sends at most 20, except that the nearest two of your class
+  trainers (and of the Cooking and First Aid trainers, when asked for) on the map are always
+  sent, however far; the answer is reused for 120 seconds while you
   stay within 100 yards of where you asked.
   The built-in `Services` module asks on arrival and in each new zone, and hands the places to the
   goal runner. An NPC the runner walks to and does not find goes into `Goals.missing` and is
@@ -265,12 +277,55 @@ at the folder and the client uses them instead: no round trip, and no load on th
 realm without `mod-agent-nav` that is the only way to walk routes, and without it `AgentMoveTo`
 fails with "no navmesh", naming both.
 
+### Contract mode
+
+`--agent-contract wrathbench` (or `WOW_AGENT_CONTRACT=wrathbench`) keeps a run inside
+[WrathBench](https://github.com/Shard/WrathBench)'s observation contract (wrath-mcp
+`docs/CONTRACTS.md`): the agent observes exactly what a real 3.3.5a client connected to its
+character could, and nothing else. The test the contract applies to each field is "which packet
+would carry this to a client?", and data the client reads from its own files (its DBC tables)
+passes as client-cache knowledge. Give the MCP server the same `WOW_AGENT_CONTRACT`: each of its
+requests then carries `X-Agent-Contract: wrathbench`, which the client refuses (409) unless it
+keeps that contract, so neither the tools nor the judge drive a client without it. Without the setting every assist is
+on, as above.
+
+Each assist that is off answers `nil, "off in contract mode (wrathbench): <why>"`, and
+`GET /status` reports `contract`: `null`, or `{name, off: [{assist, why}]}`. `AgentContract()`
+in Lua returns `"wrathbench"` or `nil`. Walking needs local mmaps under the contract: point
+`WOW_NAV_MMAPS` at the realm's own `mmaps` folder (a WrathBench stack's `data/client/mmaps`).
+
+| Assist | Under the contract | Why (the contract's words) |
+|---|---|---|
+| `AgentServices`: vendors, repairers, trainers (the far class trainers too), flight masters, innkeepers, bankers, quest hubs, auctioneers, mailboxes | off | Spawn coordinates are server knowledge: "Not allowed, even though the server knows them: … spawn coordinates", and "the agent does not get the server navmesh or spawn tables". An NPC is found by being seen: `AgentNearby`, `AgentFindNpc` |
+| Event-spawn tags (`event`, `event_active`) | off, with `AgentServices` | Whether a game event has a spawn out is server state; no packet carries it to a client |
+| Portals (`AgentServices("portal")`, `Notice`'s portals) | off | The contract serves only "the map-transition portals within the map's visibility range", with the destination map's name, and "the arrival point never is". Ours come from the realm 2000 yards round, with `to_x`, `to_y`, `to_z`, levels and needs |
+| Routes from the realm (`mod-agent-nav`) | off; local mmaps only | The contract's pathing is a move over the server's mmaps, the one piece of a client's work the module does; the same mmaps, read locally, walk the same routes without a server module the contract's world does not have |
+| `AgentPath` | off | "The agent still cannot query the navmesh directly; it asks to go somewhere and either arrives or gets a typed failure event" |
+| A walk's corners and end (`AgentMoveTo`'s `points` and `length`, `AgentWalk().route`; `AgentWalk().goal` is the point asked for, not the route's end) | hidden; `complete` stays | The same: the route is pathing detail, "the module's, not the agent's"; `complete = false` is the contract's `path_incomplete` |
+| `AgentMoveTo`, `AgentInteract` from afar, `AgentAvoid` | allowed | A move to a position is in the action set, walked over the mmaps; avoid circles only shape the agent's own request and answer nothing about the mesh |
+| `AgentTaxiNodes` (and `Taxi`) | allowed: the known nodes only | Node positions from `TaxiNodes.dbc` "are contract-clean too: they are the client's own cache", and "the window carries the mask's nodes only, as a flight map draws what the character has discovered". Known nodes come from `SMSG_SHOWTAXINODES` and `SMSG_TAXINODE_STATUS`, never the route table |
+| `AgentZones` | allowed | `AreaTable.dbc` and `WorldMapArea.dbc` rows: client-cache knowledge, as the contract names maps from `Map.dbc` |
+| `AgentQuestPOI` | allowed | `SMSG_QUEST_POI_QUERY_RESPONSE` is served by name: "a packet the client receives" |
+| `AgentPoint`, the `world_point` and `take_screenshot` tools | allowed | The client's own mouse pick, through a pixel of a frame the agent was shown, against the terrain and models the client loaded from its own files ("the geometry a client has", as the contract's mover judges a line). It answers only what is on screen |
+| `AgentNearby`, `AgentFindNpc`, `AgentPosition`, `AgentCorpse`, `AgentTarget` | allowed | The objects the server sent this client, read through the client's own reaction, quest-marker and NPC-flag reading: "creatures, players, game objects … within update range, with the fields a client receives" |
+| The MCP server's `character_scorecard`, `propose_file`, `judge_ledger` | allowed | Harness-side: the scorecard samples through the stock API; nothing in it is game knowledge past the client |
+
+The built-in modules play on under the contract. `Services` is refused once a zone and `Notice`
+once a zone or every 300 seconds, each saying why (`Services.why`, `Notice.portals_why`). The
+goal runner works from what it sees and from the flight paths it knows. `Survive` picks an escape
+spot without asking `AgentPath`.
+
 ### The MCP server
 
-[`agents/mcp`](../agents/mcp/README.md) wraps the port as MCP tools (`lua`, `screenshot`, `point`,
-`events`, `status`, `lua_search`, `lua_doc`, `modules`, `save_module`) for Claude Code or any MCP
-client, plus a scorecard and a judge of the agent's own module changes (`scorecard`,
-`propose_module`, `ledger`; see its README). It needs
+[`agents/mcp`](../agents/mcp/README.md) wraps the port as MCP tools under
+[wrath-mcp](https://github.com/Shard/wrath-mcp)'s names
+([WRATH-MCP-PARITY.md](WRATH-MCP-PARITY.md)): `run_snippet` (Lua), `state_summary`, the
+scratchpad (`write_scratchpad`, `edit_scratchpad`, and our `read_scratchpad`), your Lua modules
+as files (`list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`), `read_events`,
+`client_status`,
+`take_screenshot`, `world_point`, `search_lua` and `read_lua_doc`, for Claude Code or any MCP
+client, plus a scorecard and a judge of the agent's own module changes (`character_scorecard`,
+`propose_file`, `judge_ledger`; see its README). It needs
 [Bun](https://bun.sh): `cd agents/mcp && bun install`.
 
 A project `.mcp.json` for Claude Code; the token is expanded from your environment, so it is not
@@ -298,33 +353,36 @@ claude
 
 ### Agents using the MCP server
 
-An agent that has only the MCP tools (`status`, `lua`, `events`, `screenshot`, `modules`,
-`save_module`) plays from character select to questing with them alone. The tools' own descriptions,
+An agent that has only the MCP tools (`client_status`, `run_snippet`, `read_events`,
+`take_screenshot` and the file tools) plays from character select to questing with them alone. The tools' own descriptions,
 in [`agents/mcp/src/tools.ts`](../agents/mcp/src/tools.ts), are the reference for each helper;
 this is the order to use them in.
 
 1. **Connect.** Whoever starts the client hands the agent the MCP server, configured as above.
-   Call `status` first: if it errors, the client is not running or the token is wrong.
-2. **Character select.** Wait until `status` says `ui_ready: true` (and `state: "CharSelect"`)
-   before any glue call: `GetNumCharacters()`, `GetCharacterInfo(i)`, `SelectCharacter(i)`.
-3. **Make a character**, in separate `lua` calls a moment apart: first
-   `SetGlueScreen("charcreate")`, then inspect `GetAvailableRaces()` and
-   `GetAvailableClasses()`. `SetSelectedRace(r)` and `SetSelectedClass(c)` take **1-based
-   catalog indices, not race/class IDs**. The race order is Human, Dwarf, Night Elf, Gnome,
-   Draenei, Orc, Undead, Tauren, Troll, Blood Elf. The class order is Warrior, Paladin, Hunter,
-   Rogue, Priest, Death Knight, Shaman, Mage, Warlock, Druid; check availability for the selected
-   race (Death Knight also requires a level-55 character). Set the two indices, confirm with
-   `GetSelectedRace()` and `GetSelectedClass()`, then call `CreateCharacter("Name")`.
-   Check with `GetNumCharacters()`, then `SelectCharacter(i) EnterWorld()`.
-4. **Entering the world.** `status` says `in_world: true` with `player: null` for about a second,
+   Call `client_status` first: if it errors, the client is not running or the token is wrong.
+2. **Character select.** Wait until `client_status` says `ui_ready: true` (and `state: "CharSelect"`)
+   before any glue call. `Character.list()` lists the account's characters on the realm.
+3. **Make a character** by name with `Character.create{ name = "Name", race = "Dwarf",
+   class = "Paladin", sex = "female" }` (`sex` optional). Race and class are names ("Night Elf",
+   "night elf", "NightElf", "Undead"/"Scourge") or numbers that mean the ChrRaces/ChrClasses id
+   (race 3 is the Dwarf, class 11 the Druid), never a list position. It answers `true`, or `nil`
+   and why: an unknown name (with the valid ones), a pair the race cannot be (with the classes it
+   can be; Death Knight also needs a level-55 character), or a selection that did not take.
+   `Character.races()` and `Character.classes(race)` list the choices with their ids. Do not use
+   the raw stock setters: `SetSelectedRace(i)` takes the race's place in the create list (3 is the
+   Night Elf, not the Dwarf), `SetSelectedClass(i)` the ChrClasses row, and a class the race cannot
+   be is refused silently. The realm's answer comes later: the client returns to `CharSelect`
+   with the character in `Character.list()`, or stays on `CharCreate` and fires
+   `UPDATE_STATUS_DIALOG` with the reason (name taken, ...). Then `Character.enter("Name")`.
+4. **Entering the world.** `client_status` says `in_world: true` with `player: null` for about a second,
    until the character's record arrives; act once `player` is there.
 5. **The intro.** A new character's intro cinematic starts a few seconds after it enters:
-   `status.cinematic` goes `true`, `AgentNearby()` sees nobody and walks are refused, each saying
+   `client_status`'s `cinematic` goes `true`, `AgentNearby()` sees nobody and walks are refused, each saying
    why. `StopCinematic()` skips it; nothing skips it for you.
 6. **Starting something and waiting for its end.** Walks, fights, quest visits and service
-   questions return at once and end as an `AGENT_*` event. Read `events` with no `since` to get
-   `next` (the cursor, "from now"), start the thing with `lua`, then wait with
-   `events {since: next, names: ["AGENT_"], wait_ms: 25000}` and call again with the new `next`
+   questions return at once and end as an `AGENT_*` event. Read `read_events` with no `since` to get
+   `next` (the cursor, "from now"), start the thing with `run_snippet`, then wait with
+   `read_events {since: next, names: ["AGENT_"], wait_ms: 25000}` and call again with the new `next`
    until its event comes: `AGENT_WALK_DONE`, `AGENT_COMBAT_DONE`, `AGENT_QUESTS_DONE`,
    `AGENT_SERVICES_READY`. Reading `next` before starting is what keeps an event that fires at
    once from being missed.
@@ -332,18 +390,18 @@ this is the order to use them in.
    `walking`; see [Walking](#walking)). `AgentServices({"vendor"})` says where the vendors,
    trainers and flight masters on your map are, nearest first; ask once, wait for
    `AGENT_SERVICES_READY`, ask again for the list.
-8. **Let it play.** `lua 'Goals.on = true'` turns on the goal runner: it picks up and hands in
+8. **Let it play.** `run_snippet 'Goals.on = true'` turns on the goal runner: it picks up and hands in
    quests, works their objectives, trains, sells, rests and grinds by itself. `Goals.list()` and
    `Goals.state` say what it is doing and why; set your own goals with `Goals.push`, and pause it
    with `Goals.hold`.
 9. **Answer what the Lua asks.** Realtime Lua hands a messy moment up with
    `Agent.ask(question, context, on)` (someone talking, an odd mechanic, a hard choice): wait on
-   `AGENT_ASK` in `events` (`names: ["AGENT_ASK"]`), whose arguments are the ask's id, the
+   `AGENT_ASK` with `read_events` (`names: ["AGENT_ASK"]`), whose arguments are the ask's id, the
    question, its context and a digest of recent events, and answer with `Agent.answer(id, value)`.
-10. **Improve and measure.** `scorecard` scores the character on many goals at once (xp/h,
+10. **Improve and measure.** `character_scorecard` scores the character on many goals at once (xp/h,
     gold/h, quests, gear and professions against level, exploration, deaths, idle time).
-    `propose_module(name, source, claim)` has a module change trialled against the current one
-    before it is kept; `ledger` shows each trial and its verdict.
+    `propose_file(path, content, claim)` has a module change trialled against the current one
+    before it is kept; `judge_ledger` shows each trial and its verdict.
 
 ### The example agent
 

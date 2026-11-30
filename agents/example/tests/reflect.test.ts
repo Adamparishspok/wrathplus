@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModuleVersions } from "../src/modules.ts";
+import { Notes, sharedRule } from "../src/notes.ts";
 import type { Decision, HoldDecision, TimeShares } from "../src/policy.ts";
-import { GUIDANCE, Reflection, STALL_GUIDANCE, stalled, unusedTrade, type ReflectOptions, type Score } from "../src/reflect.ts";
+import { costFromReflections, GUIDANCE, KEEP, NO_RULES, OLDER_THAN_RECORD, Reflection, STALL_GUIDANCE, stalled, unusedTrade, type ReflectOptions, type Score } from "../src/reflect.ts";
 
 const event = (name: string, args: unknown[] = []) => ({ seq: 1, time: 0, event: name, args });
 const MIN = 60_000;
@@ -189,7 +190,7 @@ test("a built-in that keeps doing nothing is named with the agent's own loaded m
     [
       "Built-ins that keep doing nothing:",
       "- pick_up_quests ×2, last: Smith Argus offered nothing we took; skipping them for 4 min",
-      "Your own modules loaded in the client: autoexec, decline_elmore, pickup_filter. Does one of them cause this: a handler that declines, closes or skips what the built-in does, or a wrapper that replaces it? Read them (modules) before you blame the built-in or the game, and fix or roll back the one that does, rather than adding another.",
+      "Your own modules loaded in the client: autoexec, decline_elmore, pickup_filter. Does one of them cause this: a handler that declines, closes or skips what the built-in does, or a wrapper that replaces it? Read them (read_file) before you blame the built-in or the game, and fix or roll back the one that does, rather than adding another.",
     ].join("\n"),
   );
 });
@@ -234,4 +235,171 @@ test("resting a lot with meat and cloth in the bags and no profession is pointed
   expect(unusedTrade({ ...w, trade: { professions: 0, reagents: 0, food: 0 } })).toBeNull();
   expect(unusedTrade({ rests: 1, foodBought: 2, trade: { professions: 0, reagents: 9, food: 0 } })).toBeNull();
   expect(unusedTrade({ ...w, trade: undefined })).toBeNull();
+});
+
+test("a sample out of the world (level 0) is not a sample: the next one in the world gains nothing", () => {
+  const { clock, r } = setup();
+  r.sample({ level: 14, xp: 65, max: 12_300 });
+  clock.now = 5 * MIN;
+  r.sample({ level: 0, xp: 0, max: 0 });
+  clock.now = 10 * MIN;
+  r.sample({ level: 14, xp: 65, max: 12_300 });
+  expect(r.score()).toMatchObject({ xp: 0, xp_per_hour: 0, level: 14 });
+});
+
+const ROCKJAW = { id: "1", rule: "no walk south of y -1000", why: "2 deaths on the Rockjaw road", set: "2026-11-26 14:10Z", setAt: 1_000, where: "paladin.zonehold" };
+
+/** Thirty minutes in the world at level 14, gaining `xp`. */
+function window(clock: { now: number }, r: Reflection, xp = 0) {
+  const start = clock.now;
+  r.sample({ level: 14, xp: 65, max: 12_300 });
+  for (let m = 1; m <= 30; m++) {
+    clock.now = start + m * MIN;
+    r.sample({ level: 14, xp: 65 + (xp * m) / 30, max: 12_300 });
+  }
+  return r.reflect();
+}
+
+test("every review lists the agent's own rules with what has happened since each was set", () => {
+  const froms: number[] = [];
+  const { clock, r } = setup({
+    rules: () => [ROCKJAW, { rule: "skip Rockjaw quests", where: "paladin.skipquest" }],
+    measure: () => (from) => (froms.push(from), { hours: 9, xp: 0, quests: 0, deaths: 0 }),
+  });
+  const text = window(clock, r, 600);
+  expect(text).toContain(
+    'Rules you set yourself, and what has happened since each was set:\n- #1 rule "no walk south of y -1000" (set 2026-11-26 14:10Z; why: 2 deaths on the Rockjaw road; in paladin.zonehold) · since: 0 XP over 9.0 h, 0 quests, 0 deaths\n- rule "skip Rockjaw quests" (in paladin.skipquest) · since: not known (no set date)',
+  );
+  expect(froms).toEqual([1_000]);
+  // Experience came in: no stall, no decision asked for.
+  expect(text).not.toContain("STALL:");
+  expect(text).toContain(GUIDANCE);
+});
+
+test("experience flat for three reviews asks for a decision, naming the rules; experience ends it", () => {
+  const { clock, r } = setup({ rules: () => [ROCKJAW], measure: () => () => ({ hours: 1.5, xp: 0, quests: 0, deaths: 0 }) });
+  expect(window(clock, r)).not.toContain("STALL:");
+  expect(window(clock, r)).not.toContain("STALL:");
+  const third = window(clock, r);
+  expect(third).toContain("STALL: no experience in your last 3 reviews (1.5 h).");
+  expect(third).toContain("revise or drop one of your own rules listed above");
+  expect(third).toContain(KEEP);
+  expect(third).toContain('"No change" without a reason is not an answer.');
+  expect(third).not.toContain(NO_RULES);
+  // It is asked again while the stall lasts, and the count grows.
+  expect(window(clock, r)).toContain("STALL: no experience in your last 4 reviews (2.0 h).");
+  expect(window(clock, r, 500)).not.toContain("STALL:");
+});
+
+test("a rule's cost counts from when it was made (since), else from its record, which the line and a stall say", () => {
+  const made = Date.parse("2026-11-25T19:00:00Z");
+  const recorded = Date.parse("2026-11-28T01:22:10.223Z");
+  const record = { id: 1, rule: "no walk south of y -1000", why: "2 deaths at Rockjaw (Nov 25)", set_at: new Date(recorded).toISOString() };
+  // 0 XP from the 25th; the hours depend only on where the window starts.
+  const measure = () => (from: number) => ({ hours: (Date.parse("2026-11-28T08:00:00Z") - from) / 3_600_000, xp: 0, quests: 0, deaths: 0 });
+  let rules = [sharedRule(record)];
+  const { clock, r } = setup({ rules: () => rules, measure, stall: { xpWindows: 2 } });
+  const first = window(clock, r);
+  expect(first).toContain(
+    '- #1 rule "no walk south of y -1000" (recorded 2026-11-28 01:22Z; why: 2 deaths at Rockjaw (Nov 25)) · since recorded: 0 XP over 6.6 h, 0 quests, 0 deaths',
+  );
+  // No stall yet: no nudge.
+  expect(first).not.toContain(OLDER_THAN_RECORD);
+  const second = window(clock, r);
+  expect(second).toContain(`since recorded: 0 XP over 6.6 h, 0 quests, 0 deaths\n${OLDER_THAN_RECORD}`);
+  // Re-recorded with since: the window starts on the 25th, and the nudge goes.
+  rules = [sharedRule({ ...record, since: "2026-11-25T19:00Z" })];
+  expect(made).toBe(rules[0]!.setAt!);
+  const third = window(clock, r);
+  expect(third).toContain('(set 2026-11-25T19:00Z; why: 2 deaths at Rockjaw (Nov 25)) · since: 0 XP over 61.0 h, 0 quests, 0 deaths');
+  expect(third).toContain("STALL:");
+  expect(third).not.toContain(OLDER_THAN_RECORD);
+});
+
+test("a stall with no rules recorded says how to record one; windows out of the world do not count", () => {
+  const { clock, r } = setup({ stall: { xpWindows: 2 } });
+  window(clock, r);
+  // Logged out for a review: level 0 every minute.
+  for (let m = 1; m <= 30; m++) {
+    clock.now += MIN;
+    r.sample({ level: 0, xp: 0, max: 0 });
+  }
+  expect(r.reflect()).not.toContain("STALL:");
+  const text = window(clock, r);
+  expect(text).toContain("STALL: no experience in your last 2 reviews");
+  expect(text).toContain(NO_RULES);
+});
+
+test("no quest handed in for the quest span is a stall even while experience comes in", () => {
+  const { clock, r } = setup({ stall: { questHours: 1 } });
+  expect(window(clock, r, 300)).not.toContain("STALL:");
+  expect(window(clock, r, 300)).toContain("STALL: no quest handed in for 1.0 h.");
+});
+
+test("without the scorecard, a rule's cost comes from the reflection windows logged since", () => {
+  const line = (at: string, score: Record<string, unknown>) => JSON.stringify({ at, score });
+  const log = [
+    line("2026-11-26T13:00:00Z", { window_minutes: 30, xp: 900, quests_done: 1, deaths: 1 }),
+    line("2026-11-26T15:00:00Z", { window_minutes: 30, xp_per_hour: 1_919_247 }),
+    line("2026-11-26T15:30:00Z", { window_minutes: 30, xp: 0, quests_done: 0, deaths: 0 }),
+    "torn",
+    line("2026-11-26T16:00:00Z", { window_minutes: 30, xp: 20, quests_done: 0, deaths: 1 }),
+  ].join("\n");
+  expect(costFromReflections(log, Date.parse("2026-11-26T14:10:00Z"))).toEqual({ hours: 1, xp: 20, quests: 0, deaths: 1 });
+  expect(costFromReflections(log, Date.parse("2026-11-27T00:00:00Z"))).toBeUndefined();
+});
+
+test("replay: a ban rewritten and kept every review for 30 h shows its whole history and asks for the case against it", () => {
+  // A synthetic rules.json shaped like a stalled agent's: one restriction revised every 5 h as a
+  // new record (each dropped "revised as"), a keep at every 30-minute review, and a rule never kept.
+  const H = 3_600_000;
+  const T0 = Date.UTC(2026, 10, 28, 1, 22);
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const records: Record<string, unknown>[] = [];
+  for (let i = 0; i < 6; i++) {
+    const at = T0 + i * 5 * H;
+    const keeps = Array.from({ length: 10 }, (_, k) => at + (k + 1) * 0.5 * H).map((t, k) => ({
+      at: iso(t),
+      because: `the ledge is still too dangerous (version ${i + 1}, keep ${k + 1})`,
+      ...(k === 9 ? { drop_if: `a level-16 group forms (version ${i + 1})` } : {}),
+    }));
+    records.push({
+      id: i + 1,
+      rule: `stay off the ledge road (version ${i + 1})`,
+      why: "two deaths on the ledge",
+      set_at: iso(at),
+      ...(i ? { replaces: i } : {}),
+      keeps,
+      ...(i < 5 ? { dropped: { at: iso(at + 5 * H), why: `revised as: stay off the ledge road (version ${i + 2})` } } : {}),
+    });
+  }
+  records.push({ id: 7, rule: "no fishing", why: "boring", set_at: iso(T0 + H) });
+  const home = mkdtempSync(join(tmpdir(), "wp-replay-"));
+  writeFileSync(join(home, "rules.json"), JSON.stringify(records, null, 2));
+  const notes = new Notes(home);
+  const clock = { now: T0 };
+  const r = new Reflection({
+    now: () => clock.now,
+    onReflect: () => {},
+    rules: () => notes.sharedRules(),
+    memory: () => "- Ledge road: two deaths.\nkeep: because I will try the north road at the next review\n",
+    measure: () => (from) => ({ hours: (clock.now - from) / H, xp: 0, quests: 0, deaths: 0 }),
+  });
+  let text = "";
+  for (let n = 0; n < 61; n++) text = window(clock, r);
+  expect(clock.now).toBe(T0 + 30.5 * H);
+  expect(text).toContain(
+    '- #6 rule "stay off the ledge road (version 6)" (first set 2026-11-28 01:22Z as #1, revised 5 times; why: two deaths on the ledge) · since first set: 0 XP over 30.5 h, 0 quests, 0 deaths · kept 60 times, last 2026-11-29 07:22Z because the ledge is still too dangerous (version 6, keep 10) (drop if: a level-16 group forms (version 6))',
+  );
+  const decision = text.slice(text.indexOf("STALL: no experience in your last 61 reviews"));
+  expect(decision).toContain("Rules you have kept or rewritten again and again since this stall began (2026-11-28 01:22Z):");
+  expect(decision).toContain(
+    '- #6 "stay off the ledge road (version 6)": kept 60 times and rewritten 5 times during this stall, over 30.0 h. Your last reasons: "the ledge is still too dangerous (version 6, keep 9)" (2026-11-29 06:52Z); "the ledge is still too dangerous (version 6, keep 10)" (2026-11-29 07:22Z). You said you would drop it if: "a level-16 group forms (version 6)". Is that true now?',
+  );
+  expect(decision).toContain("write the strongest case for dropping or loosening it");
+  expect(decision).toContain("If your own rules are the cause, changing them is the concrete change");
+  expect(decision).toContain('Last stall review you said: "keep: because I will try the north road at the next review".');
+  // The rule never kept is not in the history block.
+  expect(decision).not.toContain('"no fishing"');
+  rmSync(home, { recursive: true });
 });

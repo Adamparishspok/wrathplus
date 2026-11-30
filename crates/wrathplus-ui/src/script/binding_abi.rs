@@ -56,6 +56,16 @@ pub(crate) fn ftol_arg(lua: &Lua, v: Value, usage: &'static str) -> mlua::Result
     }
 }
 
+/// [`number_arg`] for the bindings that convert with `lua_tointeger` (`0x84e070`): a bare `fistp`
+/// (`0x84e0a4`) under the default control word, so the argument rounds half to even; NaN or past
+/// `i32` is `i32::MIN`.
+pub(crate) fn tointeger_arg(lua: &Lua, v: Value, usage: &'static str) -> mlua::Result<i32> {
+    match lua.coerce_number(v)? {
+        Some(n) => Ok(super::item_arg::tointeger(n) as i32),
+        None => Err(mlua::Error::RuntimeError(usage.into())),
+    }
+}
+
 /// Shape D: an `is-number`-gated flag whose failure keeps its zero instead of raising. The value
 /// must be strictly `> 0.0` (`0x53303f`), so 0, a negative and NaN are false and `0.5` or `"1"`
 /// true; `SetInventoryItem`'s `nameOnly` is one.
@@ -70,6 +80,19 @@ pub(crate) fn positive_number_flag(lua: &Lua, v: Value) -> mlua::Result<bool> {
 pub(crate) fn coerced_number(lua: &Lua, v: Option<Value>) -> f64 {
     v.and_then(|v| lua.coerce_number(v).ok().flatten())
         .unwrap_or(0.0)
+}
+
+/// `lua_isnumber` (`0x84df20`) as a predicate: a number or a numeric string; absent is false.
+pub(crate) fn is_number(lua: &Lua, v: Option<&Value>) -> bool {
+    v.is_some_and(|v| lua.coerce_number(v.clone()).ok().flatten().is_some())
+}
+
+/// `lua_isstring` (`0x84df60`) as a predicate: a string or a number; absent is false.
+pub(crate) fn is_string(v: Option<&Value>) -> bool {
+    matches!(
+        v,
+        Some(Value::String(_) | Value::Integer(_) | Value::Number(_))
+    )
 }
 
 /// `lua_isstring` (`0x84df60`) then `lua_tolstring`, raising the binding's `Usage:` on failure: a
@@ -224,8 +247,8 @@ pub(crate) fn bool_or_default(v: Option<&Value>, default: bool) -> bool {
 
 /// The 1.12 predicate return: `1` for true, nil for false, never a Lua boolean. The widget and
 /// `Unit*` predicates push the number 1 (`0x6f3810`) or nil (`0x6f37f0`); outside the base library
-/// (`rawequal`, `pcall`, `xpcall`), the one binding that calls `lua_pushboolean` (`0x6f39f0`) is
-/// `IsPetAttackActive` (`0x4be0e0`). Direct comparisons see it: stock `UIOptionsFrame.xml:310`
+/// (`rawequal`, `pcall`, `xpcall`), the one binding that calls `lua_pushboolean` (`0x84e4d0`) is
+/// `IsPetAttackActive` (`0x5d3160`). Direct comparisons see it: stock `UIOptionsFrame.xml:310`
 /// saves `tostring(this:GetChecked())` and `BuffFrame.lua:71` compares it with `"1"`. The false
 /// leg is per binding: `IsEnabled` (`0x7800b0`) and numeric getters such as `UnitLevel`
 /// (`0x518144`) answer 0 and do not use this.

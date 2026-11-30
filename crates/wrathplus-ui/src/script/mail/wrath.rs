@@ -146,8 +146,8 @@ fn install_family(lua: &mlua::Lua) -> mlua::Result<()> {
     )?;
 
     // ComplainInboxItem(index): a sender already reported prints COMPLAINT_ADDED as a system
-    // line; otherwise the sender is recorded, App sends the complaint, and CLOSE_INBOX_ITEM fires
-    // with the 1-based index.
+    // line (`0x56fb97`, no catalog row); otherwise the sender is recorded, App sends the
+    // complaint, and CLOSE_INBOX_ITEM fires with the 1-based index.
     g.set(
         "ComplainInboxItem",
         lua.create_function(|lua, args: MultiValue| {
@@ -175,16 +175,9 @@ fn install_family(lua: &mlua::Lua) -> mlua::Result<()> {
                 }
             };
             if reported {
-                let text: Value = lua.globals().get("COMPLAINT_ADDED")?;
-                let text = match text {
-                    Value::String(s) => s.to_str()?.to_string(),
-                    _ => "COMPLAINT_ADDED".to_string(),
-                };
-                super::super::tick::fire_event_into(
-                    lua,
-                    "CHAT_MSG_SYSTEM",
-                    vec![ScriptValue::Str(text)],
-                );
+                let key = "COMPLAINT_ADDED";
+                let text = crate::strings::global(lua, key).unwrap_or_else(|| key.to_string());
+                super::super::ui_errors::system_line(lua, text);
             } else {
                 super::super::tick::fire_event_into(
                     lua,
@@ -596,11 +589,9 @@ mod family_tests {
         .unwrap();
         assert_eq!(
             s.eval::<Vec<String>>("return SEEN").unwrap(),
-            vec![
-                "CLOSE_INBOX_ITEM:1".to_string(),
-                "CHAT_MSG_SYSTEM:added".to_string()
-            ]
+            vec!["CLOSE_INBOX_ITEM:1".to_string()]
         );
+        assert_eq!(s.take_system_lines(), ["added"]);
         assert_eq!(
             s.take_wrath_mail_requests(),
             vec![WrathMailRequest::Complain {
@@ -659,5 +650,51 @@ mod family_tests {
                 .unwrap(),
             vec!["A".to_string(), "B".to_string(), "C".to_string()]
         );
+    }
+
+    /// 12340's inbox miss shapes (`0x56e935`-`0x56e99c`, `0x56ec44`-`0x56ec93`), and the first
+    /// stack count, given only for a one-attachment mail.
+    #[test]
+    fn inbox_misses_and_the_single_stack_count_follow_12340() {
+        let mut s = crate::script::UiScript::new().unwrap();
+        let shape = |s: &crate::script::UiScript, call: &str| -> String {
+            s.eval(&format!(
+                "local t = {{n = select('#', {call}), {call}}} local o = {{}} \
+                 for i = 1, t.n do o[i] = tostring(t[i]) end return table.concat(o, ',')"
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            shape(&s, "GetInboxHeaderInfo(99)"),
+            "nil,nil,nil,nil,0,0,0,nil,nil,nil,nil,nil,nil,nil"
+        );
+        assert_eq!(shape(&s, "GetInboxInvoiceInfo(99)"), "nil,nil,nil,0,0,0,0");
+        let usage = s.run("GetInboxHeaderInfo()").unwrap_err().to_string();
+        assert!(
+            usage.contains("Usage: GetInboxHeaderInfo(index)"),
+            "{usage}"
+        );
+        let att = |count| Attachment {
+            entry: 2589,
+            count,
+            ..Default::default()
+        };
+        let row = |attachments: Vec<Attachment>| Row {
+            header: crate::script::MailInboxRow {
+                item_count: attachments.len() as u32,
+                ..Default::default()
+            },
+            attachments,
+            ..Default::default()
+        };
+        s.set_wrath_mail(Some(Inbox {
+            total_count: 2,
+            rows: vec![row(vec![att(5), att(7)]), row(vec![att(3)])],
+        }));
+        let quantity = |i: u32| {
+            s.eval::<Option<i64>>(&format!("return select(14, GetInboxHeaderInfo({i}))"))
+                .unwrap()
+        };
+        assert_eq!((quantity(1), quantity(2)), (None, Some(3)));
     }
 }
