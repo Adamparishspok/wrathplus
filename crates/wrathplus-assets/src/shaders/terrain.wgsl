@@ -17,7 +17,7 @@
     mesh_functions,
     forward_io::Vertex,
     view_transformations::position_world_to_clip,
-    mesh_view_bindings::{view, lights},
+    mesh_view_bindings::{view, lights, globals},
     shadows::fetch_directional_shadow,
     mesh_bindings::mesh,
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
@@ -214,6 +214,18 @@ fn tp_noise(x: vec2<f32>) -> f32 {
                mix(tp_hash(i + vec2<f32>(0.0, 1.0)), tp_hash(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
 }
 
+// Wetness (row 20.z = 1 + wet, rain only): value noise for the puddle mask.
+fn wet_hash(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+fn wet_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(wet_hash(i), wet_hash(i + vec2<f32>(1.0, 0.0)), u.x),
+               mix(wet_hash(i + vec2<f32>(0.0, 1.0)), wet_hash(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
+}
+
 @fragment
 fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     // The far-clip wall: the reference clips the detailed world per pixel at its far plane
@@ -328,12 +340,51 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         let toward = max(dot(-vdir, lh), 0.0);
         dusk_rim = sd * (0.35 * pow(1.0 - max(dot(wn, vdir), 0.0), 3.0) * toward * sun_low);
     }
+    // Rain: darker albedo, then (after lighting) a grazing sky sheen and flat-ground puddles.
+    let wet = clamp(wow_light.point_count.z - 1.0, 0.0, 1.0);
+    let wet_vdir = normalize(view.world_position.xyz - in.world_position.xyz);
+    let wet_fres = pow(1.0 - max(dot(wn, wet_vdir), 0.0), 6.0);
+    let wet_flat = smoothstep(0.9, 0.98, wn.y);
+    let wet_pud = wet_flat * smoothstep(0.5, 0.8, wet) * smoothstep(0.50, 0.57, wet_noise(wp.xz / 9.0) * 0.65 + wet_noise(wp.xz / 3.1) * 0.35);
+    // Wet soil and grass go deeper and richer, not paler: darker and ~10% more saturated.
+    color *= 1.0 - 0.18 * wet - 0.12 * wet_pud;
+    color = mix(vec3<f32>(dot(color, vec3<f32>(0.299, 0.587, 0.114))), color, 1.0 + 0.10 * wet);
     let diffuse_term = color * primary * dusk_tint * (0.3 * shadow_lit + 0.7) + dusk_rim * shadow_lit;
     var spec_term = in.specular * specmask * shadow_lit;
     if (wow_light.sh_c16.w > 0.5 && (mesh[in.instance_index].flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u) {
         spec_term *= sun_visibility;
     }
-    var tuned = clamp(diffuse_term + spec_term, vec3<f32>(0.0), vec3<f32>(1.0));
+    // The sky colour (fog) mirrored: a faint film on all wet ground at grazing angles, a strong fresnel in puddles.
+    let wet_sky = wow_light.fog_color.rgb * 1.05;
+    // Dry-ground film: grazing angles only (~40% of before, no near-ground film). Puddles reflect a darker sky.
+    let wet_k = wet * 0.12 * wet_fres * (1.0 - wet_pud) + wet_pud * (0.25 + 0.4 * wet_fres);
+    let wet_mir = mix(wet_sky, wet_sky * 0.55, wet_pud);
+    var tuned = mix(diffuse_term + spec_term, wet_mir, clamp(wet_k, 0.0, 0.9) * (0.4 + 0.6 * shadow_lit));
+    // Puddle ripples: one expanding ring per ~0.6 m cell, staggered by cell hash, only inside puddles.
+    let rc = wp.xz * 1.6;
+    let rcell = floor(rc);
+    let rph = fract(globals.time * 0.7 + wet_hash(rcell));
+    let rctr = vec2<f32>(0.25) + 0.5 * vec2<f32>(wet_hash(rcell + vec2<f32>(7.0, 3.0)), wet_hash(rcell + vec2<f32>(1.0, 9.0)));
+    let ring = smoothstep(0.07, 0.0, abs(length(fract(rc) - rctr) - rph * 0.28)) * (1.0 - rph);
+    tuned += wet_sky * (wet_pud * 0.6 * ring);
+    // Puddle glints: small bright flecks of sky, and a mid-tone lift on wet ground so it never just goes dark.
+    tuned += wet_sky * (wet_pud * 0.45 * smoothstep(0.72, 0.9, wet_noise(wp.xz * 5.0)));
+    // Lantern glints: the shared point-light table (row 20+), specular on wet ground; wide streaks in puddles.
+    var lant = vec3<f32>(0.0);
+    let lcount = min(u32(wow_light.point_count.x), 24u);
+    for (var li2 = 0u; li2 < lcount; li2++) {
+        let lp = wow_light.points[2u * li2];
+        let ldv = lp.xyz - wp;
+        let ld = length(ldv);
+        if (ld < lp.w) {
+            let lh = normalize(normalize(ldv) + wet_vdir);
+            let lsp = pow(max(dot(wn, lh), 0.0), mix(64.0, 14.0, wet_pud));
+            let latt = 1.0 - ld / lp.w;
+            lant += wow_light.points[2u * li2 + 1u].rgb * (lsp * latt * latt);
+        }
+    }
+    tuned += lant * (wet * (0.25 + 0.75 * wet_pud) * 1.2);
+    tuned = clamp(tuned, vec3<f32>(0.0), vec3<f32>(1.0));
 
     // Gamma-space GL_LINEAR fog on planar eye-Z, as the reference computes `fogcoord`, not radial
     // distance. Per pixel matches its per-vertex fog, since a linear factor interpolates exactly.

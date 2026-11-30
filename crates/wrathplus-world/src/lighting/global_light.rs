@@ -246,8 +246,9 @@ fn build_light_data(
     );
     // Row 20 `.z`: the painted sky ([`crate::sky::PaintedSky`]), which `wdl.wgsl` reads to shade the
     // far band as hazy relief instead of the flat fog slab. Off, the lane stays 0.
-    if painted.is_some_and(|p| p.enabled) {
-        rows[20][2] = 1.0;
+    if painted.as_ref().is_some_and(|p| p.enabled) {
+        // `.z` = 1 + wetness: every reader tests `> 0.5`, the terrain/M2 shaders read `z - 1`.
+        rows[20][2] = 1.0 + painted.as_ref().map_or(0.0, |p| p.wet.clamp(0.0, 1.0));
         // Row 20 `.w`: the painted dusk rim/warm tint (terrain + M2 shaders). `WOW_RIM=0` kills it.
         static RIM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *RIM.get_or_init(|| std::env::var("WOW_RIM").as_deref() != Ok("0")) {
