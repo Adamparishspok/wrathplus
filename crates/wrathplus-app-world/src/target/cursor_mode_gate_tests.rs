@@ -52,7 +52,7 @@ fn highlightable_gates_the_quest_object_but_not_the_plain_door() {
         Some(3),
         GoOverrides::default()
     ));
-    for t in [GO_TYPE_GUARDPOST, GO_TYPE_MAX + 1, 99, -1] {
+    for t in [GO_TYPE_GUARDPOST, GO_TYPE_LAST_33X + 1, 99, -1] {
         assert!(strategy_is_default(t), "type {t} takes the default arm");
         assert!(!highlightable_flags(t, 0, 0, None, GoOverrides::default()));
         assert!(!mouseover_eligible(
@@ -64,7 +64,7 @@ fn highlightable_gates_the_quest_object_but_not_the_plain_door() {
             GoOverrides::default()
         ));
     }
-    for t in (0..=GO_TYPE_MAX).filter(|t| *t != GO_TYPE_GUARDPOST) {
+    for t in (0..=GO_TYPE_LAST_33X).filter(|t| *t != GO_TYPE_GUARDPOST) {
         assert!(!strategy_is_default(t), "type {t} has its own strategy");
     }
     assert!(!highlightable_flags(
