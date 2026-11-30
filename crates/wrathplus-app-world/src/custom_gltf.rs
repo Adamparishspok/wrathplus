@@ -748,7 +748,7 @@ pub(crate) fn make_unlit(
     );
 }
 
-/// LAB_CLIFF_LOOK=1 (default off): far rim cliffs get welded smooth normals and distance-graded aerial perspective.
+/// LAB_CLIFF_LOOK=1 (default off): far rim cliffs get welded smooth normals and a neutral-warm shadow fill.
 fn cliff_look_on() -> bool {
     std::env::var("LAB_CLIFF_LOOK").as_deref() == Ok("1")
 }
@@ -778,7 +778,6 @@ fn cliff_look(
     let t = ((dist - 60.0) / 260.0).clamp(0.0, 1.0);
     let t = t * t * (3.0 - 2.0 * t);
     let bucket = (t * 6.0).round() as u8;
-    info!("cliff_look: dist {dist:.0} t {t:.2}");
     for e in children.iter_descendants(ready.entity) {
         if let Ok(Mesh3d(h)) = meshes_q.get(e) {
             if done.insert(h.id()) {
@@ -824,16 +823,10 @@ fn cliff_look(
                 let k = (mh.id(), bucket);
                 let nh = buckets.entry(k).or_insert_with(|| {
                     let mut m = materials.get(mh).cloned().unwrap_or_default();
-                    let c = m.base_color.to_linear();
-                    let l = (c.red + c.green + c.blue) / 3.0;
-                    let g = 1.0 * t; // desaturate, then blue-shift: layers separate by distance
-                    let sky = [0.55, 0.70, 0.95];
-                    let mix = |v: f32, s: f32| (v + (l - v) * g * 0.5) * (1.0 - 0.8 * t) + s * l.max(0.45) * 0.8 * t;
-                    m.base_color = Color::linear_rgba(mix(c.red, sky[0]), mix(c.green, sky[1]), mix(c.blue, sky[2]), c.alpha);
                     // Shadow-side lift: sky fill scaled by the albedo (emissive * emissive_texture), so noon rock never goes near-black.
                     if m.emissive_texture.is_none() {
                         m.emissive_texture = m.base_color_texture.clone();
-                        m.emissive = LinearRgba::rgb(0.30, 0.36, 0.48) * (1.0 - 0.5 * t);
+                        m.emissive = LinearRgba::rgb(0.27, 0.25, 0.22) * (1.0 - t) // neutral-warm sky fill; far ridges (t=1) unchanged;
                     }
                     let h = materials.add(m);
                     lit_set.0.insert(h.id());
