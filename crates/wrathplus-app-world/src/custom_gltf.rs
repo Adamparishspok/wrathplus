@@ -271,6 +271,9 @@ struct Prop {
     /// The map this prop stands on; absent: the layout's map.
     #[serde(default)]
     map: Option<u32>,
+    /// Window glow of this instance, 0 (dark house) to 1 (full); absent: houses pick 0, 0.6 or 1 from their position (~30% dark).
+    #[serde(default)]
+    glow: Option<f32>,
 }
 
 #[derive(Component)]
@@ -325,7 +328,7 @@ fn read_layout() -> Option<Layout> {
     match parsed {
         Ok(l) => Some(l),
         Err(e) => {
-            warn!("custom_gltf: props layout {path:?} unreadable: {e}");
+            error!("LAYOUT REJECTED: {path:?}: {e}");
             None
         }
     }
@@ -373,12 +376,18 @@ fn place_props(
             ));
         }
         if let Some(def) = layout.flames.get(p.flame.as_deref().unwrap_or(&p.model)) {
-            e.insert(flames::FlameSocket::new(def));
+            e.insert(flames::FlameSocket::new(def, p.map.is_none_or(|m| m == layout.map)));
         }
         if let Some(g) = layout.gain.get(&p.model) {
             e.insert(PropGain(*g));
         }
+        if let Some(f) = p.glow.or_else(|| glow::auto_factor(&p.model, &p.kind, p.pos)) {
+            e.insert(glow::PropGlow(f.clamp(0.0, 1.0)));
+        }
         e.observe(make_unlit);
+        if (p.kind == "rimcliff" || p.model.contains("cliff") || p.model.contains("rock_ledge")) && cliff_look_on() {
+            e.observe(cliff_look);
+        }
         if p.kind == "ambient" {
             // A WoW flying doodad (bird, butterfly) loops its one animation; ours carries the flight path.
             let clip = assets
@@ -429,7 +438,8 @@ fn place_props(
             .insert(avian3d::prelude::ColliderConstructorHierarchy::new(
                 avian3d::prelude::ColliderConstructor::TrimeshFromMesh,
             ))
-            .observe(own_static_bodies);
+            .observe(own_static_bodies)
+            .observe(decal_floors);
         } else if matches!(p.kind.as_str(), "rock" | "deadwood") {
             // Walkable like a WoW doodad: the mover stands on any default-layer collider.
             e.insert(avian3d::prelude::ColliderConstructorHierarchy::new(
@@ -501,6 +511,21 @@ fn own_static_bodies(
             commands
                 .entity(e)
                 .insert(avian3d::prelude::RigidBody::Static);
+        }
+    }
+}
+
+/// A walk-in building's floors take ground decals (the unit blob shadow, the selection ring), as a WMO's do: without
+/// it a character in a glTF interior (the crypts) stands on the floor with no contact shadow.
+fn decal_floors(
+    ready: On<avian3d::prelude::ColliderConstructorHierarchyReady>,
+    mut commands: Commands,
+    kids: Query<&Children>,
+    colliders: Query<(), With<avian3d::prelude::Collider>>,
+) {
+    for e in kids.iter_descendants(ready.entity) {
+        if colliders.contains(e) {
+            commands.entity(e).insert(wrathplus_world::collision::GroundDecalSurface);
         }
     }
 }
@@ -621,7 +646,7 @@ pub(crate) fn make_unlit(
     ready: On<SceneInstanceReady>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
-    gains: Query<&PropGain>,
+    (gains, prop_glow): (Query<&PropGain>, Query<&glow::PropGlow>),
     tuning: Option<Res<crate::tuning::WorldTuning>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -639,6 +664,8 @@ pub(crate) fn make_unlit(
     let mut glow_meshes = Vec::new();
     let mut swirl_meshes = Vec::new();
     let mut glow_mask_hit = false;
+    let glow_factor = prop_glow.get(ready.entity).map(|g| g.0).unwrap_or(1.0);
+    let mut retarget: Vec<(Entity, StandardMaterial, [f32; 3])> = Vec::new();
     let gain = gains.get(ready.entity).map_or(1.0, |g| g.0);
     let lit = crate::tuning::WorldTuning::get(&tuning).model_light.lit && !lab_modern();
     let mut n = 0;
@@ -664,6 +691,12 @@ pub(crate) fn make_unlit(
                 }
                 if glow_params.enabled && !swirled && glow::register(&mut glow_set, h.0.id(), m, mname, masked) {
                     glow_meshes.push(e);
+                    if glow_factor < 0.999 {
+                        // The material is shared by every instance of the model: this instance gets its own copy, painted at its factor.
+                        if let Some(b) = glow_set.base_of(h.0.id()) {
+                            retarget.push((e, m.clone(), [b[0] * glow_factor, b[1] * glow_factor, b[2] * glow_factor]));
+                        }
+                    }
                 }
                 if let Some(img) = m
                     .base_color_texture
@@ -684,6 +717,12 @@ pub(crate) fn make_unlit(
             }
         }
     }
+    for (e, copy, base) in retarget {
+        let h = materials.add(copy);
+        glow_set.set_base(h.id(), base);
+        lit_set.0.insert(h.id());
+        commands.entity(e).insert(MeshMaterial3d(h));
+    }
     if !swirl_meshes.is_empty() {
         commands.entity(ready.entity).insert(swirl::SwirlProp::new(swirl_meshes));
     }
@@ -699,6 +738,7 @@ pub(crate) fn make_unlit(
         commands.entity(ready.entity).insert(glow::GlowBuilding {
             meshes: glow_meshes,
             halo_size: if glow_scene_is_lantern { 1.6 } else { 2.5 },
+            factor: glow_factor,
             ..default()
         });
     }
@@ -706,6 +746,103 @@ pub(crate) fn make_unlit(
         "custom_gltf: scene ready, {n} materials ({})",
         if lit { "lit by the world sun" } else { "unlit" }
     );
+}
+
+/// LAB_CLIFF_LOOK=1 (default off): far rim cliffs get welded smooth normals and distance-graded aerial perspective.
+fn cliff_look_on() -> bool {
+    std::env::var("LAB_CLIFF_LOOK").as_deref() == Ok("1")
+}
+
+/// The cliff kit glbs are triangle soup (no shared vertices, normals ~ face normals), so every Tripo facet shows.
+/// Weld by position, sum angle-weighted face normals (faces within ~60 deg of each other only), and write them back.
+/// Then tint the instance's material toward sky blue by its distance from the camera (aerial perspective).
+fn cliff_look(
+    ready: On<SceneInstanceReady>,
+    children: Query<&Children>,
+    meshes_q: Query<&Mesh3d>,
+    mats_q: Query<&MeshMaterial3d<StandardMaterial>>,
+    xf: Query<&GlobalTransform>,
+    cam: Query<&GlobalTransform, With<WorldCamera>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut done: Local<std::collections::HashSet<AssetId<Mesh>>>,
+    mut buckets: Local<std::collections::HashMap<(AssetId<StandardMaterial>, u8), Handle<StandardMaterial>>>,
+    mut lit_set: ResMut<ModelMaterials>,
+    mut commands: Commands,
+) {
+    use bevy::mesh::{Indices, VertexAttributeValues as V};
+    let dist = match (xf.get(ready.entity), cam.single()) {
+        (Ok(a), Ok(c)) => a.translation().distance(c.translation()),
+        _ => 300.0,
+    };
+    let t = ((dist - 60.0) / 260.0).clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    let bucket = (t * 6.0).round() as u8;
+    info!("cliff_look: dist {dist:.0} t {t:.2}");
+    for e in children.iter_descendants(ready.entity) {
+        if let Ok(Mesh3d(h)) = meshes_q.get(e) {
+            if done.insert(h.id()) {
+                if let Some(m) = meshes.get_mut(h) {
+                    let pos: Vec<[f32; 3]> = match m.attribute(Mesh::ATTRIBUTE_POSITION) {
+                        Some(V::Float32x3(v)) => v.clone(),
+                        _ => continue,
+                    };
+                    let idx: Vec<u32> = match m.indices() {
+                        Some(Indices::U32(i)) => i.clone(),
+                        Some(Indices::U16(i)) => i.iter().map(|&x| x as u32).collect(),
+                        None => (0..pos.len() as u32).collect(),
+                    };
+                    let key = |p: &[f32; 3]| [(p[0] * 50.0).round() as i32, (p[1] * 50.0).round() as i32, (p[2] * 50.0).round() as i32];
+                    let mut ids = std::collections::HashMap::new();
+                    let weld: Vec<usize> = pos.iter().map(|p| { let n = ids.len(); *ids.entry(key(p)).or_insert(n) }).collect();
+                    let tri_n = |t: &[u32]| {
+                        let (a, b, c) = (Vec3::from(pos[t[0] as usize]), Vec3::from(pos[t[1] as usize]), Vec3::from(pos[t[2] as usize]));
+                        (b - a).cross(c - a)
+                    };
+                    let mut acc = vec![Vec3::ZERO; ids.len()];
+                    for t in idx.chunks_exact(3) {
+                        let n = tri_n(t); // area-weighted
+                        for &v in t { acc[weld[v as usize]] += n; }
+                    }
+                    let mut out = vec![[0.0, 1.0, 0.0]; pos.len()];
+                    let mut sm = vec![Vec3::ZERO; pos.len()];
+                    // crease: a vertex takes the welded normal only if its own face agrees within ~60 deg
+                    for t in idx.chunks_exact(3) {
+                        let f = tri_n(t).normalize_or_zero();
+                        for &v in t {
+                            let w = acc[weld[v as usize]].normalize_or_zero();
+                            sm[v as usize] = if f.dot(w) > 0.5 { w } else { f };
+                        }
+                    }
+                    for (o, s) in out.iter_mut().zip(&sm) { *o = s.to_array(); }
+                    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, out);
+                }
+            }
+        }
+        {
+            if let Ok(MeshMaterial3d(mh)) = mats_q.get(e) {
+                let k = (mh.id(), bucket);
+                let nh = buckets.entry(k).or_insert_with(|| {
+                    let mut m = materials.get(mh).cloned().unwrap_or_default();
+                    let c = m.base_color.to_linear();
+                    let l = (c.red + c.green + c.blue) / 3.0;
+                    let g = 1.0 * t; // desaturate, then blue-shift: layers separate by distance
+                    let sky = [0.55, 0.70, 0.95];
+                    let mix = |v: f32, s: f32| (v + (l - v) * g * 0.5) * (1.0 - 0.8 * t) + s * l.max(0.45) * 0.8 * t;
+                    m.base_color = Color::linear_rgba(mix(c.red, sky[0]), mix(c.green, sky[1]), mix(c.blue, sky[2]), c.alpha);
+                    // Shadow-side lift: sky fill scaled by the albedo (emissive * emissive_texture), so noon rock never goes near-black.
+                    if m.emissive_texture.is_none() {
+                        m.emissive_texture = m.base_color_texture.clone();
+                        m.emissive = LinearRgba::rgb(0.30, 0.36, 0.48) * (1.0 - 0.5 * t);
+                    }
+                    let h = materials.add(m);
+                    lit_set.0.insert(h.id());
+                    h
+                }).clone();
+                commands.entity(e).insert(MeshMaterial3d(nh));
+            }
+        }
+    }
 }
 
 fn lab_modern() -> bool {
@@ -754,8 +891,11 @@ fn sync_model_light(
     mut last: Local<Option<bool>>,
     inside: Res<CustomIndoors>,
     map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
+    sky: Option<Res<wrathplus_world::sky::PaintedSky>>,
 ) {
     let t = crate::tuning::WorldTuning::get(&tuning).model_light;
+    // Wet props read darker: rain takes up to 10% off the sun and ambient (outdoors only).
+    let wet = if inside.0 { 1.0 } else { 1.0 - 0.1 * sky.map_or(0.0, |s| s.wet.clamp(0.0, 1.0)) };
     // Our dungeon interiors (crypt 901, spire 902) take their own Light row's ambient (dark, cool), not the village's warm fixed one.
     let warm_indoors = inside.0 && !map.is_some_and(|m| matches!(m.0, 901 | 902));
     if *last != Some(t.lit) {
@@ -787,7 +927,8 @@ fn sync_model_light(
         * LUX_PER_UNIT
         * t.sun_gain.max(0.0)
         * k
-        * if inside.0 { INDOOR_SUN } else { 1.0 };
+        * if inside.0 { INDOOR_SUN } else { 1.0 }
+        * wet;
     let mut shadow_sun = false;
     for mut sun in &mut shadow_suns {
         if sun.shadows_enabled {
@@ -824,7 +965,7 @@ fn sync_model_light(
         color(l.ambient, 1.0)
     };
     let brightness =
-        LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0) * if warm_indoors { 0.6 } else { k };
+        LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0) * if warm_indoors { 0.6 } else { k * wet };
     if ambient.color != want || ambient.brightness != brightness {
         ambient.color = want;
         ambient.brightness = brightness;
@@ -2132,7 +2273,8 @@ struct GearPart {
     #[serde(default)]
     female: Option<String>,
     /// Per-body files by the body's `custom://` path (gear.json `bodies`): a skinned shell fitted to that body
-    /// (tools/make_shell.py SHELL_BODY); a body not listed wears `file`.
+    /// (tools/make_shell.py SHELL_BODY), or a skin layer in that body's UV layout (tools/bake_starter.py);
+    /// "" = none for that body; a body not listed wears `file` (`female` for a female body's layer).
     #[serde(default)]
     bodies: std::collections::HashMap<String, String>,
 }
@@ -2198,7 +2340,7 @@ fn read_gear() -> Option<GearFile> {
         .map_err(|e| e.to_string())
         .and_then(|b| serde_json::from_slice::<GearFile>(&b).map_err(|e| e.to_string()));
     parsed
-        .map_err(|e| warn!("custom_gltf: gear file {path:?} unreadable: {e}"))
+        .map_err(|e| error!("DATA REJECTED: {path:?}: {e}"))
         .ok()
 }
 
@@ -2265,11 +2407,13 @@ fn sync_gear(
                     .first()
                     .filter(|p| !p.file_for(&f.src).is_empty());
                 if let (Some(s), Some(part)) = (skins.as_mut(), part) {
-                    let male = assets.load(format!("custom://{}", part.file));
-                    let female = part
-                        .female
-                        .as_ref()
-                        .map_or_else(|| male.clone(), |f| assets.load(format!("custom://{f}")));
+                    // A body with a layout of its own (gear.json `bodies`, be_female_base) wears its own layer.
+                    let own = part.file_for(&f.src);
+                    let male = assets.load(format!("custom://{own}"));
+                    let female = match &part.female {
+                        Some(fl) if own == part.file => assets.load(format!("custom://{fl}")),
+                        _ => male.clone(),
+                    };
                     s.layers.insert(slot, (male, female));
                     s.dirty = true;
                 }

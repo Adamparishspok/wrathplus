@@ -407,18 +407,17 @@ fn load_hair_geosets(chain: &mut Chain, profile: &DataProfile) -> Result<HashMap
     }
     Ok(rows
         .into_iter()
-        .map(|(k, v)| (k, style_period(&v.into_values().collect::<Vec<_>>()) as u8))
+        .map(|(k, v)| (k, style_count(&v.into_values().collect::<Vec<_>>()) as u8))
         .collect())
 }
 
 /// How many hair styles a (race, sex)'s CharHairGeosets rows (geoset, scalp; in variation order)
-/// hold: the shortest run the rows repeat. A mod pads its few styles out to the stock count by
-/// cycling them, so a server's stock style numbers still draw hair, yet the dial steps only the
-/// real ones. Stock tables never repeat, so they count every row.
-fn style_period(rows: &[(u32, u32)]) -> usize {
-    (1..=rows.len())
-        .find(|&p| rows.iter().enumerate().all(|(v, r)| *r == rows[v % p]))
-        .unwrap_or(0)
+/// hold: the rows before the first one that repeats an earlier row. A mod pads its few styles out
+/// to the stock count by repeating its haired ones, so a server's stock style numbers (bots, NPC
+/// displays) still draw hair, yet the dial steps only the real ones. No stock hair table repeats a
+/// row, so stock counts every row.
+fn style_count(rows: &[(u32, u32)]) -> usize {
+    (0..rows.len()).find(|&v| rows[..v].contains(&rows[v])).unwrap_or(rows.len())
 }
 
 /// CharacterFacialHairStyles → (race, sex) → variations, keyed on cols 0/1/2 as `0x478740` does.
@@ -471,7 +470,7 @@ fn derive_ranges(
     DialRanges {
         skin: section_axis_count(avail, race, sex, SECTION_SKIN, false),
         face: section_axis_count(avail, race, sex, SECTION_FACE, true),
-        // Hair styles are CharHairGeosets variations (`style_period`), at least 1 (bald), not
+        // Hair styles are CharHairGeosets variations (`style_count`), at least 1 (bald), not
         // CharSections HAIR variations: Orc female has one HAIR variation with no geoset.
         hair_style: hair_geo.get(&(race, sex)).map_or(1, |&n| n.max(1)),
         hair_color: section_axis_count(avail, race, sex, SECTION_HAIR, false),

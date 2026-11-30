@@ -133,12 +133,13 @@ fn self_check_covers_only_the_races_present() {
 }
 
 #[test]
-fn a_cycled_hair_table_counts_only_its_run() {
+fn a_padded_hair_table_counts_only_its_own_styles() {
     let ours = [(2, 0), (3, 0), (4, 0), (0, 1)];
-    let padded: Vec<_> = (0..17).map(|v| ours[v % 4]).collect();
-    assert_eq!(style_period(&padded), 4);
-    assert_eq!(style_period(&ours), 4);
+    let haired = [(2, 0), (3, 0), (4, 0)];
+    let padded: Vec<_> = ours.iter().chain(haired.iter().cycle().take(13)).copied().collect();
+    assert_eq!(style_count(&padded), 4);
+    assert_eq!(style_count(&ours), 4);
     // stock: no repeat, every row counts; a lone bald row is one style
-    assert_eq!(style_period(&[(1, 1), (2, 0), (2, 1)]), 3);
-    assert_eq!(style_period(&[(0, 1)]), 1);
+    assert_eq!(style_count(&[(1, 1), (2, 0), (2, 1)]), 3);
+    assert_eq!(style_count(&[(0, 1)]), 1);
 }
