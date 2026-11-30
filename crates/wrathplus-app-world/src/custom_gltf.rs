@@ -157,7 +157,8 @@ impl Plugin for CustomGltfPlugin {
         let gp = glow::GlowParams::from_env();
         app.insert_resource(gp).init_resource::<glow::GlowMaterials>();
         if gp.enabled {
-            app.add_systems(Update, glow::tend_glow);
+            app.add_systems(Startup, glow::init_halo)
+                .add_systems(Update, (glow::tend_glow, glow::build_halos, glow::face_halos));
         }
         if !lab_modern() {
             app.add_systems(Update, sync_model_light);
@@ -671,13 +672,19 @@ pub(crate) fn make_unlit(
         }
     }
     if !glow_meshes.is_empty() {
+        let scene = roots.get(ready.entity).ok().and_then(|r| r.0.path()).map_or_else(|| format!("{:?}", ready.entity), |p| p.to_string());
+        let glow_scene_is_lantern = scene.contains("lantern");
         info!(
             "glow: {} {} meshes, {}",
-            roots.get(ready.entity).ok().and_then(|r| r.0.path()).map_or_else(|| format!("{:?}", ready.entity), |p| p.to_string()),
+            scene,
             glow_meshes.len(),
             if glow_mask_hit { "mask" } else { "name" }
         );
-        commands.entity(ready.entity).insert(glow::GlowBuilding { meshes: glow_meshes, ..default() });
+        commands.entity(ready.entity).insert(glow::GlowBuilding {
+            meshes: glow_meshes,
+            halo_size: if glow_scene_is_lantern { 1.6 } else { 2.5 },
+            ..default()
+        });
     }
     info!(
         "custom_gltf: scene ready, {n} materials ({})",

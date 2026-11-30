@@ -25,7 +25,7 @@ use wrathplus_world::lighting::WowLighting;
 use wrathplus_world::view::WorldCamera;
 
 pub(super) const GOLD: [f32; 3] = [1.0, 0.45, 0.12]; // ~2200 K lantern amber
-const CULL: f32 = 70.0;
+const CULL: f32 = 260.0;
 const MAX_LIGHTS: usize = 8;
 const LIGHT_RANGE: f32 = 20.0;
 /// Visible-sun elevation (degrees) where the glow is full / gone.
@@ -64,6 +64,175 @@ pub(crate) struct GlowMaterials {
 pub(super) struct GlowBuilding {
     pub meshes: Vec<Entity>,
     pub light: Option<Entity>,
+    /// Halo card size in yd at close range (lantern 1.2, windows 2.5).
+    pub halo_size: f32,
+    pub built: bool,
+    /// World spot of the lit glass (lanterns only): the point light hangs just below it.
+    pub anchor: Option<Vec3>,
+}
+
+/// A soft additive amber card at a lit window or lantern glass; top-level, follows `owner`.
+#[derive(Component)]
+pub(super) struct Halo {
+    owner: Entity,
+    pos: Vec3,
+    size: f32,
+}
+
+#[derive(Resource)]
+pub(super) struct HaloAssets {
+    quad: Handle<Mesh>,
+    mat: Handle<StandardMaterial>,
+}
+
+pub(super) fn init_halo(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    const N: u32 = 64;
+    let mut px = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            let (dx, dy) = ((x as f32 + 0.5) / N as f32 * 2.0 - 1.0, (y as f32 + 0.5) / N as f32 * 2.0 - 1.0);
+            let a = (1.0 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+            px.extend_from_slice(&[255, 255, 255, (a * a * 255.0) as u8]);
+        }
+    }
+    let img = Image::new(
+        Extent3d { width: N, height: N, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        px,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::default(),
+    );
+    let mat = materials.add(StandardMaterial {
+        base_color: Color::linear_rgba(GOLD[0], GOLD[1], GOLD[2], 0.0),
+        base_color_texture: Some(images.add(img)),
+        unlit: true,
+        alpha_mode: AlphaMode::Add,
+        cull_mode: None,
+        fog_enabled: false,
+        ..default()
+    });
+    commands.insert_resource(HaloAssets { quad: meshes.add(Rectangle::new(1.0, 1.0)), mat });
+}
+
+/// Once a building's mask has loaded: cluster the mesh vertices whose UV lands on a white mask pixel
+/// and hang a halo card on each cluster (<= 6). shortcut: needs vertices inside the window UVs.
+pub(super) fn build_halos(
+    mut commands: Commands,
+    halo: Option<Res<HaloAssets>>,
+    mut buildings: Query<(Entity, &mut GlowBuilding)>,
+    parts: Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>, &GlobalTransform)>,
+    meshes: Res<Assets<Mesh>>,
+    materials: Res<Assets<StandardMaterial>>,
+    images: Res<Assets<Image>>,
+) {
+    use bevy::mesh::VertexAttributeValues as V;
+    let Some(halo) = halo else { return };
+    for (e, mut b) in &mut buildings {
+        if b.built {
+            continue;
+        }
+        let mut pts: Vec<Vec3> = Vec::new();
+        let mut pending = false;
+        for m in &b.meshes {
+            let Ok((mesh, mat, gt)) = parts.get(*m) else { continue };
+            let (Some(mesh), Some(mat)) = (meshes.get(&mesh.0), materials.get(&mat.0)) else {
+                pending = true;
+                continue;
+            };
+            let Some(h) = mat.emissive_texture.as_ref() else { continue };
+            let Some(img) = images.get(h) else {
+                pending = true;
+                continue;
+            };
+            let (Some(V::Float32x3(pos)), Some(V::Float32x2(uv))) =
+                (mesh.attribute(Mesh::ATTRIBUTE_POSITION), mesh.attribute(Mesh::ATTRIBUTE_UV_0))
+            else {
+                continue;
+            };
+            let (w, hh) = (img.width() as f32, img.height() as f32);
+            let mut lit: Vec<Vec3> = Vec::new();
+            for (p, t) in pos.iter().zip(uv) {
+                let (x, y) = ((t[0].rem_euclid(1.0) * (w - 1.0)) as u32, (t[1].rem_euclid(1.0) * (hh - 1.0)) as u32);
+                if img.get_color_at(x, y).map(|c| c.to_srgba().red > 0.5).unwrap_or(false) {
+                    lit.push(gt.transform_point(Vec3::from_array(*p)));
+                }
+            }
+            let (lo, hi) = pos.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| {
+                (l.min(Vec3::from_array(*p)), h.max(Vec3::from_array(*p)))
+            });
+            let r = (hi - lo).length() * gt.compute_transform().scale.max_element() * 0.06;
+            // Greedy clusters by distance to a running mean.
+            let mut cl: Vec<(Vec3, f32)> = Vec::new();
+            for p in lit {
+                match cl.iter_mut().find(|(c, _)| c.distance(p) < r) {
+                    Some((c, n)) => {
+                        *c = (*c * *n + p) / (*n + 1.0);
+                        *n += 1.0;
+                    }
+                    None => cl.push((p, 1.0)),
+                }
+            }
+            if b.halo_size < 2.0 {
+                cl.sort_by(|a, b| b.1.total_cmp(&a.1));
+                cl.truncate(1); // a lantern has one glass
+            }
+            pts.extend(cl.into_iter().map(|c| c.0));
+        }
+        if pending {
+            continue;
+        }
+        b.built = true;
+        pts.truncate(6);
+        info!("glow: {e:?} {} halos", pts.len());
+        if b.halo_size < 2.0 {
+            b.anchor = pts.first().map(|p| *p - Vec3::Y * 0.4);
+        }
+        for p in pts {
+            commands.spawn((
+                Halo { owner: e, pos: p, size: b.halo_size },
+                Mesh3d(halo.quad.clone()),
+                MeshMaterial3d(halo.mat.clone()),
+                Transform::from_translation(p),
+                bevy::light::NotShadowCaster,
+            ));
+        }
+    }
+}
+
+/// Face the camera, keep ~6-10 px wide at range, follow the building, fade with the glow scale.
+pub(super) fn face_halos(
+    mut commands: Commands,
+    params: Res<GlowParams>,
+    lighting: Option<Res<WowLighting>>,
+    halo: Option<Res<HaloAssets>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    camera: Query<&GlobalTransform, With<WorldCamera>>,
+    owners: Query<(), With<GlowBuilding>>,
+    mut halos: Query<(Entity, &Halo, &mut Transform)>,
+) {
+    let (Some(halo), Some(l), Ok(cam)) = (halo, lighting, camera.single()) else { return };
+    let k = glow_scale(night_factor(l.celestial_dir.y), params.day_floor);
+    if let Some(m) = materials.get_mut(&halo.mat) {
+        m.base_color = Color::linear_rgba(GOLD[0], GOLD[1], GOLD[2], (k * 0.9).min(1.0));
+    }
+    let eye = cam.translation();
+    for (e, h, mut tf) in &mut halos {
+        if owners.get(h.owner).is_err() {
+            commands.entity(e).despawn();
+            continue;
+        }
+        let d = eye.distance(h.pos);
+        tf.translation = h.pos;
+        tf.look_at(eye, Vec3::Y);
+        tf.scale = Vec3::splat((d * 0.012).clamp(h.size * 0.5, h.size));
+    }
 }
 
 pub(super) fn is_glow_name(name: &str) -> bool {
@@ -172,7 +341,7 @@ pub(super) fn tend_glow(
         if pts.is_empty() {
             continue;
         }
-        let c = pts.iter().sum::<Vec3>() / pts.len() as f32;
+        let c = b.anchor.unwrap_or_else(|| pts.iter().sum::<Vec3>() / pts.len() as f32);
         near.push((c.distance(eye), e, c));
     }
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -186,7 +355,7 @@ pub(super) fn tend_glow(
                 let id = commands
                     .spawn((
                         PointLight {
-                            intensity: params.light * night,
+                            intensity: params.light * night * if b.halo_size < 2.0 { 3.0 } else { 1.0 },
                             color: Color::linear_rgb(GOLD[0], GOLD[1], GOLD[2]),
                             range: LIGHT_RANGE,
                             shadows_enabled: false,
@@ -200,7 +369,7 @@ pub(super) fn tend_glow(
             }
             (true, Some(id)) => {
                 if let Ok(mut pl) = lights.get_mut(id) {
-                    pl.intensity = params.light * night;
+                    pl.intensity = params.light * night * if b.halo_size < 2.0 { 3.0 } else { 1.0 };
                 }
             }
             (false, Some(id)) => {
