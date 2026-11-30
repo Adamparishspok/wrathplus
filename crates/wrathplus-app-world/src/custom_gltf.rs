@@ -36,6 +36,7 @@
 
 use std::path::Path;
 
+mod flames;
 mod gameobjects;
 mod npcs;
 mod spells;
@@ -164,6 +165,7 @@ impl Plugin for CustomGltfPlugin {
         if std::env::var_os(PROPS_ENV).is_some() {
             app.init_resource::<wrathplus_world::weather::ForcedIndoors>();
             app.add_systems(Update, (place_props, cull_far_props, indoors).chain());
+            app.add_systems(Update, (flames::tend_flames, flames::flicker).chain());
         }
         if dressing {
             app.init_resource::<PaperDollWanted>();
@@ -220,6 +222,9 @@ struct Layout {
     /// near black in daylight. Absent models are 1.
     #[serde(default)]
     gain: std::collections::HashMap<String, f32>,
+    /// Flame sockets by a prop's `flame` key or model path (`flames.rs`).
+    #[serde(default)]
+    flames: std::collections::HashMap<String, flames::FlameDef>,
 }
 
 /// Materials already brightened: instances share handles, so brighten each once, not per instance.
@@ -232,7 +237,12 @@ pub(crate) struct PropGain(f32);
 
 #[derive(serde::Deserialize)]
 struct Prop {
+    /// Empty: a bare flame socket, no scene (`flames.rs`).
+    #[serde(default)]
     model: String,
+    /// Key into the layout's `flames` table; absent: the model path.
+    #[serde(default)]
+    flame: Option<String>,
     pos: [f32; 3],
     yaw: f32,
     scale: f32,
@@ -343,14 +353,15 @@ fn place_props(
         let tf = Transform::from_translation(at)
             .with_rotation(Quat::from_rotation_y(p.yaw))
             .with_scale(Vec3::splat(p.scale));
-        let mut e = commands.spawn((
-            PlacedProp,
-            CustomModel,
-            SceneRoot(
+        let mut e = commands.spawn((PlacedProp, CustomModel, tf, Visibility::default()));
+        if !p.model.is_empty() {
+            e.insert(SceneRoot(
                 assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", p.model))),
-            ),
-            tf,
-        ));
+            ));
+        }
+        if let Some(def) = layout.flames.get(p.flame.as_deref().unwrap_or(&p.model)) {
+            e.insert(flames::FlameSocket::new(def));
+        }
         if let Some(g) = layout.gain.get(&p.model) {
             e.insert(PropGain(*g));
         }
