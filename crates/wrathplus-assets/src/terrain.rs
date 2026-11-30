@@ -264,10 +264,16 @@ pub(crate) fn layer_array_image(size: u32, layer_count: u32, packed: PackedLayer
         mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,
         mipmap_filter: filter.mipmap_filter(),
-        anisotropy_clamp: filter.anisotropy_clamp(),
+        // Ground is seen at grazing angles: without anisotropy the path smears to a blur a few yards out.
+        // `$WOW_TERRAIN_ANISO` (1 = off, default 16) lifts it for terrain only; the global policy still wins if higher.
+        anisotropy_clamp: filter.anisotropy_clamp().max(terrain_aniso()),
         ..default()
     });
     image
+}
+
+fn terrain_aniso() -> u16 {
+    std::env::var("WOW_TERRAIN_ANISO").ok().and_then(|v| v.parse::<u16>().ok()).map_or(16, |v| v.clamp(1, 16))
 }
 
 /// The per-chunk alpha maps as a linear `2d_array`: R, G and B are layers 1, 2 and 3's opacity.
