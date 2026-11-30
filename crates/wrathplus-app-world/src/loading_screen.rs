@@ -232,6 +232,9 @@ impl LoadingScreen {
         self.active_since = now;
         self.last_wait_log = now;
         self.map_checked = false;
+        // A load raised over the startup cover (a fast auto-login) is that load's now: lifting
+        // the startup cover when the warm pass ends would reveal a world still streaming in.
+        self.startup = false;
         info!("loading screen: up ({reason}, map {map:?})");
     }
 

@@ -57,6 +57,18 @@ pub fn tuned_default_plugins(primary_window: Window) -> PluginGroupBuilder {
                         Some("1") => 1,
                         _ => TaskPoolOptions::default().compute.max_threads,
                     },
+                    // Compute is assigned last, from what IO (50 %) and async compute leave: 3 of
+                    // 14 cores on an M4 Pro, so `par_iter` systems (animation, visibility) ran
+                    // mostly on the main thread. At least half the cores; IO idles between loads.
+                    // `WOW_COMPUTE_MIN=<n>` overrides (0: Bevy's remainder).
+                    min_threads: match std::env::var("WOW_THREADS").ok().as_deref() {
+                        Some("1") => 1,
+                        _ => std::env::var("WOW_COMPUTE_MIN")
+                            .ok()
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(bevy::tasks::available_parallelism() / 2)
+                            .max(1),
+                    },
                     ..TaskPoolOptions::default().compute
                 },
                 ..default()

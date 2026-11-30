@@ -891,11 +891,14 @@ fn step_edge(
     last.replace((name, half)).is_none_or(|(n, h)| n == name && h != half)
 }
 
-/// A glTF file's clips as one graph: each clip twice, a full-body node for the driver's base and
-/// an upper-body node (masked off [`LOWER`]) for its overlay; `masked` once that group is filled.
+/// A glTF file's clips as one graph: a full-body node per clip for the driver's base, and an
+/// upper-body node (masked off [`LOWER`]) added the first time a clip plays as an overlay
+/// ([`ClipGraph::overlay`]); `masked` once that group is filled.
 struct ClipGraph {
     graph: Handle<AnimationGraph>,
     full: std::collections::HashMap<String, AnimationNodeIndex>,
+    /// Every clip by name, for the overlay nodes made on demand.
+    clips: std::collections::HashMap<String, Handle<AnimationClip>>,
     upper: std::collections::HashMap<String, AnimationNodeIndex>,
     masked: bool,
     /// The upper-body clips again, without the left arm's joints: a right-arm ceremony beside a left-arm one.
@@ -903,6 +906,29 @@ struct ClipGraph {
     left_masked: bool,
     /// Each clip's length in seconds.
     dur: std::collections::HashMap<String, f32>,
+}
+
+impl ClipGraph {
+    /// `name`'s upper-body node (`nl`: also without the left arm), added on first use. Bevy's
+    /// `animate_targets` walks every graph node for every joint, so the 103-clip hero body pays
+    /// for 103 nodes instead of 309. `WOW_GLTF_EAGER_OVERLAYS=1` adds them all up front.
+    fn overlay(
+        &mut self,
+        graphs: &mut Assets<AnimationGraph>,
+        name: &str,
+        nl: bool,
+    ) -> Option<AnimationNodeIndex> {
+        let map = if nl { &mut self.upper_nl } else { &mut self.upper };
+        if let Some(&node) = map.get(name) {
+            return Some(node);
+        }
+        let clip = self.clips.get(name)?.clone();
+        let g = graphs.get_mut(&self.graph)?;
+        let mask = if nl { 1 << LOWER | 1 << LEFT_ARM } else { 1 << LOWER };
+        let node = g.add_clip_with_mask(clip, mask, 1.0, g.root);
+        map.insert(name.to_string(), node);
+        Some(node)
+    }
 }
 
 /// Per glTF file: its handle and, once it loads, its [`ClipGraph`].
@@ -1680,35 +1706,36 @@ fn drive_clips(
             .or_insert_with(|| (assets.load(f.src.clone()), None));
         if graph.is_none() {
             let Some(g) = gltfs.get(&*gltf) else { continue };
-            // Each clip twice: full body for the base, upper body (masked off LOWER) for the overlay.
+            // Each clip once, full body for the base; the overlay copies come on demand.
             let mut anim = AnimationGraph::new();
             let root = anim.root;
             let mut full = std::collections::HashMap::new();
-            let mut upper = std::collections::HashMap::new();
-            let mut upper_nl = std::collections::HashMap::new();
+            let mut clips = std::collections::HashMap::new();
             let mut dur = std::collections::HashMap::new();
             for (n, h) in &g.named_animations {
                 dur.insert(n.to_string(), anim_clips.get(h).map_or(0.0, |c| c.duration()));
                 full.insert(n.to_string(), anim.add_clip(h.clone(), 1.0, root));
-                upper.insert(
-                    n.to_string(),
-                    anim.add_clip_with_mask(h.clone(), 1 << LOWER, 1.0, root),
-                );
-                upper_nl.insert(
-                    n.to_string(),
-                    anim.add_clip_with_mask(h.clone(), 1 << LOWER | 1 << LEFT_ARM, 1.0, root),
-                );
+                clips.insert(n.to_string(), h.clone());
             }
             info!("custom_gltf: {} clips loaded from {}", full.len(), f.src);
-            *graph = Some(ClipGraph {
+            let mut cg = ClipGraph {
                 graph: graphs.add(anim),
                 full,
-                upper,
+                clips,
+                upper: Default::default(),
                 masked: false,
-                upper_nl,
+                upper_nl: Default::default(),
                 left_masked: false,
                 dur,
-            });
+            };
+            if std::env::var("WOW_GLTF_EAGER_OVERLAYS").as_deref() == Ok("1") {
+                let names: Vec<String> = cg.clips.keys().cloned().collect();
+                for n in &names {
+                    cg.overlay(&mut graphs, n, false);
+                    cg.overlay(&mut graphs, n, true);
+                }
+            }
+            *graph = Some(cg);
         }
         let Some(cg) = graph.as_mut() else { continue };
         // The mask group needs the scene's joints, known once one follower of this file is ready.
@@ -1865,7 +1892,9 @@ fn drive_clips(
         }
 
         // Overlay: upper body over the base while moving (the driver's masked swing or cast).
-        let want = overlay.and_then(|id| resolve(clip_for(Some(id), false, f.swing), &cg.upper));
+        let want = overlay
+            .and_then(|id| resolve(clip_for(Some(id), false, f.swing), &cg.full))
+            .and_then(|(n, l, _)| Some((n, l, cg.overlay(&mut graphs, n, false)?)));
         let replay = matches!((want, f.over), (Some((n, l, node)), Some(o)) if n == o && !l && started && player.animation(node).is_some_and(|a| a.is_finished() || a.elapsed() > REPLAY_AFTER));
         if want.map(|w| w.0) != f.over || replay {
             if let Some(o) = f.over.and_then(|o| cg.upper.get(o)).copied() {
@@ -1912,12 +1941,7 @@ fn drive_clips(
                 (Some((id, drawing, slot)), None) => {
                     let c =
                         spells::Ceremony::new(id, drawing, spells::is_shield_leg(side, id, slot));
-                    let set = if side == 0 && left_shield {
-                        &cg.upper_nl
-                    } else {
-                        &cg.upper
-                    };
-                    if let Some(&node) = set.get(c.clip) {
+                    if let Some(node) = cg.overlay(&mut graphs, c.clip, side == 0 && left_shield) {
                         arm(&mut player, node, false, true);
                         fade_to(
                             &mut player,
