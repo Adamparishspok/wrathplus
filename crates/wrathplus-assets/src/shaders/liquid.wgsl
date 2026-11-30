@@ -59,7 +59,9 @@ struct WowLight {
     _grade: vec4<f32>,             // 17
     wmo_fog_color: vec4<f32>,      // 18 rgb = interior fog (block 2); w = enable
     wmo_fog_params: vec4<f32>,     // 19 x = start yd; y = end yd
-    point_count: vec4<f32>,        // 20 y = the linear-HDR lane
+    point_count: vec4<f32>,        // 20 x = live point lights; y = the linear-HDR lane
+    // Two rows per light (`global_light::build_light_data`): `[pos.xyz, range]`, `[rgb, 0]`.
+    points: array<vec4<f32>, 512>,
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(90) var<storage, read> wow_light: WowLight;
 
@@ -264,8 +266,9 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
 
     // Body colour by depth, lit.
     let k = 1.0 - exp(-d / 1.3);
-    let shallow_c = vec3<f32>(0.22, 0.66, 0.62);
-    let deep_c = vec3<f32>(0.025, 0.16, 0.34);
+    let shallow_c = vec3<f32>(0.24, 0.52, 0.50);
+    // Deep water is a dark teal-grey (the painting's lake), not navy: navy under a lilac sky read purple.
+    let deep_c = vec3<f32>(0.05, 0.15, 0.17);
     let lit = clamp(
         wow_light.light_ambient.rgb + wow_light.light_diffuse.rgb * 0.55,
         vec3<f32>(0.1),
@@ -273,23 +276,51 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     );
     // Ripple modelling: slopes facing the sun brighten, those facing away darken, so the surface
     // reads as moving water even where it reflects a flat sky.
-    let wave_shade = clamp(1.0 + 1.5 * dot(s_fine, to_light.xz) + 0.5 * dot(s_big, to_light.xz), 0.78, 1.28);
+    let wave_shade = clamp(1.0 + 1.0 * dot(s_fine, to_light.xz) + 0.4 * dot(s_big, to_light.xz), 0.85, 1.18);
     var body = mix(shallow_c, deep_c, k) * lit * wave_shade;
 
-    // Sky reflection.
+    // Sky reflection: the fog colour at the horizon (the hour's tint), cooler overhead, pulled toward
+    // a teal-grey so a lilac dusk tints the lake instead of turning it purple.
     let r = reflect(-v, n_sky);
-    let horizon = wow_light.fog_color.rgb;
-    let zenith = clamp(horizon * vec3<f32>(0.62, 0.82, 1.22), vec3<f32>(0.0), vec3<f32>(1.0));
+    let teal = vec3<f32>(0.46, 0.56, 0.58) * clamp(lit * 1.2, vec3<f32>(0.15), vec3<f32>(1.0));
+    let horizon = mix(wow_light.fog_color.rgb, teal, 0.4);
+    let zenith = clamp(horizon * vec3<f32>(0.70, 0.86, 1.05), vec3<f32>(0.0), vec3<f32>(1.0));
     let sky = mix(horizon, zenith, 0.35 + 0.65 * smoothstep(0.05, 0.8, abs(r.y)));
-    let fres = clamp(0.04 + 0.8 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
+    let fres = clamp(0.06 + 0.85 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
     var rgb = mix(body, sky, fres);
 
-    // Sun glint: a tight Blinn lobe plus a broad soft one, off the rippled normal.
+    // Sun glint: off the calmer sky normal, a tight lobe plus a soft streak, so the sun lays a glow
+    // path rather than a band of white sparkles.
     let h = normalize(to_light + v);
-    let nh = max(dot(n, h), 0.0);
+    let nh = max(dot(n_sky, h), 0.0);
     let sun_up = smoothstep(0.0, 0.2, to_light.y);
-    let sun_col = mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.5);
-    rgb += sun_col * (pow(nh, 160.0) * 2.4 + pow(nh, 30.0) * 0.1) * sun_up;
+    let sun_col = mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.6);
+    rgb += sun_col * (pow(nh, 300.0) * 0.9 + pow(nh, 40.0) * 0.12) * sun_up;
+
+    // Lamp and window light reflected as vertical glow streaks: each point light mirrored below the
+    // surface, matched against the view ray with a narrow horizontal and long vertical spread,
+    // wobbled by the ripples.
+    let cam = view.world_position.xyz;
+    let e = normalize(world_pos - cam);
+    let count = min(u32(wow_light.point_count.x), 48u);
+    var glow = vec3<f32>(0.0);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let pr = wow_light.points[2u * i];
+        let lp = vec3<f32>(pr.x, 2.0 * world_pos.y - pr.y, pr.z);
+        let to_l = lp - cam;
+        let dist = length(to_l);
+        if (dist < 1.0 || distance(lp.xz, world_pos.xz) > 140.0) {
+            continue;
+        }
+        let dl = to_l / dist;
+        let right = normalize(cross(dl, vec3<f32>(0.0, 1.0, 0.0)));
+        let q = e - dl;
+        let ax = dot(q, right) + slope.x * 0.012;
+        let ay = q.y + slope.y * 0.03;
+        let streak = exp(-(ax * ax) / 0.00003) * exp(-(ay * ay) / 0.0025);
+        glow += wow_light.points[2u * i + 1u].rgb * streak;
+    }
+    rgb += min(glow, vec3<f32>(1.5)) * 0.8;
 
     // Opacity: clear shallows, solid depths, more mirror-like at grazing angles.
     var alpha = mix(0.3, 0.9, k);

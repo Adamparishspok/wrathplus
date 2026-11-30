@@ -236,6 +236,27 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     color = mix(color, s2.rgb, a.g);
     color = mix(color, s3.rgb, a.b);
 
+    // Steep faces: the chunk's planar UVs stretch a texel down a cliff, so past ~45 degrees the
+    // same splat is re-sampled projected sideways (two axes, blended by the normal) at the layer's
+    // own yards-per-repeat. Sampled unconditionally: implicit-derivative samples need uniform flow.
+    let wn = normalize(in.world_normal);
+    // Painted lane only (row 20.z, the lab's look): Classic keeps the reference's planar mapping.
+    let steep = select(0.0, 1.0 - smoothstep(0.55, 0.78, abs(wn.y)), wow_light.point_count.z > 0.5);
+    let tpy = t.params.x / (533.33333 / 16.0);
+    let wp = in.world_position.xyz;
+    let ux = vec2<f32>(wp.z, -wp.y) * tpy;
+    let uz = vec2<f32>(wp.x, -wp.y) * tpy;
+    var cx = textureSampleBias(layer_array, splat_samp, ux, li.x, view.mip_bias).rgb;
+    cx = mix(cx, textureSampleBias(layer_array, splat_samp, ux, li.y, view.mip_bias).rgb, a.r);
+    cx = mix(cx, textureSampleBias(layer_array, splat_samp, ux, li.z, view.mip_bias).rgb, a.g);
+    cx = mix(cx, textureSampleBias(layer_array, splat_samp, ux, li.w, view.mip_bias).rgb, a.b);
+    var cz = textureSampleBias(layer_array, splat_samp, uz, li.x, view.mip_bias).rgb;
+    cz = mix(cz, textureSampleBias(layer_array, splat_samp, uz, li.y, view.mip_bias).rgb, a.r);
+    cz = mix(cz, textureSampleBias(layer_array, splat_samp, uz, li.z, view.mip_bias).rgb, a.g);
+    cz = mix(cz, textureSampleBias(layer_array, splat_samp, uz, li.w, view.mip_bias).rgb, a.b);
+    let side_w = abs(wn.x) / max(abs(wn.x) + abs(wn.z), 1e-4);
+    color = mix(color, mix(cz, cx, side_w), steep);
+
     // The sheen mask, blended with the colour's splat weights (the fragment program's
     // `secondary · texture[0].w`).
     var specmask = s0.a;
