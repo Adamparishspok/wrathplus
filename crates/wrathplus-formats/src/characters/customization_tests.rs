@@ -95,3 +95,39 @@ fn start_outfit_copies_a_missing_pair_from_the_first_race_with_one() {
     );
     assert!(c.start_outfit(8, 6, 0).is_empty(), "no race has it");
 }
+
+/// Packs-only installs ship races 1, 4 and 10 only: the self-check covers those, not all ten.
+#[test]
+fn self_check_covers_only_the_races_present() {
+    let profile = DataProfile::default();
+    let tok = (
+        ["NORMAL".to_string(), "NORMAL".to_string()],
+        "NORMAL".to_string(),
+    );
+    let dial = DialRanges {
+        skin: 1,
+        face: 1,
+        hair_style: 1,
+        hair_color: 1,
+        facial_hair: 1,
+    };
+    let races = [1u8, 4, 10];
+    let mut c = CharCreateCatalog {
+        displays: races.iter().map(|&r| (r, (100, 101))).collect(),
+        files: HashMap::new(),
+        custom_tokens: races.iter().map(|&r| (r, tok.clone())).collect(),
+        names: HashMap::new(),
+        combos: HashSet::new(),
+        ranges: races
+            .iter()
+            .flat_map(|&r| [((r, 0), dial), ((r, 1), dial)])
+            .collect(),
+        start_outfits: HashMap::new(),
+    };
+    c.self_check(&profile).expect("races 1, 4, 10 pass");
+    c.displays.insert(4, (0, 101));
+    assert!(
+        c.self_check(&profile).is_err(),
+        "a shipped race stays strict"
+    );
+}

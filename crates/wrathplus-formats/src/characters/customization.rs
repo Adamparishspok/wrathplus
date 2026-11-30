@@ -149,10 +149,7 @@ impl CharCreateCatalog {
         let facial = load_facial_hair_styles(chain, &profile)?;
 
         let mut ranges = HashMap::new();
-        let playable: &[u8] = match profile {
-            DataProfile::Wrath { .. } => &WRATH_PLAYABLE_RACES,
-        };
-        for &race in playable {
+        for race in present_races(&displays, &profile) {
             for sex in [0u8, 1] {
                 ranges.insert(
                     (race, sex),
@@ -178,10 +175,7 @@ impl CharCreateCatalog {
     }
 
     fn self_check(&self, profile: &DataProfile) -> Result<()> {
-        let playable: &[u8] = match profile {
-            DataProfile::Wrath { .. } => &WRATH_PLAYABLE_RACES,
-        };
-        for &race in playable {
+        for race in present_races(&self.displays, profile) {
             for sex in [0u8, 1] {
                 if self.body_display(race, sex).unwrap_or(0) == 0 {
                     bail!("ChrRaces: race {race} sex {sex} has no body displayId");
@@ -206,6 +200,19 @@ impl CharCreateCatalog {
         }
         Ok(())
     }
+}
+
+/// Playable races that have a ChrRaces row. A packs-only install ships a subset (e.g. 1, 4, 10);
+/// a full MPQ chain has all ten, so the check there is unchanged. A shipped race stays strict.
+fn present_races(displays: &HashMap<u8, (u32, u32)>, profile: &DataProfile) -> Vec<u8> {
+    let playable: &[u8] = match profile {
+        DataProfile::Wrath { .. } => &WRATH_PLAYABLE_RACES,
+    };
+    playable
+        .iter()
+        .copied()
+        .filter(|r| displays.contains_key(r))
+        .collect()
 }
 
 /// ChrRaces (69 fields) → per playable race: displayIds (cols 4/5), clientFileString (11), the
