@@ -40,19 +40,15 @@ pub(super) fn level_line(lua: &Lua, u: &UnitState, player_level: u32) -> Option<
     let class_slot = if dead {
         get("CORPSE")
     } else if u.is_player {
-        match (&u.race, &u.class) {
-            (Some(r), Some(c)) => Some(format!("{r} {c}")),
-            (Some(r), None) => Some(r.clone()),
-            (None, Some(c)) => Some(c.clone()),
-            (None, None) => None,
-        }
+        // Classless game: a player reads "Level N Race", never a class (UI pass).
+        u.race.clone()
     } else if u.reaction != 0 && u.reaction <= 4 {
         u.creature_type_name.clone()
     } else {
         None
     };
     let type_slot = if u.is_player {
-        get("PLAYER")
+        None // no "(Player)" tag
     } else {
         rank_key(u.rank).and_then(&get)
     };

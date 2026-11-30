@@ -303,7 +303,7 @@ fn level_line_variants() {
         local tt = CreateFrame("GameTooltip", "TT")
         tt:SetOwner(a, "ANCHOR_RIGHT")
         tt:SetUnit("target")
-        assert(TTTextLeft2:GetText() == "[LEVEL_CLASS_TYPE 32 Human Rogue [PLAYER]]", "got " .. TTTextLeft2:GetText())
+        assert(TTTextLeft2:GetText() == "[LEVEL_CLASS 32 Human]", "got " .. TTTextLeft2:GetText())
         assert(TTTextLeft3:GetText() == "PvP")
     "#,
     )
@@ -384,7 +384,7 @@ fn level_line_variants() {
     s.run(
         r#"
         TT:SetOwner(UF2, "ANCHOR_RIGHT"); TT:SetUnit("target")
-        assert(TTTextLeft2:GetText() == "[LEVEL_CLASS_TYPE 70 Orc Shaman [PLAYER]]", "hostile player, got " .. TTTextLeft2:GetText())
+        assert(TTTextLeft2:GetText() == "[LEVEL_CLASS 70 Orc]", "hostile player, got " .. TTTextLeft2:GetText())
     "#,
     )
     .unwrap();
@@ -430,7 +430,7 @@ fn a_players_level_line_ignores_the_snapshots_creature_type() {
             s.run(
                 r#"
                 TT:SetOwner(UF3, "ANCHOR_RIGHT"); TT:SetUnit("target")
-                assert(TTTextLeft2:GetText() == "[LEVEL_CLASS_TYPE 40 Night Elf Druid [PLAYER]]",
+                assert(TTTextLeft2:GetText() == "[LEVEL_CLASS 40 Night Elf]",
                     "got " .. TTTextLeft2:GetText())
             "#,
             )

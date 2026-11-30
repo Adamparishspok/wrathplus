@@ -161,7 +161,11 @@ pub(crate) struct NameSubject {
 
 /// Camera distance (world units, yards) past which another unit's overhead name hides. The camera sits a few yards behind
 /// the player, so this is about 25 yd from the player at the default zoom.
-const NAME_RANGE: f32 = 35.0;
+const NAME_RANGE: f32 = 40.0;
+
+/// Most names shown at once besides the own unit, the target and the mouseover (UI pass: a crowd stacks into a band).
+/// Taken in query order, not by distance; shortcut: upgrade to nearest-first if it shows.
+const MAX_PLATES: usize = 12;
 
 /// Whether another unit's overhead name is in range: the own unit, the target and the mouseover show at any distance,
 /// everything else within [`NAME_RANGE`] of the camera.
@@ -474,6 +478,7 @@ pub(crate) fn drive_nameplates(
         o.0.get_field_guid(wrathplus_protocol::types::Field::ObjectGuid, 0)
     });
     let mut seen = bevy::ecs::entity::EntityHashSet::default();
+    let mut crowd = 0usize;
     for (entity, net, guid, tf, store, is_self, drawn) in &units {
         // A name needs a drawn body; this precedes the ShouldShowName ladder.
         if !drawn.is_none_or(|v| v.get()) {
@@ -542,14 +547,16 @@ pub(crate) fn drive_nameplates(
         };
         // Deviation (our UI pass): the reference compares no distance, so a row of NPCs stacks dozens of names into one
         // unreadable band. Names beyond NAME_RANGE of the camera hide; the own unit and the target always show.
-        let show = show
-            && name_in_range(
-                is_self,
-                selection.target == Some(entity) || hovered.as_ref().is_some_and(|h| h.target == Some(entity)),
-                tf.translation.distance(cam_tf.translation),
-            );
+        let focused = selection.target == Some(entity) || hovered.as_ref().is_some_and(|h| h.target == Some(entity));
+        let show = show && name_in_range(is_self, focused, tf.translation.distance(cam_tf.translation));
         if !show {
             continue;
+        }
+        if !is_self && !focused {
+            crowd += 1;
+            if crowd > MAX_PLATES {
+                continue;
+            }
         }
         // Re-read by `peek`: resolve's `&mut`-tied return cannot outlive the subname read.
         if names.resolve_unit(guid.0, store, &net_commands).is_none() {
@@ -578,7 +585,8 @@ pub(crate) fn drive_nameplates(
                 .and_then(|e| names.creature_subname(e))
                 // vmangos sends "" for most templates: an empty subname is no line.
                 .filter(|s| !s.trim().is_empty()),
-            EntityKind::Player if name_cfg.on(name_bit::GUILD) => {
+            // Guild tags only on the target or mouseover (UI pass).
+            EntityKind::Player if focused && name_cfg.on(name_bit::GUILD) => {
                 store.and_then(|s| crate::guild::unit_guild_name(&s.0, &mut guilds, &net_commands))
             }
             _ => None,
@@ -643,11 +651,11 @@ pub(crate) fn drive_nameplates(
                     &anchor_q.3,
                     &anchor_q.4,
                 );
-                let scale = height_scale(anchor.y - tf.translation.y);
+                // Placement (PostUpdate) sets the real size; start collapsed so no frame shows a wrong-size name.
                 let place = Transform {
                     translation: anchor,
                     rotation: facing,
-                    scale: Vec3::splat(scale),
+                    scale: Vec3::splat(0.001),
                 };
                 let plate = commands
                     .spawn((Mesh3d(mesh), MeshMaterial3d(material), place, NamePlate))
@@ -675,6 +683,7 @@ pub(crate) fn drive_nameplates(
 fn place_nameplates(
     plates: Res<Nameplates>,
     camera: Query<&Transform, (With<WorldCamera>, Without<NamePlate>)>,
+    cam_view: Query<(&Camera, &Projection), With<WorldCamera>>,
     units: Query<&Transform, (Without<NamePlate>, Without<WorldCamera>)>,
     mut plate_tfs: Query<(&mut Transform, &mut GlobalTransform), With<NamePlate>>,
     anchor_q: (
@@ -697,9 +706,15 @@ fn place_nameplates(
     };
     let facing = cam_tf.rotation;
     let blend = 1.0 - (-ROCK_MEAN_RATE * trace.1.delta_secs()).exp();
-    for (&unit, (plate, ..)) in plates.live.iter() {
-        let (Ok(tf), Ok((mut ptf, mut pglobal))) = (units.get(unit), plate_tfs.get_mut(*plate))
-        else {
+    // UI pass: a fixed screen size (px at 720p, scaled by window height), tapering with distance.
+    let view = cam_view.single().ok().and_then(|(c, p)| match p {
+        Projection::Perspective(pp) => Some((c, (pp.fov * 0.5).tan(), c.logical_viewport_size()?.y)),
+        _ => None,
+    });
+    // (plate, anchor, pitch world size, screen px per pitch, lines, width in pitches, camera distance, screen pos)
+    let mut items: Vec<(Entity, Vec3, f32, f32, usize, f32, f32, Vec2)> = Vec::new();
+    for (&unit, (plate, lines, _)) in plates.live.iter() {
+        let (Ok(tf), true) = (units.get(unit), plate_tfs.contains(*plate)) else {
             continue; // spawned this frame and not yet flushed, or the unit is despawning
         };
         let raw = overhead_anchor(
@@ -732,11 +747,48 @@ fn place_nameplates(
                 trace.1.elapsed_secs(), r.x, r.y, r.z, a.x, a.y, a.z, c.x, c.y, c.z, raw.x, raw.y, raw.z
             );
         }
-        let scale = height_scale(anchor.y - tf.translation.y);
+        let dist = anchor.distance(cam_tf.translation);
+        let (Some((cam, tan_half, vh)), true) = (view, true) else {
+            let scale = height_scale(anchor.y - tf.translation.y);
+            items.push((*plate, anchor, scale, 0.0, 0, 0.0, dist, Vec2::ZERO));
+            continue;
+        };
+        let depth = (anchor - cam_tf.translation).dot(*cam_tf.forward()).max(1.0);
+        // 15 px under 20 yd down to 11 px at 40 yd (the hide range).
+        let px720 = 15.0 - 4.0 * ((dist - 20.0) / 20.0).clamp(0.0, 1.0);
+        let scale = px720 / 720.0 * 2.0 * depth * tan_half;
+        let px = px720 * vh / 720.0;
+        let chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1) as f32;
+        let pos = cam.world_to_viewport(&GlobalTransform::from(*cam_tf), anchor).unwrap_or(Vec2::ZERO);
+        items.push((*plate, anchor, scale, px, lines.len(), chars * 0.5, dist, pos));
+    }
+    // De-overlap: nearest first keeps its seat; a colliding plate lifts one block at a time (screen px, y down).
+    items.sort_by(|a, b| a.6.total_cmp(&b.6));
+    let mut placed: Vec<(Vec2, Vec2)> = Vec::new(); // (min, max)
+    let up = cam_tf.up();
+    for (plate, anchor, scale, px, nlines, wp, _, pos) in items {
+        let mut lift = 0.0f32;
+        if px > 0.0 {
+            let (w, h) = (wp * px, nlines as f32 * px * 1.1);
+            for _ in 0..8 {
+                let r = (Vec2::new(pos.x - w * 0.5, pos.y - lift - h), Vec2::new(pos.x + w * 0.5, pos.y - lift));
+                if let Some(hit) = placed.iter().find(|o| r.0.x < o.1.x && r.1.x > o.0.x && r.0.y < o.1.y && r.1.y > o.0.y) {
+                    lift = pos.y - hit.0.y + 1.0; // sit just above the blocker
+                    lift = lift.max(h * 0.5);
+                } else {
+                    placed.push(r);
+                    break;
+                }
+            }
+        }
+        let world_lift = if px > 0.0 { lift * scale / px } else { 0.0 };
         let place = Transform {
-            translation: anchor,
+            translation: anchor + up * world_lift,
             rotation: facing,
             scale: Vec3::splat(scale),
+        };
+        let Ok((mut ptf, mut pglobal)) = plate_tfs.get_mut(plate) else {
+            continue;
         };
         // Write only on a bit-level change, so a parked plate is not marked changed every frame.
         {
