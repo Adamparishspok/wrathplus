@@ -763,7 +763,7 @@ fn own_gear_remap() -> Option<HashMap<u32, u32>> {
         .map_err(|e| e.to_string())
         .and_then(|b| serde_json::from_slice::<File>(&b).map_err(|e| e.to_string()));
     Some(parsed.map(|f| f.remap).unwrap_or_else(|e| {
-        warn!("own gear: remap {path:?} unreadable, every stock item display hidden: {e}");
+        error!("DATA REJECTED: {path:?}: {e} (every stock item display hidden)");
         HashMap::new()
     }))
 }

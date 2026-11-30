@@ -495,7 +495,7 @@ impl Plugin for HeroLookPlugin {
         let catalog = std::env::var_os(ENV).and_then(|path| {
             let root = crate::custom_gltf::custom_root()?;
             Catalog::load(Path::new(&path), &root)
-                .map_err(|e| warn!("hero_look: catalog unreadable: {e}"))
+                .map_err(|e| error!("DATA REJECTED: hero_look catalog: {e}"))
                 .ok()
         });
         if let Some(c) = &catalog {

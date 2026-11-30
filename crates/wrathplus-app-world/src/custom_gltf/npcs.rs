@@ -49,7 +49,7 @@ fn table() -> &'static HashMap<u32, Npc> {
         match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|s| parse(&s)) {
             Ok(m) => m,
             Err(e) => {
-                bevy::log::warn!("custom_gltf: {ENV} {path}: {e}");
+                bevy::log::error!("DATA REJECTED: {path}: {e}");
                 HashMap::new()
             }
         }
