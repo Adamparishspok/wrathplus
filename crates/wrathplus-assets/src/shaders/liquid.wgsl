@@ -485,7 +485,8 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
     // Body: dark teal by depth.
     let k = 1.0 - exp(-d / 1.3);
     let body = mix(vec3<f32>(0.07, 0.25, 0.27), vec3<f32>(0.03, 0.12, 0.14), k) * lit;
-    let fres = clamp(0.40 + 0.60 * pow(1.0 - ndv, 4.0), 0.0, 0.95);
+    // One step less mirror than W5 (playtest: "slightly too reflective").
+    let fres = clamp(0.30 + 0.48 * pow(1.0 - ndv, 4.0), 0.0, 0.76);
     var rgb = mix(body, refl, fres);
 
     // Sun path: broad warm lobes off the calm normal.
@@ -551,14 +552,15 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
     let foam = shore_foam(in.uv, t, d) * near;
     rgb = mix(rgb, vec3<f32>(0.55, 0.64, 0.64) * clamp(lit.g, 0.3, 0.9), foam * 0.5);
     alpha = max(alpha, foam * 0.7);
-    alpha = clamp(alpha * smoothstep(0.0, 0.10, d + foam * 0.06), 0.0, 1.0);
+    // A wide fade (0.45 yd of depth), so the water thins onto the sand instead of ending on a line.
+    alpha = clamp(alpha * smoothstep(0.0, 0.45, d + foam * 0.06), 0.0, 1.0);
     // Shoreline: a thin soft foam line in the shallowest few cm, its reach broken by noise, and
     // the sand under the thin water darkened as wet; both are 0 at d = 0, so no hard cut.
     let ln = nmap(in.uv * 2.3 + vec2<f32>(0.004, 0.007) * t, 3.0, 7.0).b;
-    let line = smoothstep(0.0, 0.02, d) * (1.0 - smoothstep(0.03, 0.09 + 0.08 * ln, d)) * mix(0.35, 1.0, near);
+    let line = smoothstep(0.0, 0.03, d) * (1.0 - smoothstep(0.06, 0.18 + 0.12 * ln, d)) * mix(0.35, 1.0, near);
     rgb = mix(rgb, vec3<f32>(0.80, 0.84, 0.82) * clamp(lit.g * 1.1, 0.35, 0.95), line * 0.7);
     alpha = max(alpha, line * 0.6);
-    let wet = smoothstep(0.0, 0.03, d) * (1.0 - smoothstep(0.05, 0.35, d));
+    let wet = smoothstep(0.0, 0.04, d) * (1.0 - smoothstep(0.10, 0.6, d));
 
     rgb = apply_fog(rgb, world_pos, in.room_fog);
     // Composite over the copy (the transmissive phase draws without blending).
