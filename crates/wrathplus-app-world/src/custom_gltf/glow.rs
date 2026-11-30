@@ -29,7 +29,9 @@ const CULL: f32 = 70.0; // lights really cost and show now (clusters on): far wi
 const MAX_LIGHTS: usize = 8;
 const LIGHT_RANGE: f32 = 12.0;
 /// Lantern light reaches only a few yd: a wall 2 yd away must not clip.
-const LANTERN_RANGE: f32 = 6.0;
+const LANTERN_RANGE: f32 = 5.0;
+/// Halo cards vanish past this distance; the emissive glow itself has no distance limit (only point lights cull, at CULL).
+const HALO_FAR: f32 = 300.0;
 /// Visible-sun elevation (degrees) where the glow is full / gone.
 const FULL_AT: f32 = 5.0;
 const GONE_AT: f32 = 34.0; // smoothstep: ~0.7 at 15 deg (painting's lit windows at sunset)
@@ -47,7 +49,7 @@ impl GlowParams {
         let f = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
         Self {
             enabled: std::env::var("WOW_WINDOW_GLOW").as_deref() != Ok("0"),
-            strength: f("WOW_WINDOW_GLOW_STRENGTH", 1.3),
+            strength: f("WOW_WINDOW_GLOW_STRENGTH", 0.7),
             day_floor: f("WOW_WINDOW_GLOW_DAY", 0.06).clamp(0.0, 1.0),
             light: f("WOW_WINDOW_GLOW_LIGHT", 15_000.0).max(0.0),
         }
@@ -61,6 +63,16 @@ pub(crate) struct GlowMaterials {
     last: f32,
 }
 
+impl GlowMaterials {
+    pub(super) fn base_of(&self, id: AssetId<StandardMaterial>) -> Option<[f32; 3]> {
+        self.base.get(&id).copied()
+    }
+    pub(super) fn set_base(&mut self, id: AssetId<StandardMaterial>, base: [f32; 3]) {
+        self.base.insert(id, base);
+        self.last = f32::NAN;
+    }
+}
+
 /// On a scene root that has lit materials; the one point light exists only while near and dark.
 #[derive(Component, Default)]
 pub(super) struct GlowBuilding {
@@ -71,6 +83,21 @@ pub(super) struct GlowBuilding {
     pub built: bool,
     /// World spot of the lit glass (lanterns only): the point light hangs just below it.
     pub anchor: Option<Vec3>,
+    /// This instance's glow 0..1 (PropGlow); 0 = dark house: no halos, no light.
+    pub factor: f32,
+}
+
+/// Per-instance window glow 0..1 from the layout's `glow` (or [`auto_factor`]).
+#[derive(Component)]
+pub(crate) struct PropGlow(pub f32);
+
+/// Houses with no explicit `glow` vary by position: 0 (30%), 0.6 (30%), 1 (40%); only village/building houses.
+pub(super) fn auto_factor(model: &str, kind: &str, pos: [f32; 3]) -> Option<f32> {
+    if !model.contains("house") || !(kind == "building" || kind == "village") {
+        return None;
+    }
+    let h = ((pos[0] * 12.9898 + pos[1] * 78.233 + pos[2] * 37.719).sin() * 43758.5453).fract().abs();
+    Some(if h < 0.3 { 0.0 } else if h < 0.6 { 0.6 } else { 1.0 })
 }
 
 /// A soft additive amber card at a lit window or lantern glass; top-level, follows `owner`.
@@ -138,6 +165,10 @@ pub(super) fn build_halos(
     let Some(halo) = halo else { return };
     for (e, mut b) in &mut buildings {
         if b.built {
+            continue;
+        }
+        if b.factor < 0.05 {
+            b.built = true; // a dark house: no halo cards
             continue;
         }
         let mut pts: Vec<Vec3> = Vec::new();
@@ -223,7 +254,7 @@ pub(super) fn face_halos(
     let (Some(halo), Some(l), Ok(cam)) = (halo, lighting, camera.single()) else { return };
     let k = glow_scale(night_factor(l.celestial_dir.y), params.day_floor);
     if let Some(m) = materials.get_mut(&halo.mat) {
-        m.base_color = Color::linear_rgba(GOLD[0] * 1.6, GOLD[1] * 1.6, GOLD[2] * 1.6, k.min(1.0));
+        m.base_color = Color::linear_rgba(GOLD[0] * 0.9, GOLD[1] * 0.9, GOLD[2] * 0.9, k.min(1.0) * 0.55);
     }
     let eye = cam.translation();
     for (e, h, mut tf) in &mut halos {
@@ -234,13 +265,14 @@ pub(super) fn face_halos(
         let d = eye.distance(h.pos);
         tf.translation = h.pos;
         tf.look_at(eye, Vec3::Y);
-        tf.scale = Vec3::splat((d * 0.024).clamp(h.size * 0.5, h.size * 2.0));
+        // Far windows (the castle at ~700 yd) read from the emissive mask alone: no card.
+        tf.scale = if d > HALO_FAR { Vec3::ZERO } else { Vec3::splat((d * 0.016).clamp(h.size * 0.3, h.size * 1.1)) };
     }
 }
 
 pub(super) fn is_glow_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    n.contains("glow") || n.contains("window_lit")
+    n.contains("glow") || n.contains("window")
 }
 
 /// 1 at night, 0 by day, from the visible sun's height (`celestial_dir.y`).
@@ -345,7 +377,9 @@ pub(super) fn tend_glow(
             continue;
         }
         let c = b.anchor.unwrap_or_else(|| pts.iter().sum::<Vec3>() / pts.len() as f32);
-        near.push((c.distance(eye), e, c));
+        if b.factor >= 0.05 {
+            near.push((c.distance(eye), e, c));
+        }
     }
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     let want = params.light > 0.0 && night > 0.05;
@@ -358,7 +392,7 @@ pub(super) fn tend_glow(
                 let id = commands
                     .spawn((
                         PointLight {
-                            intensity: params.light * night * if b.halo_size < 2.0 { 3.0 } else { 1.0 },
+                            intensity: params.light * if b.halo_size < 2.0 { 0.7 * night.powi(3) } else { night },
                             color: Color::linear_rgb(GOLD[0], GOLD[1], GOLD[2]),
                             range: if b.halo_size < 2.0 { LANTERN_RANGE } else { LIGHT_RANGE },
                             shadows_enabled: false,
@@ -373,7 +407,7 @@ pub(super) fn tend_glow(
             }
             (true, Some(id)) => {
                 if let Ok(mut pl) = lights.get_mut(id) {
-                    pl.intensity = params.light * night * if b.halo_size < 2.0 { 3.0 } else { 1.0 };
+                    pl.intensity = params.light * if b.halo_size < 2.0 { 0.7 * night.powi(3) } else { night };
                 }
             }
             (false, Some(id)) => {

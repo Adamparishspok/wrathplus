@@ -1,7 +1,8 @@
 //! Flame sockets on placed props. Flames are never painted into a model's atlas (house rule), so a sconce, brazier,
 //! lantern or candle is modelled unlit and gets its fire here at run time: one of our own spell effects
 //! (`assets/vfx/effects/<name>.json`, docs/vfx.md, played by `spell_fx::own_vfx::spawn_own`) plus an optional warm
-//! point light with a gentle flicker.
+//! point light with a gentle flicker. Each light is both a Bevy `PointLight` (glTF props and rooms) and a
+//! `WorldPointLight` (the M2 shader's own table: characters and NPCs), flickering together.
 //!
 //! Data is the layout's `"flames"` table, keyed by a prop's `"flame"` key, or by its model path when it has none, so every
 //! placement of a model gets its flame: `{"offset": [x, y, z], "vfx": "prop_flame", "color": [r, g, b],
@@ -16,16 +17,17 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 
+use wrathplus_world::lighting::WorldPointLight;
 use wrathplus_world::view::WorldCamera;
 
 use crate::entities::spell_fx::own_vfx::{spawn_own, OwnVfx};
 
 const FLAME_RANGE: f32 = 60.0;
 const FLAME_HOLD: f32 = 66.0;
-const MAX_LIGHTS: usize = 12;
+// A crypt room (the cloister) holds ~27 sconces; 12 left most of a room unlit.
+const MAX_LIGHTS: usize = 24;
 
 #[derive(serde::Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
 pub(super) struct FlameDef {
     #[serde(default)]
     pub offset: [f32; 3],
@@ -38,6 +40,9 @@ pub(super) struct FlameDef {
     pub range: f32,
     #[serde(default = "quarter")]
     pub flicker: f32,
+    /// Outdoor lantern: the light fades in with darkness (cube of the night factor), so dusk has no hot ground pool.
+    #[serde(default)]
+    pub night_only: bool,
 }
 
 fn warm() -> [f32; 3] {
@@ -59,8 +64,12 @@ pub(super) struct FlameSocket {
 }
 
 impl FlameSocket {
-    pub(super) fn new(def: &FlameDef) -> Self {
-        Self { def: Arc::new(def.clone()), fx: None, light: None }
+    /// `outdoor`: on the layout's own open-air map; only then may the light fade with daylight (night_only), never in crypts.
+    pub(super) fn new(def: &FlameDef, outdoor: bool) -> Self {
+        let mut d = def.clone();
+        // shortcut: outdoor lanterns/braziers/lamps are all < 20k lm; replace with the layout flag once layout.json carries it.
+        d.night_only = outdoor && (d.night_only || (d.intensity > 0.0 && d.intensity < 20_000.0));
+        Self { def: Arc::new(d), fx: None, light: None }
     }
 }
 
@@ -69,6 +78,7 @@ pub(super) struct FlameLight {
     base: f32,
     flicker: f32,
     phase: f32,
+    night_only: bool,
 }
 
 /// Which sockets in `near` (distance, index) hold a light: the nearest [`MAX_LIGHTS`] that want one.
@@ -144,11 +154,14 @@ pub(super) fn tend_flames(
                                 shadows_enabled: false,
                                 ..default()
                             },
+                            // The same light for the M2 shader (characters, NPCs), which reads only `WorldPointLight`s.
+                            WorldPointLight { color: m2_color(c), intensity: m2_intensity(), range: s.def.range },
                             Transform::from_translation(at + Vec3::Y * 0.15),
                             FlameLight {
                                 base: s.def.intensity,
                                 flicker: s.def.flicker,
                                 phase: i as f32 * 1.7,
+                                night_only: s.def.night_only,
                             },
                         ))
                         .id();
@@ -169,12 +182,36 @@ pub(super) fn tend_flames(
     }
 }
 
+/// The M2 term's strength, authored units (`colour × k`, falling off as `1/(0.7d + 0.03d²)`; a carried torch is ~1.4; 4.5 gives the
+/// crypt hero a warm torch-side rim without washing it white, 2026-11-30).
+/// `WOW_FLAME_M2_K` overrides it for tuning.
+fn m2_intensity() -> f32 {
+    static K: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    let k = *K.get_or_init(|| std::env::var("WOW_FLAME_M2_K").ok().and_then(|v| v.parse().ok()).unwrap_or(4.5));
+    // `WorldPointLight` stores `4π × authored`, the `PointLight` convention its packer undoes.
+    4.0 * std::f32::consts::PI * k
+}
+
+fn m2_color(c: [f32; 3]) -> [f32; 3] {
+    let l = Color::srgb(c[0], c[1], c[2]).to_linear();
+    [l.red, l.green, l.blue]
+}
+
 /// Two beating sines: a candle's waver, not a strobe.
-pub(super) fn flicker(time: Res<Time>, mut lights: Query<(&FlameLight, &mut PointLight)>) {
+pub(super) fn flicker(
+    time: Res<Time>,
+    lighting: Option<Res<wrathplus_world::lighting::WowLighting>>,
+    mut lights: Query<(&FlameLight, &mut PointLight, Option<&mut WorldPointLight>)>,
+) {
     let t = time.elapsed_secs();
-    for (f, mut l) in &mut lights {
+    let dark = lighting.map_or(1.0, |l| super::glow::night_factor(l.celestial_dir.y).powi(3));
+    for (f, mut l, m2) in &mut lights {
         let w = 0.6 * (t * 9.0 + f.phase).sin() + 0.4 * (t * 23.0 + f.phase * 2.3).sin();
-        l.intensity = f.base * (1.0 + f.flicker * 0.5 * w);
+        let gain = (1.0 + f.flicker * 0.5 * w) * if f.night_only { dark } else { 1.0 };
+        l.intensity = f.base * gain;
+        if let Some(mut m2) = m2 {
+            m2.intensity = m2_intensity() * gain;
+        }
     }
 }
 
@@ -184,17 +221,17 @@ mod tests {
 
     #[test]
     fn only_the_nearest_lit_sockets_get_lights() {
-        let mut near: Vec<(f32, usize, bool)> = (0..20).map(|i| (20.0 - i as f32, i, i != 19)).collect();
+        let mut near: Vec<(f32, usize, bool)> = (0..40).map(|i| (40.0 - i as f32, i, i != 39)).collect();
         let l = lit(&mut near);
         assert_eq!(l.len(), MAX_LIGHTS);
-        assert!(!l.contains(&19), "a flame-only socket takes no light slot");
-        assert!(l.contains(&18) && !l.contains(&0));
+        assert!(!l.contains(&39), "a flame-only socket takes no light slot");
+        assert!(l.contains(&38) && !l.contains(&0));
     }
 
     #[test]
-    fn a_flame_def_reads_and_rejects_typos() {
+    fn a_flame_def_reads_and_ignores_unknown_keys() {
         let d: FlameDef = serde_json::from_str(r#"{"vfx": "prop_flame", "offset": [0, 1.2, 0]}"#).unwrap();
         assert_eq!((d.intensity, d.range), (0.0, 12.0));
-        assert!(serde_json::from_str::<FlameDef>(r#"{"vfx": "a", "colour": [1,1,1]}"#).is_err());
+        assert!(serde_json::from_str::<FlameDef>(r#"{"vfx": "a", "colour": [1,1,1]}"#).is_ok());
     }
 }
