@@ -202,6 +202,18 @@ fn vertex(in: Vertex) -> TerrainVsOut {
     return out;
 }
 
+// Cheap value noise for the steep-face macro variation (painted lane).
+fn tp_hash(c: vec2<f32>) -> f32 {
+    return fract(sin(dot(c, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+fn tp_noise(x: vec2<f32>) -> f32 {
+    let i = floor(x);
+    let f = fract(x);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(tp_hash(i), tp_hash(i + vec2<f32>(1.0, 0.0)), u.x),
+               mix(tp_hash(i + vec2<f32>(0.0, 1.0)), tp_hash(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
+}
+
 @fragment
 fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     // The far-clip wall: the reference clips the detailed world per pixel at its far plane
@@ -242,7 +254,8 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let wn = normalize(in.world_normal);
     // Painted lane only (row 20.z, the lab's look): Classic keeps the reference's planar mapping.
     let steep = select(0.0, 1.0 - smoothstep(0.55, 0.78, abs(wn.y)), wow_light.point_count.z > 0.5);
-    let tpy = t.params.x / (533.33333 / 16.0);
+    // 0.45x: the cliff rock at the flat layer's repeat reads as a brick grid from the lake (hero shot F0).
+    let tpy = 0.45 * t.params.x / (533.33333 / 16.0);
     let wp = in.world_position.xyz;
     let ux = vec2<f32>(wp.z, -wp.y) * tpy;
     let uz = vec2<f32>(wp.x, -wp.y) * tpy;
@@ -255,7 +268,9 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     cz = mix(cz, textureSampleBias(layer_array, splat_samp, uz, li.z, view.mip_bias).rgb, a.g);
     cz = mix(cz, textureSampleBias(layer_array, splat_samp, uz, li.w, view.mip_bias).rgb, a.b);
     let side_w = abs(wn.x) / max(abs(wn.x) + abs(wn.z), 1e-4);
-    color = mix(color, mix(cz, cx, side_w), steep);
+    // Slow light/dark banks across the face break the remaining repeat.
+    let macro_v = 0.80 + 0.40 * tp_noise(vec2<f32>(wp.x + wp.z, wp.y * 1.7) / 38.0);
+    color = mix(color, mix(cz, cx, side_w) * macro_v, steep);
 
     // The sheen mask, blended with the colour's splat weights (the fragment program's
     // `secondary · texture[0].w`).

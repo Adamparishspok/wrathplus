@@ -38,6 +38,7 @@ use std::path::Path;
 
 mod flames;
 mod gameobjects;
+mod glow;
 mod npcs;
 mod spells;
 
@@ -153,6 +154,11 @@ impl Plugin for CustomGltfPlugin {
         // `WRATHPLUS_CUSTOM_APPEARANCE`: the hero catalog and `HeroLook` (also the lab's camp heroes).
         app.add_plugins(crate::hero_look::HeroLookPlugin);
         app.init_resource::<ModelMaterials>();
+        let gp = glow::GlowParams::from_env();
+        app.insert_resource(gp).init_resource::<glow::GlowMaterials>();
+        if gp.enabled {
+            app.add_systems(Update, glow::tend_glow);
+        }
         if !lab_modern() {
             app.add_systems(Update, sync_model_light);
         }
@@ -614,7 +620,13 @@ pub(crate) fn make_unlit(
     mut images: ResMut<Assets<Image>>,
     mut brightened: ResMut<Brightened>,
     mut lit_set: ResMut<ModelMaterials>,
+    mut commands: Commands,
+    glow_params: Res<glow::GlowParams>,
+    mut glow_set: ResMut<glow::GlowMaterials>,
+    mat_names: Query<&bevy::gltf::GltfMaterialName>,
+    assets: Res<AssetServer>,
 ) {
+    let mut glow_meshes = Vec::new();
     let gain = gains.get(ready.entity).map_or(1.0, |g| g.0);
     let lit = crate::tuning::WorldTuning::get(&tuning).model_light.lit && !lab_modern();
     let mut n = 0;
@@ -627,6 +639,16 @@ pub(crate) fn make_unlit(
                 m.perceptual_roughness = 1.0;
                 m.reflectance = 0.0;
                 lit_set.0.insert(h.0.id());
+                let mask = if glow_params.enabled && m.emissive_texture.is_none() { glow::mask_for(&h.0, &assets) } else { None };
+                let masked = mask.is_some();
+                if mask.is_some() {
+                    m.emissive_texture = mask;
+                }
+                if glow_params.enabled
+                    && glow::register(&mut glow_set, h.0.id(), m, mat_names.get(e).ok().map(|n| n.0.as_str()), masked)
+                {
+                    glow_meshes.push(e);
+                }
                 if let Some(img) = m
                     .base_color_texture
                     .as_ref()
@@ -645,6 +667,9 @@ pub(crate) fn make_unlit(
                 n += 1;
             }
         }
+    }
+    if !glow_meshes.is_empty() {
+        commands.entity(ready.entity).insert(glow::GlowBuilding { meshes: glow_meshes, ..default() });
     }
     info!(
         "custom_gltf: scene ready, {n} materials ({})",

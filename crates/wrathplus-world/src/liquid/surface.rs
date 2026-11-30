@@ -463,6 +463,11 @@ pub(super) fn is_stylized_texture(pattern: &str) -> bool {
         .is_some_and(|p| p.eq_ignore_ascii_case("xtextures\\"))
 }
 
+fn painted_water() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("WOW_WATER_PAINTED").is_ok_and(|v| v == "1"))
+}
+
 pub(super) fn liquid_ext(
     frames: Handle<Image>,
     frame_count: u32,
@@ -490,7 +495,8 @@ pub(super) fn liquid_ext(
             path.shader_id(),
             if stylized { 1.0 } else { 0.0 },
             STYLIZED_DEPTH_BYTES_PER_YD,
-            0.0,
+            // w = the painted lake look; opt-in WOW_WATER_PAINTED=1 (off by default while it is tuned).
+            if painted_water() { 1.0 } else { 0.0 },
         ),
         // x reserved; y = frame count; z = scroll; w = clock enable (0 on a
         // deterministic run: frame 0, scroll 0).
