@@ -106,6 +106,35 @@ pub struct FfxBackdrop {
 #[derive(Resource, Clone, ExtractResource)]
 pub struct FfxGlowGain(pub f32);
 
+/// A multiplier on the world's zone glow weight (`WorldTuning::model_light.glow`, the F7 slider); 1 = as authored.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct FfxGlowMult(pub f32);
+
+/// The world view's final grade, the combine's third row: brightness gain, saturation, warmth,
+/// contrast, on gamma bytes after the glow. Identity by default; `WOW_GRADE=b,s,w,c` sets it at boot,
+/// and `wrathplus-app-world` writes it live from `WorldTuning` (the F7 sliders) unless that env is set.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, ExtractResource)]
+pub struct FfxGrade(pub [f32; 4]);
+
+impl FfxGrade {
+    pub const IDENTITY: [f32; 4] = [1.0, 1.0, 0.0, 1.0];
+
+    /// `WOW_GRADE=b,s,w,c`, when set and well formed.
+    pub fn env() -> Option<Self> {
+        static ENV: std::sync::OnceLock<Option<FfxGrade>> = std::sync::OnceLock::new();
+        *ENV.get_or_init(|| {
+            let v: Vec<f32> = std::env::var("WOW_GRADE").ok()?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            Some(FfxGrade(v.try_into().ok()?))
+        })
+    }
+}
+
+impl Default for FfxGrade {
+    fn default() -> Self {
+        Self::env().unwrap_or(Self(Self::IDENTITY))
+    }
+}
+
 /// The FFXDeath gate, the combine's `y`: `1.0` while the player is a released ghost (`0x5de9c0`,
 /// off `PLAYER_FLAGS_GHOST`), else `0.0`, with no ramp on either edge.
 #[derive(Resource, Clone, Default, ExtractResource)]
@@ -312,10 +341,11 @@ fn sync_gain(
     lighting: Option<Res<crate::lighting::WowLighting>>,
     live: Res<crate::schedule::WorldLive>,
     glue: Res<GlueFfx>,
+    mult: Option<Res<FfxGlowMult>>,
     mut gain: ResMut<FfxGlowGain>,
 ) {
     let target = if live.0 {
-        lighting.map_or(0.5, |l| l.glow)
+        lighting.map_or(0.5, |l| l.glow) * mult.map_or(1.0, |m| m.0)
     } else {
         // A glue screen always pins the weight; it never falls back to the 0.5 default.
         glue.glow()
@@ -488,7 +518,7 @@ fn init_pipelines(
                 texture_2d(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
                 texture_2d(TextureSampleType::Float { filterable: true }),
-                uniform_buffer_sized(false, Some(std::num::NonZero::new(32).unwrap())),
+                uniform_buffer_sized(false, Some(std::num::NonZero::new(48).unwrap())),
                 // In every combine's layout, dry included, so both entries share one bind group.
                 texture_2d(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
@@ -774,7 +804,7 @@ fn prepare_textures(
         );
         let gain_buf = render_device.create_buffer(&BufferDescriptor {
             label: Some("ffx_glow_gain"),
-            size: 32,
+            size: 48,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1043,12 +1073,12 @@ impl ViewNode for FfxGlowNode {
 
 /// Whether a combine reads the blur: only through `w` (`x`) and the haze (`z`), so with both zero
 /// the three filter passes (Box4, Gauss4 H and V) do not run.
-fn blur_read(uniform: &[f32; 8]) -> bool {
+fn blur_read(uniform: &[f32]) -> bool {
     uniform[0] != 0.0 || uniform[2] != 0.0
 }
 
 /// One view's combine uniform and whether its underwater entry is armed, for both combine nodes.
-fn live_combine(world: &World, glow: &FfxGlow) -> ([f32; 8], bool) {
+fn live_combine(world: &World, glow: &FfxGlow) -> ([f32; 12], bool) {
     let switches = *world.resource::<FfxSwitches>();
     let wave = *world.resource::<FfxWave>();
     let player = FfxPassState::world(
@@ -1063,7 +1093,12 @@ fn live_combine(world: &World, glow: &FfxGlow) -> ([f32; 8], bool) {
         glow,
         wave,
     );
-    (uniform, wave_armed(glow.state, wave, player))
+    // The third row: the world view's grade, identity on every other view.
+    let grade = if glow.state == FfxState::Player { world.resource::<FfxGrade>().0 } else { FfxGrade::IDENTITY };
+    let mut full = [0.0; 12];
+    full[..8].copy_from_slice(&uniform);
+    full[8..].copy_from_slice(&grade);
+    (full, wave_armed(glow.state, wave, player))
 }
 
 /// The render-world views an [`FfxBackdrop`] claims this frame; a claimed view has no combine.
@@ -1254,6 +1289,8 @@ impl Plugin for FfxGlowPlugin {
             .init_resource::<FfxDeathFade>()
             .init_resource::<GlueFfx>()
             .init_resource::<FfxHazeMix>()
+            .init_resource::<FfxGrade>()
+            .insert_resource(FfxGlowMult(1.0))
             .init_resource::<FfxWave>()
             .init_resource::<FfxSwitches>()
             .init_resource::<ModernLighting>()
@@ -1264,6 +1301,7 @@ impl Plugin for FfxGlowPlugin {
                 ExtractResourcePlugin::<FfxDeathFade>::default(),
                 ExtractResourcePlugin::<GlueFfx>::default(),
                 ExtractResourcePlugin::<FfxHazeMix>::default(),
+                ExtractResourcePlugin::<FfxGrade>::default(),
                 ExtractResourcePlugin::<FfxWave>::default(),
                 ExtractResourcePlugin::<FfxSwitches>::default(),
                 ExtractResourcePlugin::<ModernLighting>::default(),

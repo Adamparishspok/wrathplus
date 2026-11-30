@@ -17,6 +17,9 @@ struct FfxCombine {
     lane: vec4<f32>,
     // xy = the GlowWave phases `(t mod 3174)/3174` and `(t mod 2805)/2805`, t in ms; zw unused.
     wave: vec4<f32>,
+    // The world view's grade ([`FfxGrade`]): x brightness gain, y saturation, z warmth, w contrast;
+    // identity (1, 1, 0, 1) elsewhere.
+    grade: vec4<f32>,
 }
 @group(0) @binding(3) var<uniform> ffx: FfxCombine;
 // The 128×128 wave LUT and its repeat sampler: bound on every combine, sampled only underwater.
@@ -109,7 +112,19 @@ fn combine_body(uv: vec2<f32>, frag_coord: vec2<f32>) -> vec4<f32> {
     // and 84/255 while submerged.
     let hazed = mix(sg, min(bg, vec3<f32>(1.0)), ffx.lane.z);
     let outg = min(hazed + ffx.lane.x * bg * bg, vec3<f32>(1.0));
-    return combine_out(outg, scene.a, frag_coord);
+    return combine_out(graded(outg), scene.a, frag_coord);
+}
+
+// The live grade on gamma bytes: gain, saturation about Rec.601 luma, warmth (red up, blue down),
+// contrast about mid-grey. Identity at (1, 1, 0, 1).
+fn graded(c: vec3<f32>) -> vec3<f32> {
+    let g = ffx.grade;
+    var o = c * g.x;
+    let l = dot(o, vec3<f32>(0.299, 0.587, 0.114));
+    o = mix(vec3<f32>(l), o, g.y);
+    o = o * vec3<f32>(1.0 + g.z, 1.0, 1.0 - g.z);
+    o = (o - vec3<f32>(0.5)) * g.w + vec3<f32>(0.5);
+    return clamp(o, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 @fragment

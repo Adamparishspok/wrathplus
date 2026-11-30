@@ -11,6 +11,9 @@ struct FfxCombine {
     lane: vec4<f32>,
     // xy = the GlowWave phases `(t mod 3174)/3174` and `(t mod 2805)/2805`, t in ms; zw unused.
     wave: vec4<f32>,
+    // The world view's grade ([`FfxGrade`]): x brightness gain, y saturation, z warmth, w contrast;
+    // identity (1, 1, 0, 1) elsewhere.
+    grade: vec4<f32>,
 }
 @group(0) @binding(3) var<uniform> ffx: FfxCombine;
 // The 128×128 wave LUT and its repeat sampler: bound on every combine, sampled only underwater.

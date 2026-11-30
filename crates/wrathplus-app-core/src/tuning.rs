@@ -110,6 +110,15 @@ pub struct ModelLightTuning {
     pub rim: f32,
     pub form: f32,
     pub spec: f32,
+    /// The world view's final grade (`wrathplus_world::ffx_glow::FfxGrade`, gamma bytes, after the
+    /// glow): brightness gain, saturation, warmth (red up, blue down), contrast about mid-grey.
+    /// Identity 1/1/0/1. Here so the F7 panel saves it with the rest; `WOW_GRADE=b,s,w,c` wins for A/B.
+    pub brightness: f32,
+    pub saturation: f32,
+    pub warmth: f32,
+    pub contrast: f32,
+    /// Multiplier on the zone's FFX glow weight (`wrathplus_world::ffx_glow::FfxGlowMult`), 1 = as authored.
+    pub glow: f32,
 }
 
 impl Default for ModelLightTuning {
@@ -122,6 +131,11 @@ impl Default for ModelLightTuning {
             rim: 0.8,
             form: 0.7,
             spec: 0.0,
+            brightness: 1.0,
+            saturation: 1.0,
+            warmth: 0.0,
+            contrast: 1.0,
+            glow: 1.0,
         }
     }
 }

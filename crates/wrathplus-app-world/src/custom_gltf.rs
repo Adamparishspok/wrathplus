@@ -169,7 +169,7 @@ impl Plugin for CustomGltfPlugin {
         if !lab_modern() {
             app.add_systems(Update, sync_model_light);
         }
-        app.add_systems(Update, (sync_fog, sync_m2_look));
+        app.add_systems(Update, (sync_fog, sync_m2_look, sync_grade));
         let dressing_gos = std::env::var_os(gameobjects::GO_DISPLAYS_ENV).is_some();
         if dressing_gos {
             app.add_systems(Update, (gameobjects::dress_gameobjects, gameobjects::door_art_follows_state).chain());
@@ -645,7 +645,12 @@ fn cull_far_props(
     if l.fog_end <= 1.0 {
         return;
     }
-    let (eye, end2) = (cam.translation(), l.fog_end * l.fog_end);
+    // `WOW_PROP_CULL=k` culls at k x the fog end (A/B): the terrain past the fog end still shows a
+    // grey silhouette in rain, so props culled exactly there leave it bare (hub castle hill).
+    static K: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    let k = *K.get_or_init(|| std::env::var("WOW_PROP_CULL").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0f32).max(1.0));
+    let end = l.fog_end * k;
+    let (eye, end2) = (cam.translation(), end * end);
     for (tf, mut v) in &mut props {
         let want = if tf.translation.distance_squared(eye) > end2 {
             Visibility::Hidden
@@ -935,6 +940,24 @@ fn sync_m2_look(tuning: Option<Res<crate::tuning::WorldTuning>>, mut look: ResMu
     let want = wrathplus_world::lighting::M2Look { rim: t.rim, form: t.form, spec: t.spec }.with_env();
     if *look != want {
         *look = want;
+    }
+}
+
+/// Live grade sliders (`WorldTuning::model_light` brightness/saturation/warmth/contrast) into the
+/// world view's final combine; `WOW_GRADE` wins for A/B.
+fn sync_grade(
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
+    mut grade: ResMut<wrathplus_world::ffx_glow::FfxGrade>,
+    mut glow: ResMut<wrathplus_world::ffx_glow::FfxGlowMult>,
+) {
+    use wrathplus_world::ffx_glow::FfxGrade;
+    let t = crate::tuning::WorldTuning::get(&tuning).model_light;
+    if glow.0 != t.glow {
+        glow.0 = t.glow;
+    }
+    let want = FfxGrade::env().unwrap_or(FfxGrade([t.brightness, t.saturation, t.warmth, t.contrast]));
+    if *grade != want {
+        *grade = want;
     }
 }
 
