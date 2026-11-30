@@ -1661,7 +1661,7 @@ fn drive_clips(
         Option<&crate::creature_anim::Casting>,
         Has<wrathplus_world::rig_anim::AnimParked>,
     )>,
-    mut players: Query<&mut AnimationPlayer>,
+    mut players: Query<(&mut AnimationPlayer, Has<AnimationGraphHandle>)>,
     tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
     let dt = time.delta_secs();
@@ -1740,9 +1740,20 @@ fn drive_clips(
         if doll {
             motion = None;
         }
-        let Ok(mut player) = players.get_mut(pe) else {
+        let Ok((mut player, has_graph)) = players.get_mut(pe) else {
             continue;
         };
+        // A parked rig (off screen, in an unseen room) drops its graph: Bevy's `animate_targets`
+        // walks every graph node (three per clip) for every joint, so a live off-screen hero body
+        // costs as much as a visible one. Without the handle its joints bail at once and its clocks
+        // stand still; on waking it resumes where it stopped.
+        if f.base.is_some() && (parked && !doll) == has_graph {
+            if has_graph {
+                commands.entity(pe).remove::<AnimationGraphHandle>();
+            } else {
+                commands.entity(pe).insert(AnimationGraphHandle(cg.graph.clone()));
+            }
+        }
         let (mut base, overlay) = drv.map_or((None, None), |d| d.playing());
         // A mount child has no movement of its own: it gaits on its rider's speed.
         if let Some(m) = mount {
