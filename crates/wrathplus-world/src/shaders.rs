@@ -259,6 +259,11 @@ pub(crate) mod tests {
             include_str!("../../wrathplus-assets/src/shaders/liquid.wgsl"),
             mesh_defs(),
         );
+        check(
+            "wdl.wgsl",
+            include_str!("../../wrathplus-assets/src/shaders/wdl.wgsl"),
+            mesh_defs(),
+        );
         for specialization in [
             &[][..],
             &["WOW_RIG_SKIN"],

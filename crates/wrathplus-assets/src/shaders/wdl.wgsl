@@ -126,10 +126,10 @@ fn fragment(in: WdlVsOut) -> WdlFsOut {
         let up = clamp(n.y, 0.0, 1.0);
         let lit = max(dot(n, normalize(-w._light_sun.xyz)), 0.0);
         let trees = hash2(floor(p.xz / 7.0));
-        let patch = vnoise(p.xz / 90.0);
-        var forest = mix(vec3<f32>(0.10, 0.17, 0.14), vec3<f32>(0.19, 0.25, 0.15), patch);
+        let blotch = vnoise(p.xz / 90.0);
+        var forest = mix(vec3<f32>(0.10, 0.17, 0.14), vec3<f32>(0.19, 0.25, 0.15), blotch);
         forest *= 0.78 + 0.44 * trees;
-        let rock = vec3<f32>(0.34, 0.33, 0.33) * (0.85 + 0.3 * patch);
+        let rock = vec3<f32>(0.34, 0.33, 0.33) * (0.85 + 0.3 * blotch);
         let albedo = mix(rock, forest, smoothstep(0.55, 0.85, up));
         var surf = albedo * (w._light_ambient.xyz + w._light_diffuse.xyz * lit);
         let eye_z = max(-(view.view_from_world * vec4<f32>(p, 1.0)).z, 0.0);
