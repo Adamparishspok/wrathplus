@@ -178,6 +178,10 @@ pub(in crate::entities) fn build_glue_preview(
                     };
                 }
             }
+            // The create booth shows the body, not a tool: empty hands (mmo-bevy-lab: the Recruit's Maul read as a mug).
+            for held in [15, 16, 17] {
+                equipment[held] = CharEnumItem::default();
+            }
             (equipment, 0)
         }
         GlueLook::Select(l) => (l.equipment, l.flags),
