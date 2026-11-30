@@ -100,6 +100,18 @@ pub(crate) fn install(lua: &Lua, handles: &Handles) -> mlua::Result<()> {
             Ok(Some(t))
         })?,
     )?;
+    // `AgentCameraDistance()`: yards from the camera to the player's pivot after collision, or nil.
+    let snap = handles.snapshot.clone();
+    g.set(
+        "AgentCameraDistance",
+        lua.create_function(move |_, ()| Ok(snap.lock().ok().and_then(|s| s.cam_dist)))?,
+    )?;
+    // `AgentSelfAlpha()`: the lowest alpha the player's model and gear draw at (1.0 solid), or nil.
+    let snap = handles.snapshot.clone();
+    g.set(
+        "AgentSelfAlpha",
+        lua.create_function(move |_, ()| Ok(snap.lock().ok().and_then(|s| s.self_alpha)))?,
+    )?;
     let snap = handles.snapshot.clone();
     g.set(
         "AgentNearby",
@@ -158,6 +170,32 @@ pub(crate) fn install(lua: &Lua, handles: &Handles) -> mlua::Result<()> {
                 .ok()
                 .and_then(|s| s.objects.iter().find(|o| o.guid == g).map(|o| o.pos));
             Ok(pos.is_some_and(|p| orders.send(Order::Face(p)).is_ok()))
+        })?,
+    )?;
+    // `AgentFaceAt(x, y)`: turn to face a world point (x north, y west) without walking, so a
+    // script can set an exact facing: the point 10 yd along `facing` is (x + 10 cos, y + 10 sin).
+    let snap = handles.snapshot.clone();
+    let orders = handles.orders.clone();
+    g.set(
+        "AgentFaceAt",
+        lua.create_function(move |_, (x, y): (f32, f32)| {
+            let Some(me) = snap.lock().ok().and_then(|s| s.me) else {
+                return Ok(false);
+            };
+            // Set directly, not through the click-to-move turn (`AutoMove::face`), which is refused
+            // while the `autoInteract` option is off: orientation = atan2(dy, dx) in world coords.
+            let yaw = (y - me.pos[1]).atan2(x - me.pos[0]);
+            Ok(orders.send(Order::Yaw(yaw)).is_ok())
+        })?,
+    )?;
+    // `AgentPlaceAt(x, y[, z])`: put the character at this world point at once (a hard snap of the
+    // client's own position; the next heartbeat carries it to the server). Without z the feet
+    // height is kept and the controller grounds it.
+    let orders = handles.orders.clone();
+    g.set(
+        "AgentPlaceAt",
+        lua.create_function(move |_, (x, y, z): (f32, f32, Option<f32>)| {
+            Ok(orders.send(Order::Place(x, y, z)).is_ok())
         })?,
     )?;
     for (name, make) in [

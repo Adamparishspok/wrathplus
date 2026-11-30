@@ -677,6 +677,18 @@ pub(crate) fn drive_nameplates(
     });
 }
 
+/// Nearer than this (yd along the view axis, or behind the camera) a plate is collapsed to zero
+/// scale: a plate sized for a clamped depth, cut by the near plane, drew as huge flat shards.
+const PLATE_NEAR_HIDE: f32 = 4.0;
+
+/// World scale that keeps a plate `px720` px tall (at 720p) at `depth`; 0 inside [`PLATE_NEAR_HIDE`].
+fn plate_world_scale(px720: f32, depth: f32, tan_half: f32) -> f32 {
+    if depth < PLATE_NEAR_HIDE {
+        return 0.0;
+    }
+    px720 / 720.0 * 2.0 * depth * tan_half
+}
+
 /// Seat every live plate from this frame's propagated pose, so a moving name does not trail;
 /// plates are roots, so writing `GlobalTransform` directly is exact.
 #[allow(clippy::type_complexity)] // one Bevy system's full input set
@@ -753,14 +765,15 @@ fn place_nameplates(
             items.push((*plate, anchor, scale, 0.0, 0, 0.0, dist, Vec2::ZERO));
             continue;
         };
-        let depth = (anchor - cam_tf.translation).dot(*cam_tf.forward()).max(1.0);
+        let raw_depth = (anchor - cam_tf.translation).dot(*cam_tf.forward());
         // 15 px under 20 yd down to 11 px at 40 yd (the hide range).
         let px720 = 15.0 - 4.0 * ((dist - 20.0) / 20.0).clamp(0.0, 1.0);
-        let scale = px720 / 720.0 * 2.0 * depth * tan_half;
-        let px = px720 * vh / 720.0;
+        let scale = plate_world_scale(px720, raw_depth, tan_half);
+        // A hidden (near-camera) plate takes no de-overlap seat.
+        let px = if scale > 0.0 { px720 * vh / 720.0 } else { 0.0 };
         let chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1) as f32;
         let pos = cam.world_to_viewport(&GlobalTransform::from(*cam_tf), anchor).unwrap_or(Vec2::ZERO);
-        items.push((*plate, anchor, scale, px, lines.len(), chars * 0.5, dist, pos));
+        items.push((*plate, anchor, scale, px, lines.len(), (chars * 0.6).max(11.0), dist, pos));
     }
     // De-overlap: nearest first keeps its seat; a colliding plate lifts one block at a time (screen px, y down).
     items.sort_by(|a, b| a.6.total_cmp(&b.6));
@@ -769,7 +782,7 @@ fn place_nameplates(
     for (plate, anchor, scale, px, nlines, wp, _, pos) in items {
         let mut lift = 0.0f32;
         if px > 0.0 {
-            let (w, h) = (wp * px, nlines as f32 * px * 1.1);
+            let (w, h) = (wp * px, (nlines as f32 + 1.0) * px * 1.1); // +1: the health bar row
             for _ in 0..8 {
                 let r = (Vec2::new(pos.x - w * 0.5, pos.y - lift - h), Vec2::new(pos.x + w * 0.5, pos.y - lift));
                 if let Some(hit) = placed.iter().find(|o| r.0.x < o.1.x && r.1.x > o.0.x && r.0.y < o.1.y && r.1.y > o.0.y) {
@@ -1059,6 +1072,13 @@ mod tests {
         );
         assert!(e.get_ref::<Transform>().unwrap().is_changed());
         assert!(e.get_ref::<GlobalTransform>().unwrap().is_changed());
+    }
+
+    #[test]
+    fn plate_hidden_near_or_behind_camera() {
+        assert_eq!(plate_world_scale(15.0, 1.5, 0.6), 0.0);
+        assert_eq!(plate_world_scale(15.0, -3.0, 0.6), 0.0);
+        assert!(plate_world_scale(15.0, 10.0, 0.6) > 0.0);
     }
 
     /// A populated cache, as a re-bake finds it: one live plate, its mesh, its material.

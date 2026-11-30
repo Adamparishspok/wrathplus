@@ -25,6 +25,7 @@ use wrathplus_app_net::net::{Guid, GuidIndex, NetEntity};
 use wrathplus_app_world::target::click::Interact;
 use wrathplus_app_world::target::{RelationInputs, SelectCommit};
 use wrathplus_protocol::EntityKind;
+use wrathplus_world::model_fade::{PendingAppearFade, RenderFade, UnitAppearFade};
 
 /// How often the snapshot is rebuilt (seconds).
 const REFRESH: f32 = 0.25;
@@ -95,6 +96,10 @@ pub(crate) struct Snapshot {
     /// A cinematic holds the client (`Cinematic::is_active`): the server shows the world around
     /// its flying camera, so the list is empty or far away, and the character cannot walk.
     pub cinematic: bool,
+    /// Realized camera-to-pivot distance (yd), `AgentCameraDistance`; none without a player.
+    pub cam_dist: Option<f32>,
+    /// Lowest alpha the player's own model and gear draw at (`AgentSelfAlpha`); 1.0 solid.
+    pub self_alpha: Option<f32>,
 }
 
 /// What the helpers a cinematic blocks say (`AgentNearby`'s second value, `AgentMoveTo`'s reason,
@@ -113,6 +118,10 @@ pub(crate) enum Order {
     Interact(u64),
     /// Turn to face this point (world coordinates), without walking.
     Face([f32; 3]),
+    /// Put the player at this world x, y (and z when given; else the current feet z) at once.
+    Place(f32, f32, Option<f32>),
+    /// Set the facing (orientation, radians) directly.
+    Yaw(f32),
 }
 
 /// What the Lua side holds: the latest snapshot and the way to send orders.
@@ -232,7 +241,10 @@ pub(crate) fn snapshot(
     relations: RelationInputs,
     death: Option<Res<wrathplus_app_core::app_core::death::DeathNet>>,
     cinematic: Option<Res<wrathplus_app_world::cinematic::Cinematic>>,
+    look: SelfLook,
 ) {
+    let SelfLook { rig, mine, fades, pending, parents } = look;
+    let time_now = &time;
     link.since += time.delta_secs();
     if link.since < REFRESH {
         return;
@@ -309,6 +321,31 @@ pub(crate) fn snapshot(
         })
         .collect();
     seen.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    let cam_dist = rig.as_ref().filter(|_| player.is_some()).map(|r| r.realized_distance());
+    let self_alpha = mine.single().ok().map(|(root, appear)| {
+        let now = time_now.elapsed_secs();
+        let mut a: f32 = rig.as_ref().map_or(1.0, |r| r.self_fade());
+        a = a.min(unit_appear_alpha(now, appear.copied()));
+        let is_mine = |mut e: Entity| {
+            while e != root {
+                match parents.get(e) {
+                    Ok(p) => e = p.parent(),
+                    Err(_) => return false,
+                }
+            }
+            true
+        };
+        for (e, f) in &fades {
+            if is_mine(e) {
+                let t = if f.duration > 0.0 { (now - f.started) / f.duration } else { 1.0 };
+                a = a.min(f.alpha_at(t));
+            }
+        }
+        if pending.iter().any(is_mine) {
+            a = 0.0;
+        }
+        a
+    });
     let me = player.map(|p| Me {
         pos: to_world(p.pos),
         facing: p.facing().rem_euclid(std::f32::consts::TAU),
@@ -317,11 +354,34 @@ pub(crate) fn snapshot(
     if let Ok(mut shared) = link.snapshot.lock() {
         shared.me = me;
         shared.objects = seen;
+        shared.cam_dist = cam_dist;
+        shared.self_alpha = self_alpha;
         shared.cinematic = cinematic.is_some_and(|c| c.is_active());
         shared.corpse = death.and_then(|d| d.corpse).map(|c| Corpse {
             pos: c.position,
             map: c.display_map,
         });
+    }
+}
+
+/// What `AgentCameraDistance` and `AgentSelfAlpha` read.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct SelfLook<'w, 's> {
+    rig: Option<Res<'w, wrathplus_app_world::player::CameraControl>>,
+    mine: Query<'w, 's, (Entity, Option<&'static UnitAppearFade>), With<SelfPlayer>>,
+    fades: Query<'w, 's, (Entity, &'static RenderFade)>,
+    pending: Query<'w, 's, Entity, With<PendingAppearFade>>,
+    parents: Query<'w, 's, &'static ChildOf>,
+}
+
+/// A unit root's own appear ramp as alpha: pending is 0, live follows the cubic.
+fn unit_appear_alpha(now: f32, appear: Option<UnitAppearFade>) -> f32 {
+    match appear {
+        None => 1.0,
+        Some(UnitAppearFade::Pending { .. }) => 0.0,
+        Some(UnitAppearFade::Live { started }) => {
+            wrathplus_world::model_fade::fade_alpha(0.0, 1.0, (now - started) / wrathplus_world::model_fade::APPEAR_FADE_SECS)
+        }
     }
 }
 
@@ -332,10 +392,31 @@ pub(crate) fn apply_orders(
     mut select: SelectCommit,
     mut interact: MessageWriter<Interact>,
     mut auto: wrathplus_app_world::player::AutoMove,
+    mut commands: Commands,
 ) {
     for order in link.orders.try_iter() {
         match order {
             Order::Target(guid) => select.select_unit(guid),
+            Order::Place(x, y, z) => {
+                // A deferred world edit: `AutoMove` already borrows the player resource. The controller's next
+                // heartbeat carries the new feet position to the server, as after a server snap.
+                commands.queue(move |world: &mut World| {
+                    if let Some(mut p) = world.get_resource_mut::<wrathplus_app_core::app_core::player::Player>() {
+                        let z = z.unwrap_or(p.pos.y);
+                        p.pos = Vec3::new(-y, z, -x);
+                        p.vel_y = 0.0;
+                        p.horiz_vel = Vec3::ZERO;
+                    }
+                });
+            }
+            Order::Yaw(yaw) => {
+                commands.queue(move |world: &mut World| {
+                    if let Some(mut p) = world.get_resource_mut::<wrathplus_app_core::app_core::player::Player>() {
+                        p.face_yaw = yaw.rem_euclid(std::f32::consts::TAU);
+                        p.model_yaw = p.face_yaw;
+                    }
+                });
+            }
             Order::Face(p) => {
                 // World to Bevy (x right, y up, z back), as `wrathplus_assets::coords::wow_to_bevy`.
                 auto.face(Vec3::new(-p[1], p[2], -p[0]));

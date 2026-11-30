@@ -273,3 +273,17 @@ fn a_units_creature_type_is_in_its_table() {
         .unwrap();
     assert_eq!((critter.as_str(), unknown), ("Critter", true));
 }
+
+#[test]
+fn lua_reads_camera_distance_and_self_alpha_nil_without_a_player() {
+    let (handles, _link) = link();
+    let lua = mlua::Lua::new();
+    install(&lua, &handles).unwrap();
+    assert!(lua.load("return AgentCameraDistance() == nil and AgentSelfAlpha() == nil").eval::<bool>().unwrap());
+    {
+        let mut s = handles.snapshot.lock().unwrap();
+        s.cam_dist = Some(7.5);
+        s.self_alpha = Some(0.25);
+    }
+    assert!(lua.load("return AgentCameraDistance() == 7.5 and AgentSelfAlpha() == 0.25").eval::<bool>().unwrap());
+}
