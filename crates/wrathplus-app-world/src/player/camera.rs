@@ -565,9 +565,17 @@ pub struct CameraControl {
     /// `[cam+0x90] & 0x30000`, written only by the solver `0x50e570`, [`SmartPivot`]'s sixth
     /// conjunct; the look session reads it a frame later, as `0x50fee0` (from `0x514446`) does.
     pub(super) clipped: bool,
+    /// Eye offset (right, up) in yards applied after the sweep, look direction kept; the scripted
+    /// shoulder shot (`capture::probe_cam`) only.
+    pub(super) shoulder: Vec2,
 }
 
 impl CameraControl {
+    /// Park the shoulder offset: `side` yd along the camera's right, `lift` yd up.
+    pub fn park_shoulder(&mut self, side: f32, lift: f32) {
+        self.shoulder = Vec2::new(side, lift);
+    }
+
     /// Park the orbit distance at `d`, both the live value and the wheel target, or the glide
     /// drifts back; for the scripted camera park (`capture::probe_cam`).
     pub fn park_distance(&mut self, d: f32) {
@@ -1200,7 +1208,10 @@ pub(super) fn seat_camera(
     // The head bob is a world-space translation of the eye, added last into the slot
     // [`crate::camera_shake`] writes, as the reference folds the bob into the shake's accumulator
     // (`0x50eb0f`) and applies the pair once (`0x50de00`). Zero when nothing bobs.
-    let translation = seated + rig.head_bob.offset();
+    let translation = seated
+        + rig.head_bob.offset()
+        + (rotation * Vec3::X) * rig.shoulder.x
+        + Vec3::Y * rig.shoulder.y;
     // Written only on a change, so a settled camera does not mark its transform changed every
     // frame; bit equality, so a sub-epsilon drift still lands.
     {

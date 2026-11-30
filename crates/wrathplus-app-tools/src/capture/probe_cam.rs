@@ -1,7 +1,7 @@
 //! `WOW_PROBE_CAM`: parks the third-person camera at an absolute yaw, pitch and zoom so an
 //! unattended probe can frame a subject; [`super::probe_look`] turns the avatar, never the pitch.
 //!
-//! Format: `WOW_PROBE_CAM="<yaw_deg>,<pitch_deg>[,<dist_yd>]@<start_s>[:<pan_deg_per_s>][;...]"`,
+//! Format: `WOW_PROBE_CAM="<yaw_deg>,<pitch_deg>[,<dist_yd>][,side=<yd>][,lift=<yd>]@<start_s>[:<pan_deg_per_s>][;...]"`,
 //! e.g. `"180,12,25@25"`: from 25 s on, yaw 180, 12 degrees up, 25 yd back. Yaw and pitch are
 //! absolute (`+pitch` is up); an omitted distance is left alone. The pose is re-applied every
 //! frame, so a teleport or reset cannot knock it off, and the latest armed entry wins. A pan turns
@@ -23,6 +23,9 @@ struct Pose {
     yaw: f32,
     pitch: f32,
     distance: Option<f32>,
+    /// Shoulder offset (yd): `side` along the camera's right (negative = camera left, subject right), `lift` up.
+    side: f32,
+    lift: f32,
     at: f32,
     pan: f32,
 }
@@ -41,7 +44,13 @@ pub(crate) fn from_env() -> Option<ProbeCam> {
         .filter(|s| !s.is_empty())
         .filter_map(|s| {
             let (pose, at) = s.split_once('@')?;
-            let mut parts = pose.split(',').map(str::trim);
+            let (mut side, mut lift) = (0.0, 0.0);
+            // `side=<yd>` / `lift=<yd>` fields (any position after the pitch) shift the eye, look direction kept.
+            let mut parts = pose.split(',').map(str::trim).filter(|p| match p.split_once('=') {
+                Some(("side", v)) => { side = v.parse().unwrap_or(0.0); false }
+                Some(("lift", v)) => { lift = v.parse().unwrap_or(0.0); false }
+                _ => true,
+            });
             let yaw = parts.next()?.parse::<f32>().ok()?;
             let pitch = parts.next()?.parse::<f32>().ok()?;
             // A third field is the orbit distance; a fourth is refused.
@@ -59,6 +68,8 @@ pub(crate) fn from_env() -> Option<ProbeCam> {
                 yaw: yaw.to_radians(),
                 pitch: pitch.to_radians(),
                 distance,
+                side,
+                lift,
                 at: at.parse::<f32>().ok()?,
                 pan: pan.to_radians(),
             })
@@ -92,6 +103,7 @@ pub(crate) fn drive_probe_cam(
     };
     // Absolute from the pose's start, so the sweep does not depend on frame times.
     cam.park(pose.yaw + pose.pan * (now - pose.at), pose.pitch);
+    rig.park_shoulder(pose.side, pose.lift);
     if let Some(d) = pose.distance {
         // `park_distance`, not the wheel target: the glide would ease back toward the old target.
         rig.park_distance(d);
