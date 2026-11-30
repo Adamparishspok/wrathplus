@@ -132,10 +132,11 @@ pub(super) fn setup_player(
     if std::env::var_os("WOW_NO_INDIRECT").is_some() {
         world_cam.insert(bevy::render::view::NoIndirectDrawing);
     }
-    // No clustered light assignment here: world shaders take point lights from our own buffer
-    // (`lighting::global_light`). `Clusters` stays so the view bind group builds; other cameras
-    // keep bevy's default, and `WOW_CLUSTERS=1` restores it on this one.
-    if std::env::var_os("WOW_CLUSTERS").is_none() {
+    // Clustered light assignment stays on: the WoW shaders take point lights from our own buffer
+    // (`lighting::global_light`), but our glTF `StandardMaterial`s (props, building interiors and
+    // their torches) read Bevy's clustered `PointLight`s, and with `ClusterConfig::None` none reach
+    // them. `WOW_NO_CLUSTERS=1` turns it off for an A/B (`Clusters` stays, so the bind group builds).
+    if std::env::var_os("WOW_NO_CLUSTERS").is_some() {
         world_cam.insert(bevy::light::cluster::ClusterConfig::None);
     }
 }
