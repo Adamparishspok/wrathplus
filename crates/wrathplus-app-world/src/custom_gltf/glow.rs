@@ -15,7 +15,7 @@
 //!
 //! Switches (env): `WOW_WINDOW_GLOW=0` turns it all off; `WOW_WINDOW_GLOW_STRENGTH` (emissive
 //! multiplier, default 3), `WOW_WINDOW_GLOW_DAY` (noon floor 0..1, default 0.06),
-//! `WOW_WINDOW_GLOW_LIGHT` (point light lumens at full night, default 40000, 0 = no light).
+//! `WOW_WINDOW_GLOW_LIGHT` (point light lumens at full night, default 15000, 0 = no light).
 //! Needs lit models (`WorldTuning::model_light.lit`): an unlit `StandardMaterial` ignores emissive.
 
 use std::collections::HashMap;
@@ -25,9 +25,11 @@ use wrathplus_world::lighting::WowLighting;
 use wrathplus_world::view::WorldCamera;
 
 pub(super) const GOLD: [f32; 3] = [1.0, 0.45, 0.12]; // ~2200 K lantern amber
-const CULL: f32 = 260.0;
+const CULL: f32 = 70.0; // lights really cost and show now (clusters on): far windows read from the emissive core + halo
 const MAX_LIGHTS: usize = 8;
-const LIGHT_RANGE: f32 = 20.0;
+const LIGHT_RANGE: f32 = 12.0;
+/// Lantern light reaches only a few yd: a wall 2 yd away must not clip.
+const LANTERN_RANGE: f32 = 6.0;
 /// Visible-sun elevation (degrees) where the glow is full / gone.
 const FULL_AT: f32 = 5.0;
 const GONE_AT: f32 = 34.0; // smoothstep: ~0.7 at 15 deg (painting's lit windows at sunset)
@@ -47,7 +49,7 @@ impl GlowParams {
             enabled: std::env::var("WOW_WINDOW_GLOW").as_deref() != Ok("0"),
             strength: f("WOW_WINDOW_GLOW_STRENGTH", 1.3),
             day_floor: f("WOW_WINDOW_GLOW_DAY", 0.06).clamp(0.0, 1.0),
-            light: f("WOW_WINDOW_GLOW_LIGHT", 150_000.0).max(0.0),
+            light: f("WOW_WINDOW_GLOW_LIGHT", 15_000.0).max(0.0),
         }
     }
 }
@@ -358,7 +360,7 @@ pub(super) fn tend_glow(
                         PointLight {
                             intensity: params.light * night * if b.halo_size < 2.0 { 3.0 } else { 1.0 },
                             color: Color::linear_rgb(GOLD[0], GOLD[1], GOLD[2]),
-                            range: LIGHT_RANGE,
+                            range: if b.halo_size < 2.0 { LANTERN_RANGE } else { LIGHT_RANGE },
                             shadows_enabled: false,
                             ..default()
                         },

@@ -744,6 +744,13 @@ pub enum SessionEvent {
         unit: u64,
         reaction: u32,
     },
+    /// `SMSG_UPDATE_INSTANCE_ENCOUNTER_UNIT`'s unit frames: `action` 0 engage, 1 disengage, 2
+    /// priority (`priority` is 0 for a disengage). The timer and objective actions decode to nothing.
+    EncounterUnit {
+        action: u32,
+        guid: u64,
+        priority: u8,
+    },
     /// A non-triggered cast began (`SMSG_SPELL_START`), instants included with `cast_time_ms` 0.
     SpellStart {
         caster: u64,

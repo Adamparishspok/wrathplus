@@ -332,3 +332,32 @@ fn a_creature_query_reads_acs_whole_body_and_the_unknown_entry() {
             if *quest_links == crate::types::CreatureQuestLinks::default()
     ));
 }
+
+/// `SMSG_UPDATE_INSTANCE_ENCOUNTER_UNIT`: engage and priority carry a priority byte, disengage
+/// does not, and the timer/objective actions decode to nothing.
+#[test]
+fn encounter_unit_engage_disengage_and_ignored_actions() {
+    let engage = [0, 0, 0, 0, 0x81, 0x42, 0xF1, 3];
+    assert!(matches!(
+        decode(SMSG_UPDATE_INSTANCE_ENCOUNTER_UNIT, &engage, None).unwrap()[..],
+        [SessionEvent::EncounterUnit {
+            action: 0,
+            guid: 0xF100_0000_0000_0042,
+            priority: 3
+        }]
+    ));
+    let disengage = [1, 0, 0, 0, 0x01, 0x42];
+    assert!(matches!(
+        decode(SMSG_UPDATE_INSTANCE_ENCOUNTER_UNIT, &disengage, None).unwrap()[..],
+        [SessionEvent::EncounterUnit {
+            action: 1,
+            guid: 0x42,
+            priority: 0
+        }]
+    ));
+    assert!(
+        decode(SMSG_UPDATE_INSTANCE_ENCOUNTER_UNIT, &[4, 0, 0, 0, 9], None)
+            .unwrap()
+            .is_empty()
+    );
+}

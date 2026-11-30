@@ -684,6 +684,9 @@ pub(crate) fn make_unlit(
             }
         }
     }
+    if !swirl_meshes.is_empty() {
+        commands.entity(ready.entity).insert(swirl::SwirlProp::new(swirl_meshes));
+    }
     if !glow_meshes.is_empty() {
         let scene = roots.get(ready.entity).ok().and_then(|r| r.0.path()).map_or_else(|| format!("{:?}", ready.entity), |p| p.to_string());
         let glow_scene_is_lantern = scene.contains("lantern");

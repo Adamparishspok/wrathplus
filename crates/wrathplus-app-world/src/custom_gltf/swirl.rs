@@ -11,7 +11,7 @@
 //! point light per prop, nearest [`MAX_LIGHTS`] within [`LIGHT_CULL`] yd.
 //!
 //! Switch (env): `WOW_PORTAL_SWIRL=0` turns it all off; `WOW_PORTAL_SWIRL_STRENGTH` (emissive multiplier,
-//! default 2.5), `WOW_PORTAL_SWIRL_LIGHT` (point light lumens, default 60000, 0 = no light).
+//! default 2.5), `WOW_PORTAL_SWIRL_LIGHT` (point light lumens, default 12000, 0 = no light).
 //! shortcut: nearest-neighbour resample, so the turning swirl is slightly crisp; fine at portal size.
 
 use bevy::asset::RenderAssetUsages;
@@ -39,7 +39,7 @@ impl SwirlParams {
         Self {
             enabled: std::env::var("WOW_PORTAL_SWIRL").as_deref() != Ok("0"),
             strength: f("WOW_PORTAL_SWIRL_STRENGTH", 2.5),
-            light: f("WOW_PORTAL_SWIRL_LIGHT", 60_000.0).max(0.0),
+            light: f("WOW_PORTAL_SWIRL_LIGHT", 12_000.0).max(0.0),
         }
     }
 }
