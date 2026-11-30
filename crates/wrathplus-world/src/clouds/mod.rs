@@ -157,6 +157,7 @@ fn tick_clouds(
 fn sync_cloud_weather(
     painted: Res<crate::sky::PaintedSky>,
     light: Res<crate::lighting::WowLighting>,
+    modern: Option<Res<crate::modern_lighting::ModernLighting>>,
     layer: Option<Res<layer::CloudLayer>>,
     mut materials: ResMut<Assets<layer::CloudMaterial>>,
 ) {
@@ -164,23 +165,32 @@ fn sync_cloud_weather(
         return;
     };
     let q = |v: f32| wrathplus_assets::quantize(v, 256.0);
-    let (weather, tint) = if painted.enabled {
+    let (weather, tint, deck) = if painted.enabled {
         let t = light.celestial_tint;
         let day = (light.celestial_dir.y * 6.0 + 0.5).clamp(0.0, 1.0);
+        // The overcast deck's grey is the fog colour, decoded like the texels in the linear lane.
+        let lin = modern.is_some_and(|m| m.linear_hdr);
+        let f = light.fog_color.map(|c| q(if lin { srgb_to_linear(c) } else { c }));
         (
             Vec4::new(1.0, q(painted.cloud_cover), q(painted.flash), q(light.storm_bcc)),
             Vec4::new(q(t[0]), q(t[1]), q(t[2]), q(day)),
+            Vec4::new(f[0], f[1], f[2], if crate::sky::sky_lever("WOW_SKY_DECK") { 1.0 } else { 0.0 }),
         )
     } else {
-        (Vec4::ZERO, Vec4::ZERO)
+        (Vec4::ZERO, Vec4::ZERO, Vec4::ZERO)
     };
     wrathplus_assets::write_gated(
         &mut materials,
         &layer.material,
-        |m| m.extension.weather != weather || m.extension.light != tint,
+        |m| m.extension.weather != weather || m.extension.light != tint || m.extension.deck != deck,
         |m| {
             m.extension.weather = weather;
             m.extension.light = tint;
+            m.extension.deck = deck;
         },
     );
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }

@@ -146,6 +146,17 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     // Below the eye line the fog colour, so the dome meets the world's haze.
     col = mix(col, sky.fog.rgb, smoothstep(0.0, -0.06, up));
 
+    // Overcast lane (extra.w): heavy cover is one soft grey deck from the fog colour, darker
+    // overhead and lighter to the horizon, the same grey `cloud.wgsl` paints, so no seam shows.
+    let heavy = smoothstep(0.55, 0.95, cover) * sky.extra.w;
+    col = mix(col, sky.fog.rgb * mix(1.06, 0.78, smoothstep(0.0, 0.6, h)), heavy);
+
+    // Night lane (extra.z): once the sun is well down the sky is a deep blue with a faint glow
+    // along the horizon, never the black of a dark Light.dbc stop.
+    let dark = (1.0 - smoothstep(-0.16, -0.02, sun.y)) * sky.extra.z;
+    let night_col = mix(vec3<f32>(0.035, 0.055, 0.13), vec3<f32>(0.11, 0.15, 0.27), exp(-h * 9.0));
+    col = mix(col, max(col, night_col), dark * (1.0 - 0.5 * heavy));
+
     // Rayleigh-ish: the horizon whitens through the thick air, by day.
     let air = exp(-h * 22.0);
     col = mix(col, vec3<f32>(0.90, 0.94, 1.0), 0.22 * air * day * (1.0 - 0.6 * storm));
@@ -167,7 +178,8 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     col = mix(col, warm, band * golden * (0.25 + 0.45 * pow(side, 3.0)) * (1.0 - 0.8 * storm));
 
     // Stars and a faint milky band, behind everything else; they fade out with the dawn.
-    let night = sky.tint.w * (1.0 - storm) * (1.0 - 0.7 * sky.weather.y) * smoothstep(0.0, 0.18, h);
+    // The reference star curve shows them only 22:30 to 04:30; the night lane follows the sun.
+    let night = max(sky.tint.w, dark) * (1.0 - storm) * (1.0 - 0.7 * sky.weather.y) * smoothstep(0.0, 0.18, h);
     if (night > 0.001) {
         // The field turns once a game day about a tilted pole.
         let pole = normalize(vec3<f32>(0.0, 0.8, 0.6));
@@ -193,7 +205,7 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     let illum = 0.5 - 0.5 * cos(phase_a); // lit fraction
     let night_k = 1.0 - day;
     if (moon_vis > 0.0) {
-        col += vec3<f32>(0.62, 0.70, 0.95) * (pow(max(cm, 0.0), 1500.0) * 0.32 + pow(max(cm, 0.0), 180.0) * 0.16 + pow(max(cm, 0.0), 30.0) * 0.05)
+        col += vec3<f32>(0.62, 0.70, 0.95) * (pow(max(cm, 0.0), 1500.0) * 0.32 + pow(max(cm, 0.0), 180.0) * 0.16 + pow(max(cm, 0.0), 30.0) * 0.05 + pow(max(cm, 0.0), 8.0) * 0.05 * sky.extra.z)
             * illum * night_k * moon_vis;
         if (cm > cos(moon_r * 1.1)) {
             let ax = disc_axes(moon);

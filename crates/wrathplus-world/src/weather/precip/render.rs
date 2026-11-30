@@ -12,12 +12,20 @@ use super::*;
 
 /// Falling-drop streaks: one fixed-size triangle per drop, tilted at the apex only.
 pub(super) fn push_streaks(out: &mut Vec<EffectVertex>, drops: &[Drop], tilt: Quat, cam: Vec3) {
-    let white = [1.0, 1.0, 1.0, 1.0];
     for d in drops.iter().take(POOL) {
         let anti_vel = -d.vel.normalize_or(Vec3::NEG_Y);
+        // Tail capped at STREAK_TAIL_PER_YD of the eye distance: a near streak spans at most ~9 deg
+        // of screen height instead of a full-height bar; full length from 20 yd out.
+        let tail = STREAK_TAIL.min(cam.distance(d.pos) * STREAK_TAIL_PER_YD);
+        let apex = d.pos + tilt * (anti_vel * tail);
+        // A streak passing within STREAK_NEAR_CULL of the eye fills the screen as a tall bar. Culled,
+        // not greyed: the vertex colour multiplies the texel before the MOD2X blend, so a 0.5 vertex
+        // grey halves the texture's neutral background and the bar turns dark grey instead of vanishing.
+        if dist_to_segment(cam, d.pos, apex) < STREAK_NEAR_CULL {
+            continue;
+        }
         let to_cam = (cam - d.pos).normalize_or(Vec3::X);
         let right = to_cam.cross(anti_vel).normalize_or(Vec3::X) * STREAK_HALF_W;
-        let apex = d.pos + tilt * (anti_vel * STREAK_TAIL);
         for (pos, uv) in [
             (d.pos - right, [0.0, 1.0]),
             (d.pos + right, [1.0, 1.0]),
@@ -26,10 +34,21 @@ pub(super) fn push_streaks(out: &mut Vec<EffectVertex>, drops: &[Drop], tilt: Qu
             out.push(EffectVertex {
                 pos: pos.to_array(),
                 uv,
-                color: white,
+                color: [1.0, 1.0, 1.0, 1.0],
             });
         }
     }
+}
+
+/// Streaks whose head-to-apex segment comes this close (yd) to the eye are not drawn.
+const STREAK_NEAR_CULL: f32 = 3.0;
+/// A streak's tail length per yd of eye distance (radians of screen height, roughly).
+const STREAK_TAIL_PER_YD: f32 = 0.15;
+
+fn dist_to_segment(p: Vec3, a: Vec3, b: Vec3) -> f32 {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
 }
 
 /// Ground patters: one camera-facing triangle per splash, stepping across its atlas row.
@@ -154,6 +173,20 @@ mod tests {
             cell: (0, 0),
             age,
         }
+    }
+
+    /// A streak whose tail passes near the eye is culled; one 10 yd off is drawn white.
+    #[test]
+    fn streaks_near_the_eye_are_culled() {
+        let mut out = Vec::new();
+        // Head 2 yd below the eye: the 3 yd tail rises through it.
+        push_streaks(&mut out, &[flake(Vec3::new(0.0, -2.0, -0.5), 0.0)], Quat::IDENTITY, Vec3::ZERO);
+        assert!(out.is_empty());
+        push_streaks(&mut out, &[flake(Vec3::new(0.0, 0.0, -10.0), 0.0)], Quat::IDENTITY, Vec3::ZERO);
+        assert_eq!(out.len(), 3);
+        assert!(out.iter().all(|v| v.color == [1.0; 4]));
+        // 10 yd out the tail is capped to 1.5 yd (of 3).
+        assert!((out[2].pos[1] - 1.5).abs() < 1e-4, "{:?}", out[2].pos);
     }
 
     /// A flake's footprint in pixels at a render height, measured by projecting the pushed quad.

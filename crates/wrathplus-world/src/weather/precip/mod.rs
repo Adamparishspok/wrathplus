@@ -106,8 +106,8 @@ const RAIN_SPREAD_W: f32 = f32::from_bits(0x3e56_7750); // 0x80ffc4 ≈ 0.20944 
 const RAIN_SPREAD_BIAS: f32 = f32::from_bits(0x3d56_7750); // 0x80ffc0 ≈ 0.05236 (3°)
 /// The streak triangle: base `head ∓ 0.05·right` (`0x80ff78`), apex `head + tilt·(2·antiVel̂)`
 /// (`0x80ff74`), fixed world sizes, not scaled by speed; no vertex colour.
-const STREAK_HALF_W: f32 = 0.05;
-const STREAK_TAIL: f32 = 2.0;
+const STREAK_HALF_W: f32 = 0.12;
+const STREAK_TAIL: f32 = 3.0;
 /// Rain's forced fog window (render states 0x0a/0x0b): under Mod2x its grey-0.5 colour is
 /// neutral, so this is the streak distance fade. `EffectFog::Rain`'s row is written from these.
 pub(crate) const RAIN_FOG_START: f32 = 70.0;

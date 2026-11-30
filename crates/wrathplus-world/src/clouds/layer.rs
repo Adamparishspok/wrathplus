@@ -41,6 +41,10 @@ pub struct CloudExt {
     /// `rgb` the celestial tint (sun or moon colour, sRGB), `w` 1 by day, 0 by night.
     #[uniform(102)]
     pub(crate) light: Vec4,
+    /// The painted overcast deck: `rgb` the fog colour (the frame's space), `w` 1 when on
+    /// (`WOW_SKY_DECK=0` off). Heavy cover paints this smooth grey instead of the kernel texels.
+    #[uniform(102)]
+    pub(crate) deck: Vec4,
 }
 
 impl MaterialExtension for CloudExt {
@@ -165,6 +169,7 @@ pub(super) fn setup_cloud_layer(
             texels: image.clone(),
             weather: Vec4::ZERO,
             light: Vec4::ZERO,
+            deck: Vec4::ZERO,
         },
     });
     commands.spawn((

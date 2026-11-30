@@ -68,7 +68,8 @@ pub struct SkyExt {
     /// `x` the storm blend, `y` the cloud cover, `z` the lightning flash, `w` the sun disc scale.
     #[uniform(100)]
     pub(crate) weather: Vec4,
-    /// `x` the star-field rotation (radians, one turn a game day), `y` the aurora strength.
+    /// `x` the star-field rotation (radians, one turn a game day), `y` the aurora strength, `z` 1
+    /// for the night lane, `w` 1 for the overcast lane.
     #[uniform(100)]
     pub(crate) extra: Vec4,
 }
@@ -84,6 +85,8 @@ pub struct PaintedSky {
     pub cloud_cover: f32,
     /// Lightning flash brightness this frame, 0 to 1.
     pub flash: f32,
+    /// Ground wetness, 0 dry to 1 soaked (rain only): packed into row 20.z as `1 + wet`.
+    pub wet: f32,
     /// Aurora strength on clear nights, 0 off to 1.
     pub aurora: f32,
     /// A fixed moon phase in [0, 1) (0 new, 0.5 full); `None` follows the game day count.
@@ -93,9 +96,26 @@ pub struct PaintedSky {
 impl PaintedSky {
     /// Moon phase in [0, 1) (0 new, 0.5 full) for a continuous game day count: a lunar month of
     /// eight game days, so a week of play sees every phase.
+    ///
+    /// With the night lever on (`WOW_SKY_NIGHT`, default) the phase swings between the quarters
+    /// through full and never reaches new, so a night always has a moon to see.
     pub fn moon_phase(day: f64) -> f32 {
-        (day / 8.0).rem_euclid(1.0) as f32
+        let p = (day / 8.0).rem_euclid(1.0) as f32;
+        if sky_lever("WOW_SKY_NIGHT") {
+            0.5 - 0.22 * (p * std::f32::consts::TAU).cos()
+        } else {
+            p
+        }
     }
+}
+
+/// A painted-lane kill switch: on unless the env var is `0`, read once per name.
+pub fn sky_lever(name: &'static str) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashMap<&'static str, bool>>> = OnceLock::new();
+    let mut seen = SEEN.get_or_init(Default::default).lock().unwrap();
+    *seen.entry(name).or_insert_with(|| std::env::var(name).map_or(true, |v| v != "0"))
 }
 
 impl MaterialExtension for SkyExt {
@@ -340,8 +360,10 @@ fn update_sky_colors(
             Vec4::new(
                 q(time.minute_f / 1440.0 * std::f32::consts::TAU),
                 q(painted.aurora),
-                0.0,
-                0.0,
+                // The night lane (`WOW_SKY_NIGHT=0` off): blue night floor, stars by the sun's depth.
+                if sky_lever("WOW_SKY_NIGHT") { 1.0 } else { 0.0 },
+                // The overcast lane (`WOW_SKY_DECK=0` off): heavy cover greys the dome to the fog.
+                if sky_lever("WOW_SKY_DECK") { 1.0 } else { 0.0 },
             ),
         )
     } else {

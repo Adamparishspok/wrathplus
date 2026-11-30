@@ -14,6 +14,7 @@
 struct CloudWeather {
     weather: vec4<f32>,
     light: vec4<f32>,
+    deck: vec4<f32>, // the overcast deck: rgb the fog colour, w 1 on
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> cw: CloudWeather;
 
@@ -114,11 +115,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = mix(col, vec3<f32>(0.85, 0.88, 1.0), cw.weather.z * 0.7);
     }
 
+    // Overcast lane: heavy cover drops the kernel texels (128 px, near-binary coverage, dark dense
+    // cells: a black slab with stair-step edges) for one soft grey deck, the sky dome's own grey,
+    // lighter to the horizon, with faint billows; fully opaque, so no gap opens under it.
+    let heavy = select(0.0, smoothstep(0.55, 0.95, cover) * cw.deck.w, painted);
+    if heavy > 0.0 {
+        var deck = cw.deck.rgb * mix(1.06, 0.78, smoothstep(0.0, 0.6, dir.y));
+        deck *= 0.93 + 0.14 * fbm(p * 0.7 + vec2<f32>(2.1, 8.4), 4);
+        deck = mix(deck, vec3<f32>(0.85, 0.88, 1.0), cw.weather.z * 0.7);
+        col = mix(col, deck, heavy);
+    }
+
     let horizon = smoothstep(0.0, 0.10, dir.y);
     var a = body * a_rim * horizon * (0.72 + 0.28 * thick);
     if painted {
         // An overcast deck is opaque, a fair-weather one keeps its soft edges.
         a = body * a_rim * horizon * mix(0.72 + 0.28 * thick, 1.0, cover);
+        a = mix(a, a_rim * horizon, heavy);
     }
     return vec4<f32>(col * a, a);
 }
