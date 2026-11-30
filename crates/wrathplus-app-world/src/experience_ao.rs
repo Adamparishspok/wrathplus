@@ -53,7 +53,7 @@ pub fn sync_camera(
         if enable && !active {
             commands
                 .entity(entity)
-                .insert(ScreenSpaceAmbientOcclusion::default());
+                .insert(ao_settings());
         } else if !enable && active {
             commands
                 .entity(entity)
@@ -154,5 +154,16 @@ mod tests {
             AoBootPolicy::from_experience(&experience).camera_msaa(Msaa::Sample2),
             Msaa::Sample2
         );
+    }
+}
+
+/// SSAO settings. `WOW_AO_THICK` (default 0.25, Bevy's) sets the assumed object thickness: larger
+/// darkens contact creases more (A/B knob for grounding props and characters); any value also
+/// selects Ultra quality.
+fn ao_settings() -> ScreenSpaceAmbientOcclusion {
+    use bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel as Q;
+    match std::env::var("WOW_AO_THICK").ok().and_then(|v| v.parse::<f32>().ok()) {
+        Some(t) => ScreenSpaceAmbientOcclusion { quality_level: Q::Ultra, constant_object_thickness: t.clamp(0.05, 4.0) },
+        None => ScreenSpaceAmbientOcclusion::default(),
     }
 }

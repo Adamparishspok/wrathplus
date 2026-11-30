@@ -386,6 +386,11 @@ pub(super) fn tend_glow(
     // Nearest first; only MAX_LIGHTS get one.
     let mut near: Vec<(f32, Entity, Vec3)> = Vec::new();
     for (e, b) in &buildings {
+        // Only once the halos are built (every mesh loaded): a light placed from a half-loaded
+        // building froze at a different spot each run (lake facade cream in one shot, grey the next).
+        if !b.built {
+            continue;
+        }
         let pts: Vec<Vec3> = b.meshes.iter().filter_map(|m| globals.get(*m).ok()).map(|g| g.translation()).collect();
         if pts.is_empty() {
             continue;

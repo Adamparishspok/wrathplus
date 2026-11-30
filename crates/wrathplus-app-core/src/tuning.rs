@@ -105,6 +105,11 @@ pub struct ModelLightTuning {
     pub sun_gain: f32,
     /// Multiplier on the ambient colour.
     pub ambient_gain: f32,
+    /// Character (unit) M2 look, live via `wrathplus_world::lighting::M2Look`: fresnel rim strength,
+    /// blend toward a harder key-lit N·L, and plate glint. Env `WOW_M2_RIM`/`FORM`/`SPEC` override for A/B.
+    pub rim: f32,
+    pub form: f32,
+    pub spec: f32,
 }
 
 impl Default for ModelLightTuning {
@@ -113,6 +118,10 @@ impl Default for ModelLightTuning {
             lit: true,
             sun_gain: 1.0,
             ambient_gain: 1.0,
+            // Set 10 blind A/B: hub 6/6, crypt 5/6.
+            rim: 0.8,
+            form: 0.7,
+            spec: 0.0,
         }
     }
 }

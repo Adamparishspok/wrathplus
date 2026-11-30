@@ -135,8 +135,35 @@ impl Default for WowLightData {
 pub struct SharedLightBuffer(pub Buffer);
 
 /// Registers the light pack, the probe publish, their extracts and the render-world uploads.
+/// The character M2 look knobs packed into `points[511]` (see `build_light_data`). Written from
+/// `WorldTuning::model_light` (live sliders) by `wrathplus-app-world`; the env vars win for A/B.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct M2Look {
+    pub rim: f32,
+    pub form: f32,
+    pub spec: f32,
+}
+
+impl Default for M2Look {
+    fn default() -> Self {
+        Self { rim: 0.8, form: 0.7, spec: 0.0 }
+    }
+}
+
+impl M2Look {
+    /// `WOW_M2_RIM`/`WOW_M2_FORM`/`WOW_M2_SPEC`, when set, replace the tuned values.
+    pub fn with_env(self) -> Self {
+        static ENV: std::sync::OnceLock<[Option<f32>; 3]> = std::sync::OnceLock::new();
+        let e = ENV.get_or_init(|| {
+            ["WOW_M2_RIM", "WOW_M2_FORM", "WOW_M2_SPEC"].map(|k| std::env::var(k).ok().and_then(|v| v.parse().ok()))
+        });
+        Self { rim: e[0].unwrap_or(self.rim), form: e[1].unwrap_or(self.form), spec: e[2].unwrap_or(self.spec) }
+    }
+}
+
 pub(super) fn register(app: &mut App) {
-    app.init_resource::<WowLightData>()
+    app.insert_resource(M2Look::default().with_env())
+        .init_resource::<WowLightData>()
         .init_resource::<super::prop_probes::PropProbeExtract>()
         .add_plugins(ExtractResourcePlugin::<WowLightData>::default())
         .add_plugins(ExtractResourcePlugin::<SharedLightBuffer>::default())
@@ -201,6 +228,7 @@ fn build_light_data(
     // The per-frame portal PVS, for the rooms term.
     portals: Query<&crate::wmo_portal::WmoPortalInstance>,
     mut data: ResMut<WowLightData>,
+    m2: Option<Res<M2Look>>,
     time: Res<Time>,
     mut last_dump: Local<f64>,
     mut last_rows_dump: Local<f64>,
@@ -288,13 +316,9 @@ fn build_light_data(
     // `wow_model.wgsl` reads `points[511]` as `[rim, form, spec, 0]` for characters (units only,
     // tag bit 14): `WOW_M2_RIM` the fresnel rim strength, `WOW_M2_FORM` the blend from the soft SH
     // lobe toward a harder key-boosted N·L, `WOW_M2_SPEC` the plate glint masked by 1 − texel
-    // alpha. All default 0 (off) until A/B signs off; candidates: RIM 0.8, FORM 0.7.
-    static KNOBS: std::sync::OnceLock<[f32; 3]> = std::sync::OnceLock::new();
-    let knobs = KNOBS.get_or_init(|| {
-        let env = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-        [env("WOW_M2_RIM", 0.0), env("WOW_M2_FORM", 0.0), env("WOW_M2_SPEC", 0.0)]
-    });
-    fresh.points[2 * MAX_POINT_LIGHTS - 1] = [knobs[0], knobs[1], knobs[2], 0.0];
+    // alpha. RIM 0.8 and FORM 0.7 by default (set 10 blind A/B: hub 6/6, crypt 5/6); SPEC 0 (off).
+    let m2 = m2.map_or_else(|| M2Look::default().with_env(), |m| *m);
+    fresh.points[2 * MAX_POINT_LIGHTS - 1] = [m2.rim, m2.form, m2.spec, 0.0];
     // `WOW_POINTS_DUMP=1` prints the nearest 8 packed lights once a second; `=frame` every frame,
     // which a pool that changes frame to frame needs.
     static POINTS_DUMP: std::sync::OnceLock<Option<std::ffi::OsString>> =
