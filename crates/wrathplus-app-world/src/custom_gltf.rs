@@ -753,8 +753,11 @@ fn sync_model_light(
             commands.entity(e).despawn();
         }
         if !t.lit {
+    map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
             for mut sun in &mut shadow_suns {
                 if sun.shadows_enabled {
+    // Our dungeon interiors (crypt 901, spire 902) take their own Light row's ambient (dark, cool), not the village's warm fixed one.
+    let warm_indoors = inside.0 && !map.is_some_and(|m| matches!(m.0, 901 | 902));
                     sun.illuminance = 0.0;
                 }
             }
@@ -799,13 +802,13 @@ fn sync_model_light(
             Transform::from_rotation(rot),
         ));
     }
-    let want = if inside.0 {
+    let want = if warm_indoors {
         INDOOR_AMBIENT_COLOR
     } else {
         color(l.ambient, 1.0)
     };
     let brightness =
-        LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0) * if inside.0 { 0.6 } else { k };
+        LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0) * if warm_indoors { 0.6 } else { k };
     if ambient.color != want || ambient.brightness != brightness {
         ambient.color = want;
         ambient.brightness = brightness;
