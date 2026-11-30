@@ -1023,7 +1023,12 @@ fn setup_booths(
                 order: -100 + i as isize,
                 // Deviation: the reference widget draws only its model; a body pane clears to
                 // near-black, the chosen look where nothing sits behind the pane.
-                clear_color: ClearColorConfig::Custom(Color::srgb(0.055, 0.045, 0.04)),
+                // The unit frames' faces clear clear: the frame paints a warm vignette behind.
+                clear_color: ClearColorConfig::Custom(if matches!(*token, "player" | "target") {
+                    Color::NONE
+                } else {
+                    Color::srgb(0.055, 0.045, 0.04)
+                }),
                 ..default()
             },
             RenderTarget::Image(image.clone().into()),
@@ -1500,6 +1505,7 @@ fn sync_portraits(
             if booth.baked.is_some() {
                 commands.entity(booth.root).despawn_related::<Children>();
                 booth.baked = None;
+                booth.live = false;
                 // Render the emptied stage, so the target holds the backdrop.
                 booth.wake = BOOTH_SETTLE_FRAMES;
                 booth.pending.clear();
@@ -1549,6 +1555,7 @@ fn sync_portraits(
                 );
                 continue;
             };
+            let live_face = matches!(token, "player" | "target");
             let rig = creatures
                 .as_deref()
                 .zip(display_id)
@@ -1605,7 +1612,8 @@ fn sync_portraits(
                         .map(|ibp| (r.skeleton, ibp, r.animations))
                 }),
                 anim_data.as_deref().map(|a| &a.0),
-                BoothMotion::Frozen,
+                // Deviation: the unit frames' faces breathe (Stand loops) where the reference's 64² still froze.
+                if live_face { BoothMotion::Loop } else { BoothMotion::Frozen },
                 // Open hands: the reference's portrait bake (`0x524f60`) runs the attach reset but,
                 // unlike `0x5059a0`, never probes the hand points or calls `0x479660`.
                 [false, false],
@@ -1614,12 +1622,14 @@ fn sync_portraits(
             );
             // A frozen still re-evaluates its pose each frame, so the park matters most here.
             booth.rigged = booth_rig.rigged();
+            booth.live = live_face;
             booth_rig.finish(&mut commands);
             booth.parked = false;
             // No emitters: the round portrait is a one-shot bake (`0x524f60`, one `0x707680` draw),
             // and a fresh particle pool contributes nothing to one frame.
-            log_frame(token, &anchors, &frame(&anchors).0);
-            aim(&mut cams, token, &frame(&anchors));
+            let rig = if live_face { face_frame(&anchors, frame(&anchors)) } else { frame(&anchors) };
+            log_frame(token, &anchors, &rig.0);
+            aim(&mut cams, token, &rig);
             log_bake(token, "bake", &parts, &riders, &billboards, &effects);
             wake_booth(
                 booth,
@@ -2196,7 +2206,9 @@ fn gate_booth_cameras(
         let live_scene =
             token.as_str() == GLUE_SLOT && (preview.scene.is_some() || preview.look.is_some());
         // The glue screens publish no pane and stay on `live_scene`.
-        let live_pane = booth.live && panes.0.contains_key(token.as_str());
+        // The lab's frames bind `"face<unit>"` and mirror this slot into it (`lab::portrait`).
+        let live_pane = booth.live
+            && (panes.0.contains_key(token.as_str()) || panes.0.contains_key(format!("face{token}").as_str()));
         let active = test
             || warming
             || live_scene
@@ -2356,6 +2368,19 @@ fn pet_temporary_portrait() -> String {
 }
 
 /// Set the named slot's camera transform and projection to `rig`.
+/// The unit frames' face: the authored portrait camera orbited toward the viewer, pulled back to
+/// take in the shoulders and dropped to sit between head and chest.
+/// Deviation: the reference keeps the authored profile; `WOW_FACE_YAW` (deg), `WOW_FACE_BACK` and
+/// `WOW_FACE_DROP` (fraction of the eye distance) override the tuned defaults for iteration.
+fn face_frame(a: &framing::PortraitAnchors, rig: (Transform, Projection)) -> (Transform, Projection) {
+    let Some(cam) = a.camera else { return rig };
+    let knob = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (yaw, back, drop) = (knob("WOW_FACE_YAW", 28.0).to_radians(), knob("WOW_FACE_BACK", 1.45), knob("WOW_FACE_DROP", 0.14));
+    let off = Quat::from_rotation_y(yaw) * (cam.eye - cam.target) * back;
+    let target = cam.target - Vec3::Y * off.length() * drop;
+    (Transform::from_translation(target + off).looking_at(target, Vec3::Y), rig.1)
+}
+
 fn aim(
     cams: &mut Query<(&BoothCam, &mut Transform, &mut Projection)>,
     token: &str,
