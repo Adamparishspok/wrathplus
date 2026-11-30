@@ -131,3 +131,14 @@ fn self_check_covers_only_the_races_present() {
         "a shipped race stays strict"
     );
 }
+
+#[test]
+fn a_cycled_hair_table_counts_only_its_run() {
+    let ours = [(2, 0), (3, 0), (4, 0), (0, 1)];
+    let padded: Vec<_> = (0..17).map(|v| ours[v % 4]).collect();
+    assert_eq!(style_period(&padded), 4);
+    assert_eq!(style_period(&ours), 4);
+    // stock: no repeat, every row counts; a lone bald row is one style
+    assert_eq!(style_period(&[(1, 1), (2, 0), (2, 1)]), 3);
+    assert_eq!(style_period(&[(0, 1)]), 1);
+}

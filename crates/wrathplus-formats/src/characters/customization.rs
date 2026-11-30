@@ -5,7 +5,7 @@
 //! passes vmangos's `Player::ValidateAppearance`, since the shipped grids are complete over each
 //! coupled pair.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{bail, Context, Result};
 use wrathplus_dbc::{FieldType, Schema, SchemaField};
@@ -387,10 +387,7 @@ fn available_sections_from_records(
 }
 
 /// CharHairGeosets → (race, sex) → hair-style variations, keyed on cols 1/2/3 as `0x478540` does.
-fn load_hair_geosets(
-    chain: &mut Chain,
-    profile: &DataProfile,
-) -> Result<HashMap<(u8, u8), HashSet<u8>>> {
+fn load_hair_geosets(chain: &mut Chain, profile: &DataProfile) -> Result<HashMap<(u8, u8), u8>> {
     let bytes = chain
         .read_file(CHAR_HAIR_GEOSETS)
         .with_context(|| format!("reading {CHAR_HAIR_GEOSETS}"))?;
@@ -399,15 +396,29 @@ fn load_hair_geosets(
         crate::characters::char_hair_geosets_schema(profile),
         "CharHairGeosets",
     )?;
-    let mut map: HashMap<(u8, u8), HashSet<u8>> = HashMap::new();
+    let mut rows: HashMap<(u8, u8), BTreeMap<u8, (u32, u32)>> = HashMap::new();
     for r in rs.records() {
         if let (Some(race), Some(sex), Some(var)) = (u32_at(r, 1), u32_at(r, 2), u32_at(r, 3)) {
-            map.entry((race as u8, sex as u8))
+            let look = (u32_at(r, 4).unwrap_or(0), u32_at(r, 5).unwrap_or(0));
+            rows.entry((race as u8, sex as u8))
                 .or_default()
-                .insert(var as u8);
+                .insert(var as u8, look);
         }
     }
-    Ok(map)
+    Ok(rows
+        .into_iter()
+        .map(|(k, v)| (k, style_period(&v.into_values().collect::<Vec<_>>()) as u8))
+        .collect())
+}
+
+/// How many hair styles a (race, sex)'s CharHairGeosets rows (geoset, scalp; in variation order)
+/// hold: the shortest run the rows repeat. A mod pads its few styles out to the stock count by
+/// cycling them, so a server's stock style numbers still draw hair, yet the dial steps only the
+/// real ones. Stock tables never repeat, so they count every row.
+fn style_period(rows: &[(u32, u32)]) -> usize {
+    (1..=rows.len())
+        .find(|&p| rows.iter().enumerate().all(|(v, r)| *r == rows[v % p]))
+        .unwrap_or(0)
 }
 
 /// CharacterFacialHairStyles → (race, sex) → variations, keyed on cols 0/1/2 as `0x478740` does.
@@ -454,17 +465,15 @@ fn derive_ranges(
     race: u8,
     sex: u8,
     avail: &HashSet<SectionKey>,
-    hair_geo: &HashMap<(u8, u8), HashSet<u8>>,
+    hair_geo: &HashMap<(u8, u8), u8>,
     facial: &HashMap<(u8, u8), HashSet<u8>>,
 ) -> DialRanges {
     DialRanges {
         skin: section_axis_count(avail, race, sex, SECTION_SKIN, false),
         face: section_axis_count(avail, race, sex, SECTION_FACE, true),
-        // Hair styles are CharHairGeosets variations, at least 1 (bald), not CharSections HAIR
-        // variations: Orc female has one HAIR variation with no geoset.
-        hair_style: hair_geo
-            .get(&(race, sex))
-            .map_or(1, |v| v.len().max(1) as u8),
+        // Hair styles are CharHairGeosets variations (`style_period`), at least 1 (bald), not
+        // CharSections HAIR variations: Orc female has one HAIR variation with no geoset.
+        hair_style: hair_geo.get(&(race, sex)).map_or(1, |&n| n.max(1)),
         hair_color: section_axis_count(avail, race, sex, SECTION_HAIR, false),
         facial_hair: facial.get(&(race, sex)).map_or(0, |v| v.len() as u8),
     }
