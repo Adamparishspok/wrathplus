@@ -207,6 +207,17 @@ impl WorldCollision<'_, '_> {
         }
     }
 
+    /// A bare ray against the camera's solid world ([`camera_filter`](Self::camera_filter)):
+    /// the distance to the first hit within `max_distance`, `None` when clear. Two-sided like
+    /// [`cast_camera`](Self::cast_camera); a start inside a hull does not count as a hit. For
+    /// line-of-sight tests from the camera (plate occlusion).
+    pub fn ray_camera(&self, origin: Vec3, dir: Dir3, max_distance: f32) -> Option<f32> {
+        self.ms
+            .spatial_query
+            .cast_ray(origin, dir, max_distance, false, &Self::camera_filter())
+            .map(|h| h.distance)
+    }
+
     /// A one-sided ray against the body's world.
     pub fn ray_body(&self, origin: Vec3, dir: Dir3, max_distance: f32) -> Option<RayHitData> {
         one_sided::cast_ray(&self.ms, origin, dir, max_distance, &Self::body_filter())

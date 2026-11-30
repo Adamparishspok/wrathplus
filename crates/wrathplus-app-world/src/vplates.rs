@@ -42,6 +42,7 @@ use wrathplus_world::view::WorldCamera;
 /// The plate border, sharp-resampled so its 128x32 art stays crisp when magnified.
 pub mod border;
 mod cast;
+mod los;
 use cast::{target_cast, threat_flash};
 
 /// The eight `nameplateShow*` CVars the plate gate reads (`[0xbd09b8]`..`[0xbd09d4]`, registered
@@ -378,6 +379,12 @@ fn drive_vplates(
     mut bucket: Local<crate::smart_rect::SmartBucket>,
     group: Res<crate::app_core::group::GroupState>,
     mut mouse_told: Local<crate::app_core::vm_memo::VmMemo<Option<bool>>>,
+    // Plate occlusion ([`los`]): the clock, the camera's world and each plate's fade.
+    (time, collision, mut los): (
+        Res<Time>,
+        wrathplus_world::collision::WorldCollision,
+        Local<los::PlateLos>,
+    ),
 ) {
     plates.0.clear();
     plate_hover.0 = None;
@@ -575,14 +582,45 @@ fn drive_vplates(
         ));
     }
     cands.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let los_on = los::enabled();
+    let (now, dt) = (time.elapsed_secs(), time.delta_secs());
+    los.begin_frame();
+    let blocked_from_camera = |to: Vec3| {
+        let to_head = to - cam_pose.translation;
+        let len = to_head.length() - los::HEAD_MARGIN;
+        len > 0.0
+            && Dir3::new(to_head).is_ok_and(|dir| {
+                collision
+                    .ray_camera(cam_pose.translation, dir, len)
+                    .is_some()
+            })
+    };
+    // A camera that cannot see the player's own head is inside or behind geometry (the
+    // obstruction fade's case); its rays say nothing about the plates, so none fade.
+    let trusted = los_on
+        && !cands.is_empty()
+        && !blocked_from_camera(self_tf.translation + Vec3::Y * los::SELF_HEAD);
     for (_, screen, anchor, rank, is_player, entity, guid, store) in cands {
+        // In the set even when occluded, so the overhead name stays replaced.
         plates.0.insert(entity);
 
-        let alpha = if !has_target || world.selection.target == Some(entity) {
-            1.0
+        let pinned = world.selection.target == Some(entity);
+        let seen = if los_on {
+            los.alpha(entity, now, dt, pinned, || {
+                trusted && blocked_from_camera(anchor)
+            })
         } else {
-            DIM_ALPHA
+            1.0
         };
+        if seen <= los::HIDDEN_ALPHA {
+            continue;
+        }
+        let alpha = seen
+            * if !has_target || pinned {
+                1.0
+            } else {
+                DIM_ALPHA
+            };
         let tint = plate_tint(rank, is_player);
         // `WOW_VPLATE_TRACE=1` prints each plate rect in logical px.
         static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -721,6 +759,8 @@ fn drive_vplates(
                 .flatten(),
         });
     }
+
+    los.end_frame();
 
     // The widget layer rewrites the static anchors only when this moves, so an addon's own
     // re-anchoring survives between resizes.
