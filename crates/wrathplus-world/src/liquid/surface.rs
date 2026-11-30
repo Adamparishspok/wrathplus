@@ -463,9 +463,13 @@ pub(super) fn is_stylized_texture(pattern: &str) -> bool {
         .is_some_and(|p| p.eq_ignore_ascii_case("xtextures\\"))
 }
 
-fn painted_water() -> bool {
+/// The painted lake look (`liquid.wgsl::painted_lake`) for the stylized arm: a screen-space
+/// mirror off Bevy's transmission copy, so stylized materials draw opaque in the transmissive
+/// phase and composite themselves (`wrath_surface`). Default on; WOW_WATER_PAINTED=0 restores the
+/// earlier blended look.
+pub(super) fn painted_water() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("WOW_WATER_PAINTED").is_ok_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var("WOW_WATER_PAINTED").map_or(true, |v| v != "0"))
 }
 
 pub(super) fn liquid_ext(
@@ -495,7 +499,7 @@ pub(super) fn liquid_ext(
             path.shader_id(),
             if stylized { 1.0 } else { 0.0 },
             STYLIZED_DEPTH_BYTES_PER_YD,
-            // w = the painted lake look; opt-in WOW_WATER_PAINTED=1 (off by default while it is tuned).
+            // w = the painted lake look; read only by the stylized arm (WOW_WATER_PAINTED=0 turns it off).
             if painted_water() { 1.0 } else { 0.0 },
         ),
         // x reserved; y = frame count; z = scroll; w = clock enable (0 on a

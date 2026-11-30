@@ -26,7 +26,7 @@
     mesh_functions,
     forward_io::Vertex,
     view_transformations::position_world_to_clip,
-    mesh_view_bindings::{view, globals},
+    mesh_view_bindings::{view, globals, view_transmission_texture, view_transmission_sampler},
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var frames: texture_2d_array<f32>;
@@ -243,10 +243,12 @@ fn nmap(uv: vec2<f32>, rate: f32, layer_off: f32) -> vec3<f32> {
 }
 
 fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
+    // `path.w` = the painted lake look (`painted_lake`, default on; WOW_WATER_PAINTED=0 restores this arm).
+    if (w.path.w > 0.5) {
+        return painted_lake(in);
+    }
     let t = anim_time();
     let world_pos = in.world_position.xyz;
-    // `path.w` = the painted lake look (opt-in WOW_WATER_PAINTED=1 while it is tuned; default is the earlier look).
-    let painted = w.path.w > 0.5;
 
     // Yards of water: the 0.12 yd lift hides the vertex-interpolation error at the waterline.
     let d = max(in.depth * 255.0 / max(w.path.z, 1.0) - 0.12, 0.0);
@@ -254,14 +256,12 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     // Rippled normal: broad slow swell plus finer chop, scrolling apart.
     let m1 = nmap(in.uv * 0.42 + vec2<f32>(0.011, 0.005) * t, 4.0, 0.0);
     let m2 = nmap(in.uv * 1.7 + vec2<f32>(-0.019, 0.012) * t, 6.0, 11.0);
-    // Painted: near-mirror, so the swell is cut hard and the chop nearly gone (no sparkle).
-    let s_big = (m1.xy - 0.5) * select(0.9, 0.30, painted);
-    let s_fine = (m2.xy - 0.5) * select(1.1, 0.07, painted);
+    let s_big = (m1.xy - 0.5) * 0.9;
+    let s_fine = (m2.xy - 0.5) * 1.1;
     // Sky reflection reads the swell with a little chop (smooth bands); the glint the full ripple.
     let slope_sky = s_big * 1.1 + s_fine * 0.45;
     let n_sky = normalize(vec3<f32>(slope_sky.x, 1.0, slope_sky.y));
     let slope = s_big + s_fine;
-    let n = normalize(vec3<f32>(slope.x * 1.8, 1.0, slope.y * 1.8));
 
     let v = normalize(view.world_position.xyz - world_pos);
     let ndv = clamp(dot(n_sky, v), 0.0, 1.0);
@@ -269,9 +269,9 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
 
     // Body colour by depth, lit.
     let k = 1.0 - exp(-d / 1.3);
-    let shallow_c = select(vec3<f32>(0.24, 0.52, 0.50), vec3<f32>(0.11, 0.27, 0.28), painted);
+    let shallow_c = vec3<f32>(0.24, 0.52, 0.50);
     // Deep water is a dark teal-grey (the painting's lake), not navy: navy under a lilac sky read purple.
-    let deep_c = select(vec3<f32>(0.05, 0.15, 0.17), vec3<f32>(0.025, 0.085, 0.10), painted);
+    let deep_c = vec3<f32>(0.05, 0.15, 0.17);
     let lit = clamp(
         wow_light.light_ambient.rgb + wow_light.light_diffuse.rgb * 0.55,
         vec3<f32>(0.1),
@@ -288,29 +288,8 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let teal = vec3<f32>(0.46, 0.56, 0.58) * clamp(lit * 1.2, vec3<f32>(0.15), vec3<f32>(1.0));
     let horizon = mix(wow_light.fog_color.rgb, teal, 0.4);
     let zenith = clamp(horizon * vec3<f32>(0.70, 0.86, 1.05), vec3<f32>(0.0), vec3<f32>(1.0));
-    var sky = mix(horizon, zenith, 0.35 + 0.65 * smoothstep(0.05, 0.8, abs(r.y)));
-    if (painted) {
-        // Fake shore/hill reflection: near the horizon line the mirror shows dark hills, not sky.
-        // Two soft bands (far hills, near shore) keyed on the reflected ray's height, with a slow
-        // swell so the edge is not a ruler line. Sky takes over above ~0.2 rad.
-        // Toward the sun the mirrored dusk sky warms to orange (the painting's lit water path).
-        let rxz = r.xz + vec2<f32>(1e-4, 0.0);
-        let lxz = to_light.xz + vec2<f32>(1e-4, 0.0);
-        let sunward = pow(max(dot(normalize(rxz), normalize(lxz)), 0.0), 3.0);
-        sky = mix(sky, clamp(wow_light.fog_color.rgb * vec3<f32>(1.35, 0.95, 0.70), vec3<f32>(0.0), vec3<f32>(1.0)), sunward * 0.55);
-        // Hills hazed by the fog, not near-black: the F1 shot read as a black lake. The band is
-        // narrow (eye ~2 yd up: only water past ~40 yd mirrors the hills), so near water shows sky.
-        let hills = mix(vec3<f32>(0.06, 0.11, 0.12), wow_light.fog_color.rgb * 0.55, 0.5)
-            * clamp(lit * 1.3, vec3<f32>(0.3), vec3<f32>(1.0));
-        let edge = 0.03 + 0.008 * sin(world_pos.x * 0.05 + t * 0.15) + slope_sky.x * 0.03;
-        let hill_w = 1.0 - smoothstep(edge, edge + 0.06, abs(r.y));
-        sky = mix(sky, hills, hill_w * 0.7);
-    }
-    let fres = select(
-        clamp(0.06 + 0.85 * pow(1.0 - ndv, 3.0), 0.0, 1.0),
-        clamp(0.18 + 0.78 * pow(1.0 - ndv, 3.0), 0.0, 0.94),
-        painted,
-    );
+    let sky = mix(horizon, zenith, 0.35 + 0.65 * smoothstep(0.05, 0.8, abs(r.y)));
+    let fres = clamp(0.06 + 0.85 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
     var rgb = mix(body, sky, fres);
 
     // Sun glint: off the calmer sky normal, a tight lobe plus a soft streak, so the sun lays a glow
@@ -319,22 +298,14 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let nh = max(dot(n_sky, h), 0.0);
     let sun_up = smoothstep(0.0, 0.2, to_light.y);
     let sun_col = mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.6);
-    if (painted) {
-        // A soft warm path: broad lobes only, tinted toward gold, no tight sparkle core.
-        let warm = sun_col * vec3<f32>(1.0, 0.82, 0.58);
-        rgb += warm * (pow(nh, 90.0) * 0.22 + pow(nh, 14.0) * 0.07) * sun_up * fres;
-    } else {
-        rgb += sun_col * (pow(nh, 300.0) * 0.9 + pow(nh, 40.0) * 0.12) * sun_up;
-    }
+    rgb += sun_col * (pow(nh, 300.0) * 0.9 + pow(nh, 40.0) * 0.12) * sun_up;
 
     // Lamp and window light reflected as vertical glow streaks: each point light mirrored below the
     // surface, matched against the view ray with a narrow horizontal and long vertical spread,
     // wobbled by the ripples.
     let cam = view.world_position.xyz;
     let e = normalize(world_pos - cam);
-    let count = min(u32(wow_light.point_count.x), select(48u, 24u, painted));
-    let cam_h = max(cam.y - world_pos.y, 0.5);
-    let cam_gd = max(distance(cam.xz, world_pos.xz), 1.0);
+    let count = min(u32(wow_light.point_count.x), 48u);
     var glow = vec3<f32>(0.0);
     for (var i = 0u; i < count; i = i + 1u) {
         let pr = wow_light.points[2u * i];
@@ -349,45 +320,169 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
         let q = e - dl;
         let ax = dot(q, right) + slope.x * 0.012;
         let ay = q.y + slope.y * 0.03;
-        var streak = exp(-(ax * ax) / 0.00003) * exp(-(ay * ay) / 0.0025);
-        var lc = wow_light.points[2u * i + 1u].rgb;
-        if (painted) {
-            // Streak length fixed in yards: d(ground) = gd^2 / h * d(e.y), so sigma_y = L * h / gd^2
-            // (L = 14 yd either side, 10-30 yd total). Width ~0.5 yd, softer than before; a slow
-            // brightness wobble runs along it.
-            let sy = clamp(14.0 * cam_h / (cam_gd * cam_gd), 0.008, 0.12);
-            let sx = clamp(0.5 / dist, 0.002, 0.03);
-            let axp = dot(q, right) + s_fine.x * 0.02 + 0.25 * sx * sin(t * 1.7 + world_pos.z * 0.9);
-            let ayp = q.y + s_big.y * 0.03;
-            streak = exp(-0.5 * axp * axp / (sx * sx)) * exp(-0.5 * ayp * ayp / (sy * sy));
-            streak = streak * (0.82 + 0.18 * sin(cam_gd * 0.8 - t * 1.4 + f32(i)));
-            lc = lc * vec3<f32>(1.0, 0.78, 0.45);
-        }
-        glow += lc * streak;
+        let streak = exp(-(ax * ax) / 0.00003) * exp(-(ay * ay) / 0.0025);
+        glow += wow_light.points[2u * i + 1u].rgb * streak;
     }
-    rgb += min(glow, vec3<f32>(1.5)) * select(0.8, 0.9, painted);
+    rgb += min(glow, vec3<f32>(1.5)) * 0.8;
 
     // Opacity: clear shallows, solid depths, more mirror-like at grazing angles.
-    var alpha = mix(select(0.3, 0.68, painted), 0.92, k);
+    var alpha = mix(0.3, 0.92, k);
     alpha = alpha + (1.0 - alpha) * fres * 0.7;
 
     // Shore foam: a ragged band in the shallows that breathes in and out.
-    let fn1 = nmap(in.uv * 1.1 + vec2<f32>(0.006, -0.004) * t, 3.0, 5.0).b;
-    let fn2 = nmap(in.uv * 3.1 + vec2<f32>(-0.01, 0.008) * t, 5.0, 17.0).b;
-    let breathe = 0.5 + 0.5 * sin(t * 1.1 + fn1 * 6.2832);
-    let reach = 0.16 + 0.17 * breathe;
-    let band = 1.0 - smoothstep(0.0, reach, d);
-    let foam = smoothstep(0.45, 0.62, band * 0.95 + (fn1 * 0.5 + fn2 * 0.5 - 0.5) * 1.1);
-    // Painted: foam is a soft grey-teal wash capped well under white, never clipping.
-    let foam_c = select(vec3<f32>(0.92, 0.97, 0.97) * mix(0.55, 1.0, lit.g), vec3<f32>(0.55, 0.64, 0.64) * clamp(lit.g, 0.3, 0.9), painted);
-    rgb = mix(rgb, foam_c, foam * select(1.0, 0.55, painted));
-    alpha = max(alpha, foam * select(0.92, 0.7, painted));
+    let foam = shore_foam(in.uv, t, d);
+    rgb = mix(rgb, vec3<f32>(0.92, 0.97, 0.97) * mix(0.55, 1.0, lit.g), foam);
+    alpha = max(alpha, foam * 0.92);
 
     // Soft waterline: fade to nothing as the surface meets the ground.
     alpha = alpha * smoothstep(0.0, 0.10, d + foam * 0.06);
 
     rgb = apply_fog(rgb, world_pos, in.room_fog);
     return vec4<f32>(rgb, clamp(alpha, 0.0, 1.0));
+}
+
+fn shore_foam(uv: vec2<f32>, t: f32, d: f32) -> f32 {
+    let fn1 = nmap(uv * 1.1 + vec2<f32>(0.006, -0.004) * t, 3.0, 5.0).b;
+    let fn2 = nmap(uv * 3.1 + vec2<f32>(-0.01, 0.008) * t, 5.0, 17.0).b;
+    let breathe = 0.5 + 0.5 * sin(t * 1.1 + fn1 * 6.2832);
+    let reach = 0.16 + 0.17 * breathe;
+    let band = 1.0 - smoothstep(0.0, reach, d);
+    return smoothstep(0.45, 0.62, band * 0.95 + (fn1 * 0.5 + fn2 * 0.5 - 0.5) * 1.1);
+}
+
+// The frame's encoding back to gamma: the transmission copy holds linear light on the HDR lane.
+fn frame_to_gamma(c: vec3<f32>) -> vec3<f32> {
+    let l = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (!linear_frame_on()) {
+        return l;
+    }
+    return select(1.055 * pow(l, vec3<f32>(1.0 / 2.4)) - 0.055, l * 12.92, l <= vec3<f32>(0.0031308));
+}
+
+fn scene_at(uv: vec2<f32>) -> vec3<f32> {
+    return frame_to_gamma(textureSampleLevel(view_transmission_texture, view_transmission_sampler, uv, 0.0).rgb);
+}
+
+// ── The painted lake (`path.w` = 1, our own packs' water) ────────────────────────────────────
+//
+// The launcher painting's lake: deep teal, near-mirror, reflecting the dusk sky and the dark
+// hills and village, with long gold streaks under lit windows and lamps and a soft sun path.
+// The material draws in Bevy's transmissive phase (opaque, `specular_transmission` > 0), so
+// `view_transmission_texture` holds the opaque scene behind and around the water. That copy gives
+// both halves of the look:
+//   reflection  screen-space: the reflected ray's target re-projected into the copy. The eye is
+//               ~2 yd above the water and everything mirrored is 40+ yd away, so a point a fixed
+//               run along the ray (never nearer than 1.5x the water's own distance, so it stays
+//               above the horizon) stands in for a depth march. The sky draws after the world
+//               (`sky_order`), so the copy is the black clear colour there; those pixels, and rays
+//               leaving the frame, take an analytic dusk sky (orange toward the sun, lilac away).
+//   blend       the shader composites over the copy itself (`mix(behind, water, alpha)`), since
+//               the transmissive phase does not alpha-blend.
+// The ripple normal fades toward flat with distance: at grazing angles the raw normal map turned
+// the reflected ray's tiny vertical component into horizontal corrugated stripes.
+fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
+    let t = anim_time();
+    let world_pos = in.world_position.xyz;
+    let cam = view.world_position.xyz;
+    let d = max(in.depth * 255.0 / max(w.path.z, 1.0) - 0.12, 0.0);
+    let gd = max(distance(cam.xz, world_pos.xz), 1.0);
+
+    // Ripple: a gentle swell and a little chop, both flattened with distance (anti-banding).
+    let near = 1.0 - smoothstep(12.0, 70.0, gd);
+    let m1 = nmap(in.uv * 0.42 + vec2<f32>(0.011, 0.005) * t, 4.0, 0.0);
+    let m2 = nmap(in.uv * 1.7 + vec2<f32>(-0.019, 0.012) * t, 6.0, 11.0);
+    let s_big = (m1.xy - 0.5) * mix(0.05, 0.22, near);
+    let s_fine = (m2.xy - 0.5) * mix(0.0, 0.08, near);
+    let slope = s_big + s_fine;
+    let n = normalize(vec3<f32>(slope.x, 1.0, slope.y));
+
+    let v = normalize(cam - world_pos);
+    let ndv = clamp(dot(n, v), 0.0, 1.0);
+    let to_light = -normalize(wow_light.light_sun.xyz);
+    let lit = clamp(wow_light.light_ambient.rgb + wow_light.light_diffuse.rgb * 0.55, vec3<f32>(0.1), vec3<f32>(1.0));
+
+    // Analytic dusk sky for the reflection where the copy has no sky.
+    let r = reflect(-v, n);
+    let rxz = r.xz + vec2<f32>(1e-4, 0.0);
+    let lxz = to_light.xz + vec2<f32>(1e-4, 0.0);
+    let sunward = pow(max(dot(normalize(rxz), normalize(lxz)), 0.0), 4.0);
+    let fog = wow_light.fog_color.rgb;
+    let sky_far = fog * vec3<f32>(0.80, 0.80, 0.95);
+    let sky_sun = clamp(fog * vec3<f32>(1.45, 0.90, 0.60) + vec3<f32>(0.10, 0.03, 0.0), vec3<f32>(0.0), vec3<f32>(1.0));
+    let sky = mix(sky_far, sky_sun, sunward * 0.8);
+
+    // Screen-space reflection: project a point along the reflected ray into the opaque copy.
+    let run = max(80.0, 1.5 * gd);
+    let clip = position_world_to_clip(world_pos + r * run);
+    let ndc = clip.xy / max(clip.w, 1e-4);
+    let vp_uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let dims = vec2<f32>(textureDimensions(view_transmission_texture));
+    let suv = (view.viewport.xy + vp_uv * view.viewport.zw) / dims;
+    let refl_scene = scene_at(clamp(suv, vec2<f32>(0.0), vec2<f32>(1.0)));
+    // shortcut: the sky is the near-black clear colour in the copy; a true-black world pixel would
+    // read as sky. A depth prepass would tell them apart, if the camera ever gains one.
+    let scene_w = smoothstep(0.001, 0.006, max(refl_scene.r, max(refl_scene.g, refl_scene.b)))
+        * smoothstep(0.0, 0.04, suv.y) * smoothstep(1.0, 0.96, suv.y)
+        * smoothstep(0.0, 0.02, suv.x) * smoothstep(1.0, 0.98, suv.x);
+    // The mirror is a little greener than the world above it (the painting's teal lake), and hazed
+    // toward the fog: the lab's mist layers draw after the copy, so they are not in it.
+    let refl = mix(mix(sky, refl_scene, scene_w), fog, 0.18) * vec3<f32>(0.90, 0.98, 1.0);
+
+    // Body: dark teal by depth.
+    let k = 1.0 - exp(-d / 1.3);
+    let body = mix(vec3<f32>(0.08, 0.24, 0.25), vec3<f32>(0.035, 0.11, 0.12), k) * lit;
+    let fres = clamp(0.40 + 0.60 * pow(1.0 - ndv, 4.0), 0.0, 0.95);
+    var rgb = mix(body, refl, fres);
+
+    // Sun path: broad warm lobes off the calm normal.
+    let h = normalize(to_light + v);
+    let nh = max(dot(n, h), 0.0);
+    let sun_up = smoothstep(0.0, 0.2, to_light.y);
+    let warm = mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.6) * vec3<f32>(1.0, 0.80, 0.52);
+    rgb += warm * (pow(nh, 120.0) * 0.30 + pow(nh, 18.0) * 0.06) * sun_up;
+
+    // Lamp and window streaks: each point light mirrored below the surface, matched against the
+    // view ray. Streak length is fixed in yards: d(ground) = gd^2 / h * d(e.y), so sigma_y =
+    // L * h / gd^2 (L = 16 yd either side); width ~0.6 yd with a slow wobble.
+    let e = -v;
+    let cam_h = max(cam.y - world_pos.y, 0.5);
+    let count = min(u32(wow_light.point_count.x), 24u);
+    var glow = vec3<f32>(0.0);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let pr = wow_light.points[2u * i];
+        let lp = vec3<f32>(pr.x, 2.0 * world_pos.y - pr.y, pr.z);
+        let to_l = lp - cam;
+        let dist = length(to_l);
+        if (dist < 1.0 || distance(lp.xz, world_pos.xz) > 140.0) {
+            continue;
+        }
+        let dl = to_l / dist;
+        let right = normalize(cross(dl, vec3<f32>(0.0, 1.0, 0.0)));
+        let q = e - dl;
+        let sy = clamp(16.0 * cam_h / (gd * gd), 0.008, 0.12);
+        let sx = clamp(0.6 / dist, 0.002, 0.03);
+        let axp = dot(q, right) + s_fine.x * 0.05 + 0.25 * sx * sin(t * 1.7 + world_pos.z * 0.9);
+        let ayp = q.y + s_big.y * 0.03;
+        var streak = exp(-0.5 * axp * axp / (sx * sx)) * exp(-0.5 * ayp * ayp / (sy * sy));
+        streak = streak * (0.80 + 0.20 * sin(gd * 0.8 - t * 1.4 + f32(i)));
+        glow += wow_light.points[2u * i + 1u].rgb * vec3<f32>(1.0, 0.78, 0.45) * streak;
+    }
+    rgb += min(glow, vec3<f32>(1.5)) * 0.9;
+
+    // Opacity: see-through shallows, a mirror in the deep and at grazing angles.
+    var alpha = mix(0.55, 0.95, k);
+    alpha = alpha + (1.0 - alpha) * fres;
+
+    // Shore foam: a soft grey-teal wash, capped well under white.
+    let foam = shore_foam(in.uv, t, d);
+    rgb = mix(rgb, vec3<f32>(0.55, 0.64, 0.64) * clamp(lit.g, 0.3, 0.9), foam * 0.5);
+    alpha = max(alpha, foam * 0.7);
+    alpha = clamp(alpha * smoothstep(0.0, 0.10, d + foam * 0.06), 0.0, 1.0);
+
+    rgb = apply_fog(rgb, world_pos, in.room_fog);
+    // Composite over the copy (the transmissive phase draws without blending).
+    let here = in.clip_position.xy / dims;
+    return vec4<f32>(mix(scene_at(here), rgb, alpha), 1.0);
 }
 
 // Every arm below writes gamma under straight alpha; the exit decodes once on the linear lane.

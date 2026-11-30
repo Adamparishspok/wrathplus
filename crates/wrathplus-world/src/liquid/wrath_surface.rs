@@ -161,14 +161,18 @@ pub(super) fn build_wrath_lanes(
                     return None;
                 };
                 let ocean = matches!(policy.render, WrathRender::Water { ocean_swatch: true });
+                // The painted lake reads the opaque scene copy (`view_transmission_texture`): opaque
+                // with transmission puts it in the transmissive phase, and it blends in-shader.
+                let painted = stylized && super::surface::painted_water();
                 Some(materials.add(ExtendedMaterial {
                     base: StandardMaterial {
                         unlit: true,
-                        alpha_mode: if fullbright {
+                        alpha_mode: if fullbright || painted {
                             AlphaMode::Opaque
                         } else {
                             AlphaMode::Blend
                         },
+                        specular_transmission: if painted { 1.0 } else { 0.0 },
                         cull_mode: None,
                         double_sided: true,
                         depth_bias: if fullbright {
