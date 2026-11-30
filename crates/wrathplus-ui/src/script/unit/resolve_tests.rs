@@ -376,3 +376,24 @@ fn the_unit_push_keeps_the_arena_slots() {
     assert_eq!(s.eval::<i64>("return GetNumArenaOpponents()").unwrap(), 2);
     assert_eq!(s.unit_event_tokens(0x52), ["arena2"]);
 }
+
+/// `bossN` reads the encounter feed's slots, fans out after the arena slots, and survives the
+/// app's unit push.
+#[test]
+fn boss_slots_resolve_fan_out_and_survive_the_unit_push() {
+    const B1: u64 = 0xF130_00F1_C600_0042;
+    let g = UnitGuids {
+        wrath: true,
+        target: B1,
+        boss: [B1, 0, 0, 0],
+        ..Default::default()
+    };
+    let m = model(g.clone());
+    assert_eq!(m.unit_guid("boss1"), Some(B1));
+    assert_eq!(m.unit_guid("boss2"), None);
+    assert_eq!(g.event_tokens(B1), ["boss1", "target"]);
+    let mut s = crate::script::UiScript::new().unwrap();
+    s.set_boss_units([B1, 0, 0, 0]);
+    s.set_unit_guids(&UnitGuids::default());
+    assert_eq!(s.model_ref().unit_guids.boss, [B1, 0, 0, 0]);
+}

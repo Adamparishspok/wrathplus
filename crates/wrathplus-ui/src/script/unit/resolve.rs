@@ -36,6 +36,9 @@ pub struct UnitGuids {
     pub arena: [u64; 5],
     /// `arenapetN`'s stored pet, slot N-1 (`0xbe9ef8`), the arena feed's too.
     pub arena_pets: [u64; 5],
+    /// `bossN`'s unit, slot N-1: the encounter feed's (`SMSG_UPDATE_INSTANCE_ENCOUNTER_UNIT`, else
+    /// the app's entry scan), kept across the aura feed's pushes as the arena slots are.
+    pub boss: [u64; 4],
     /// Whether [`parse_unit_token_in`]'s text parse takes Wrath's bases. The VM sets it; the
     /// app's pushes leave it alone.
     pub wrath: bool,
@@ -49,8 +52,7 @@ impl UnitGuids {
     /// Every token naming `guid`, in the order build 12340's unit-event fan-out lists them
     /// (`0x60bb70`, which `0x60bf60`/`0x60bf10` walk for each `UNIT_*` event): `player`, `pet`,
     /// the first `partyN`/`partypetN` match, the first `raidN`/`raidpetN` match, `target`, `focus`,
-    /// `mouseover`. Not built (labelled): `vehicle`, `arenaN`/`arenapetN` and `bossN`, which these
-    /// inputs do not carry. A zero guid names nothing.
+    /// `mouseover`, with `bossN` after the arena slots. Not built (labelled): `vehicle`. A zero guid names nothing.
     pub fn event_tokens(&self, guid: u64) -> Vec<String> {
         let mut out = Vec::new();
         if guid == 0 {
@@ -98,6 +100,9 @@ impl UnitGuids {
                 break;
             }
         }
+        if let Some(i) = self.boss.iter().position(|&b| b == guid) {
+            out.push(format!("boss{}", i + 1));
+        }
         for (token, slot) in [
             ("target", self.target),
             ("focus", self.focus),
@@ -122,6 +127,11 @@ impl crate::script::UiScript {
         let mut model = self.model_mut();
         model.unit_guids.arena = arena;
         model.unit_guids.arena_pets = pets;
+    }
+
+    /// The encounter feed's slots: `bossN`, slot N-1, 0 for none.
+    pub fn set_boss_units(&mut self, boss: [u64; 4]) {
+        self.model_mut().unit_guids.boss = boss;
     }
 }
 
@@ -374,6 +384,7 @@ impl UnitGuids {
             wrath: self.wrath,
             arena: self.arena,
             arena_pets: self.arena_pets,
+            boss: self.boss,
             ..next.clone()
         }
     }

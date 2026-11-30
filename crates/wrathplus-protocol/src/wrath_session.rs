@@ -30,6 +30,7 @@ pub const SMSG_SET_FACTION_STANDING: u16 = 0x0124;
 pub const SMSG_LOG_XPGAIN: u16 = 0x01D0;
 pub const SMSG_PARTYKILLLOG: u16 = 0x01F5;
 pub const SMSG_EXPLORATION_EXPERIENCE: u16 = 0x01F8;
+pub const SMSG_UPDATE_INSTANCE_ENCOUNTER_UNIT: u16 = 0x0214;
 
 pub const CMSG_NAME_QUERY: u32 = 0x0050;
 pub const CMSG_GAMEOBJECT_QUERY: u32 = 0x005E;
@@ -65,6 +66,7 @@ pub const fn handles(opcode: u16) -> bool {
             | SMSG_LOG_XPGAIN
             | SMSG_PARTYKILLLOG
             | SMSG_EXPLORATION_EXPERIENCE
+            | SMSG_UPDATE_INSTANCE_ENCOUNTER_UNIT
     )
 }
 
@@ -73,6 +75,23 @@ pub const fn handles(opcode: u16) -> bool {
 pub fn decode(opcode: u16, body: &[u8], self_guid: Option<u64>) -> io::Result<Vec<SessionEvent>> {
     let mut r = Cursor::new(body);
     Ok(match opcode {
+        // AzerothCore `InstanceScript::SendEncounterUnit`: u32 action, then for engage (0) and
+        // priority (2) a packed guid and a priority byte, for disengage (1) the guid alone.
+        SMSG_UPDATE_INSTANCE_ENCOUNTER_UNIT => {
+            let action = u32_le(&mut r)?;
+            match action {
+                0..=2 => {
+                    let guid = read_packed_guid(&mut r)?;
+                    let priority = if action == 1 { 0 } else { u8_le(&mut r)? };
+                    vec![SessionEvent::EncounterUnit {
+                        action,
+                        guid,
+                        priority,
+                    }]
+                }
+                _ => Vec::new(),
+            }
+        }
         // 1.12's layout with 128 slots: the count, then `(u8 flags, i32 standing)` each.
         SMSG_INITIALIZE_FACTIONS => {
             let count = u32_le(&mut r)?;

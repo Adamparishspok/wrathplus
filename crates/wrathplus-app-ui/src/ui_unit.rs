@@ -89,6 +89,69 @@ pub(crate) struct FocusUnit {
     pub(crate) guid: u64,
 }
 
+/// The `bossN` slots' sources. `engaged` is `SMSG_UPDATE_INSTANCE_ENCOUNTER_UNIT`'s list (guid,
+/// priority), lowest priority first; while it is empty, every streamed live in-combat creature
+/// whose entry is in `entries` fills the slots (the app's own encounter data, e.g. the lab's boss
+/// files), so a SmartAI boss with no instance script still gets a boss frame.
+#[derive(Resource, Default)]
+pub struct BossUnits {
+    pub engaged: Vec<(u64, u8)>,
+    pub entries: Vec<u32>,
+}
+
+fn on_encounter_unit(In(event): In<wrathplus_protocol::SessionEvent>, mut boss: ResMut<BossUnits>) {
+    match event {
+        wrathplus_protocol::SessionEvent::EncounterUnit {
+            action,
+            guid,
+            priority,
+        } => {
+            boss.engaged.retain(|&(g, _)| g != guid);
+            if action != 1 {
+                boss.engaged.push((guid, priority));
+                boss.engaged.sort_by_key(|&(_, p)| p);
+            }
+        }
+        // A new session or a lost one starts with no engaged units.
+        _ => boss.engaged.clear(),
+    }
+}
+
+/// `UNIT_FLAG_IN_COMBAT`.
+const UNIT_FLAG_IN_COMBAT: u32 = 0x8_0000;
+
+/// The four `bossN` guids: the packet's list, else the entry scan (sorted, so slots hold still).
+fn boss_slots(
+    boss: Option<&BossUnits>,
+    index: Option<&crate::net::GuidIndex>,
+    in_combat_alive: impl Fn(Entity) -> bool,
+) -> [u64; 4] {
+    let mut out = [0u64; 4];
+    let Some(boss) = boss else { return out };
+    let mut guids: Vec<u64> = if !boss.engaged.is_empty() {
+        boss.engaged.iter().map(|&(g, _)| g).collect()
+    } else if boss.entries.is_empty() {
+        Vec::new()
+    } else {
+        let mut v: Vec<u64> = index
+            .map(|i| {
+                i.0.iter()
+                    // Creature (0xF130) and vehicle (0xF150) guids carry the entry in bits 24-47.
+                    .filter(|(g, _)| matches!(*g >> 48, 0xF130 | 0xF150))
+                    .filter(|(g, _)| boss.entries.contains(&(((*g >> 24) & 0xFF_FFFF) as u32)))
+                    .filter(|(_, e)| in_combat_alive(**e))
+                    .map(|(g, _)| *g)
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort_unstable();
+        v
+    };
+    guids.truncate(4);
+    out[..guids.len()].copy_from_slice(&guids);
+    out
+}
+
 /// The per-VM half of [`UnitFeedState`]: the event-trigger diffs.
 #[derive(Default)]
 struct UnitFeedMemo {
@@ -101,6 +164,8 @@ struct UnitFeedMemo {
     last: HashMap<String, UnitState>,
     target_guid: Option<u64>,
     focus_guid: u64,
+    /// The `bossN` guids last pushed; a change fires `INSTANCE_ENCOUNTER_ENGAGE_UNIT`.
+    boss_guids: [u64; 4],
     last_xp: Option<(u32, u32)>,
     /// `(rest state, pool, PLAYER_FLAGS)`, pushed as one so no binding reads it half-updated.
     last_rest: Option<(u8, u32, u32)>,
@@ -133,6 +198,19 @@ impl Plugin for UiUnitPlugin {
         )
         .init_resource::<UnitFeedState>()
         .init_resource::<FocusUnit>()
+        .init_resource::<BossUnits>()
+        .net_handler(
+            wrathplus_protocol::SessionEventKind::EncounterUnit,
+            on_encounter_unit,
+        )
+        .net_handler(
+            wrathplus_protocol::SessionEventKind::Connected,
+            on_encounter_unit,
+        )
+        .net_handler(
+            wrathplus_protocol::SessionEventKind::Disconnected,
+            on_encounter_unit,
+        )
         .net_handler(wrathplus_protocol::SessionEventKind::Connected, clear_focus)
         .net_handler(
             wrathplus_protocol::SessionEventKind::Disconnected,
@@ -1123,7 +1201,11 @@ fn feed_units(
     tables: SnapshotTables,
 
     self_q: Query<(&ObjectStore, &Guid), With<SelfPlayer>>,
-    (selection, focus_unit): (Res<Selection>, Option<Res<FocusUnit>>),
+    (selection, focus_unit, boss_units): (
+        Res<Selection>,
+        Option<Res<FocusUnit>>,
+        Option<Res<BossUnits>>,
+    ),
     // `Option`, as `factions`, `interact` and `entered_world`: a UI-only harness lacks their
     // plugins, and a bare `Res` is a system-validation panic.
     index: Option<Res<crate::net::GuidIndex>>,
@@ -1173,6 +1255,7 @@ fn feed_units(
     let combo_changed = stores.combo.as_ref().is_some_and(|r| r.is_changed());
     // `FocusUnit`/`ClearFocus` move only the focus guid.
     let focus_changed = focus_unit.as_ref().is_some_and(|r| r.is_changed());
+    let boss_changed = boss_units.as_ref().is_some_and(|r| r.is_changed());
     gate::trace(
         "feed_units",
         &[
@@ -1188,6 +1271,7 @@ fn feed_units(
             ("interact", interact_changed),
             ("combo", combo_changed),
             ("focus", focus_changed),
+            ("boss", boss_changed),
         ],
     );
     let gate = gate::Gate::new(
@@ -1202,7 +1286,8 @@ fn feed_units(
             || factions_changed
             || interact_changed
             || combo_changed
-            || focus_changed,
+            || focus_changed
+            || boss_changed,
     );
     stores.removed.clear();
     if gate.skip() {
@@ -1317,6 +1402,34 @@ fn feed_units(
     if focus_dirty {
         gate.audit("feed_units", "the focus snapshot");
         script.set_unit("focus", focus.clone());
+    }
+
+    // `"bossN"`: the encounter slots, pushed like the arena feed's (guids for the resolver, a
+    // snapshot per token), absence included.
+    let boss_guids = boss_slots(boss_units.as_deref(), index.as_deref(), |e| {
+        stores.all.get(e).is_ok_and(|s| {
+            s.0.get(Field::UnitHealth).unwrap_or(0) > 0
+                && s.0.get(Field::UnitFlags).unwrap_or(0) & UNIT_FLAG_IN_COMBAT != 0
+        })
+    });
+    script.set_boss_units(boss_guids);
+    for (i, &guid) in boss_guids.iter().enumerate() {
+        let token = format!("boss{}", i + 1);
+        let state = (guid != 0)
+            .then_some(guid)
+            .and_then(|guid| Some((*index.as_ref()?.0.get(&guid)?, guid)))
+            .and_then(|(entity, guid)| Some(held.state(stores.all.get(entity).ok()?, guid)));
+        if state.as_ref() != memo.last.get(&token) {
+            script.set_unit(&token, state.clone());
+            match state {
+                Some(cur) => memo.last.insert(token, cur),
+                None => memo.last.remove(&token),
+            };
+        }
+    }
+    if memo.boss_guids != boss_guids {
+        memo.boss_guids = boss_guids;
+        script.fire_event("INSTANCE_ENCOUNTER_ENGAGE_UNIT", vec![]);
     }
 
     // `"npc"`: the interaction NPC, the reference's `[0xb4e2d0]` that `CGGameUI::SetInteractNPC`
