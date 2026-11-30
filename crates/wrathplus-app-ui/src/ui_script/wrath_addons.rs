@@ -64,6 +64,7 @@ pub(super) fn build(app: &mut App) {
             )
                 .chain()
                 .in_set(UiInput)
+                .in_set(crate::app_core::schedule::UiKeyFeed)
                 .before(crate::app_core::schedule::BindingSet),
         )
         .add_systems(

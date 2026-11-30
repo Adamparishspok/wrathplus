@@ -169,7 +169,7 @@ impl Plugin for CustomGltfPlugin {
         if !lab_modern() {
             app.add_systems(Update, sync_model_light);
         }
-        app.add_systems(Update, sync_fog);
+        app.add_systems(Update, (sync_fog, sync_m2_look));
         let dressing_gos = std::env::var_os(gameobjects::GO_DISPLAYS_ENV).is_some();
         if dressing_gos {
             app.add_systems(Update, (gameobjects::dress_gameobjects, gameobjects::door_art_follows_state).chain());
@@ -276,8 +276,43 @@ struct Prop {
     glow: Option<f32>,
 }
 
+/// A prop spawned from the layout (or by [`SpawnProp`]).
 #[derive(Component)]
-struct PlacedProp;
+pub struct PlacedProp;
+
+/// A placed prop's layout entry as loaded: what an editor matches it by in `layout.json`.
+#[derive(Component, Clone, Debug)]
+pub struct PropKey {
+    pub model: String,
+    pub map: u32,
+    pub pos: [f32; 3],
+    pub yaw: f32,
+    pub scale: f32,
+    pub kind: String,
+}
+
+/// The layout read at start (props, gains, flame table), for [`SpawnProp`].
+#[derive(Resource)]
+struct LoadedLayout(Layout);
+
+/// Spawn one layout prop now, as `place_props` would: `{"model", "pos": [wow x, y, z], "yaw",
+/// "scale", "radius", "kind", "map"}`. For the lab's edit mode (a placed or duplicated prop).
+pub struct SpawnProp(pub serde_json::Value);
+
+impl Command for SpawnProp {
+    fn apply(self, world: &mut World) {
+        let p: Prop = match serde_json::from_value(self.0) {
+            Ok(p) => p,
+            Err(e) => return error!("SpawnProp rejected: {e}"),
+        };
+        let assets = world.resource::<AssetServer>().clone();
+        world.resource_scope(|world, layout: Mut<LoadedLayout>| {
+            let mut commands = world.commands();
+            spawn_prop(&mut commands, &assets, &layout.0, &p);
+        });
+        world.flush();
+    }
+}
 
 /// A walk-in building's indoor box (half x and z, y range in yards; yaw about Y), centred on its origin.
 #[derive(Component)]
@@ -337,13 +372,21 @@ fn read_layout() -> Option<Layout> {
 /// Spawn the props of the map the player is on, despawn them on leaving it.
 fn place_props(
     mut commands: Commands,
-    mut layout: Local<Option<Option<Layout>>>,
+    mut read: Local<bool>,
+    layout: Option<Res<LoadedLayout>>,
     mut placed_on: Local<Option<u32>>,
     map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
     placed: Query<Entity, With<PlacedProp>>,
     assets: Res<AssetServer>,
 ) {
-    let (Some(layout), Some(map)) = (layout.get_or_insert_with(read_layout).as_ref(), map) else {
+    if !*read {
+        *read = true;
+        if let Some(l) = read_layout() {
+            commands.insert_resource(LoadedLayout(l));
+        }
+        return;
+    }
+    let (Some(layout), Some(map)) = (layout.as_ref().map(|l| &l.0), map) else {
         return;
     };
     if *placed_on == Some(map.0) {
@@ -365,110 +408,124 @@ fn place_props(
         return;
     }
     for p in &here {
-        let at = wrathplus_assets::coords::wow_to_bevy(p.pos);
-        let tf = Transform::from_translation(at)
-            .with_rotation(Quat::from_rotation_y(p.yaw))
-            .with_scale(Vec3::splat(p.scale));
-        let mut e = commands.spawn((PlacedProp, CustomModel, tf, Visibility::default()));
-        if !p.model.is_empty() {
-            e.insert(SceneRoot(
-                assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", p.model))),
-            ));
-        }
-        if let Some(def) = layout.flames.get(p.flame.as_deref().unwrap_or(&p.model)) {
-            e.insert(flames::FlameSocket::new(def, p.map.is_none_or(|m| m == layout.map)));
-        }
-        if let Some(g) = layout.gain.get(&p.model) {
-            e.insert(PropGain(*g));
-        }
-        if let Some(f) = p.glow.or_else(|| glow::auto_factor(&p.model, &p.kind, p.pos)) {
-            e.insert(glow::PropGlow(f.clamp(0.0, 1.0)));
-        }
-        e.observe(make_unlit);
-        if (p.kind == "rimcliff" || p.model.contains("cliff") || p.model.contains("rock_ledge")) && cliff_look_on() {
-            e.observe(cliff_look);
-        }
-        if p.kind == "ambient" {
-            // A WoW flying doodad (bird, butterfly) loops its one animation; ours carries the flight path.
-            let clip = assets
-                .load(GltfAssetLabel::Animation(0).from_asset(format!("custom://{}", p.model)));
-            e.insert(AmbientClip(
-                clip,
-                (p.pos[0] * 7.31 + p.pos[1] * 3.17).abs() % 6.0,
-            ));
-            e.observe(loop_ambient_clip);
-        }
-        if p.kind == "building" {
-            // A walk-in glTF building: its floor, walls and roof are one trimesh, and its footprint
-            // (square, half-width = radius) is the "indoors" test of [`indoors`].
-            // The forge's fire and a dim ceiling fill, in the smithy's own frame (tools/smithy_shell.py: forge at Blender (1.68, 2.5)).
-            // Other buildings carry their lights in the glb (KHR_lights_punctual, tools/inn_build.py).
-            let smithy = p.model.contains("smithy");
-            e.with_children(|c| {
-                if !smithy {
-                    return;
-                }
-                c.spawn((
-                    PointLight {
-                        intensity: 50_000.0,
-                        color: Color::srgb(1.0, 0.55, 0.25),
-                        range: 14.0,
-                        shadows_enabled: false,
-                        ..default()
-                    },
-                    Transform::from_xyz(1.68, 1.4, -2.5),
-                ));
-                c.spawn((
-                    PointLight {
-                        intensity: 30_000.0,
-                        color: Color::srgb(1.0, 0.85, 0.65),
-                        range: 14.0,
-                        shadows_enabled: false,
-                        ..default()
-                    },
-                    Transform::from_xyz(0.0, 3.0, -0.4),
-                ));
-            });
-            let [hx, hz, y0, y1] = p.room.unwrap_or([p.radius, p.radius, -1.0, 8.0]);
-            e.insert(Building {
-                half: Vec2::new(hx, hz),
-                y: (y0, y1),
-                yaw: p.yaw,
-            })
-            .insert(avian3d::prelude::ColliderConstructorHierarchy::new(
-                avian3d::prelude::ColliderConstructor::TrimeshFromMesh,
-            ))
-            .observe(own_static_bodies)
-            .observe(decal_floors);
-        } else if matches!(p.kind.as_str(), "rock" | "deadwood") {
-            // Walkable like a WoW doodad: the mover stands on any default-layer collider.
-            e.insert(avian3d::prelude::ColliderConstructorHierarchy::new(
-                avian3d::prelude::ColliderConstructor::TrimeshFromMesh,
-            ))
-            .observe(own_static_bodies);
-        } else if p.radius > 0.0 {
-            // A solid trunk or wall the body walks into; terrain still carries the ground.
-            let h = (4.0 * p.scale).max(6.0); // tall enough that a jump never clears a scaled-up tree
-                                              // The root flare: trees (scaled up past 2) splay roots well past the trunk; a wider, low
-                                              // drum keeps the body off them, too tall to step up (the mover steps ~1 yd).
-            let roots = (p.scale > 2.0).then(|| (p.radius * 1.7, 2.5_f32));
-            e.with_children(|c| {
-                c.spawn((
-                    avian3d::prelude::RigidBody::Static,
-                    avian3d::prelude::Collider::cylinder(p.radius / p.scale, h / p.scale),
-                    Transform::from_translation(Vec3::Y * (h / 2.0 / p.scale)),
-                ));
-                if let Some((r, rh)) = roots {
-                    c.spawn((
-                        avian3d::prelude::RigidBody::Static,
-                        avian3d::prelude::Collider::cylinder(r / p.scale, rh / p.scale),
-                        Transform::from_translation(Vec3::Y * (rh / 2.0 / p.scale)),
-                    ));
-                }
-            });
-        }
+        spawn_prop(&mut commands, &assets, layout, p);
     }
     info!("custom_gltf: placed {} props on map {}", here.len(), map.0);
+}
+
+/// One layout prop: its scene, flame socket, gain, glow, ambient clip, colliders and indoor box.
+fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p: &Prop) -> Entity {
+    let at = wrathplus_assets::coords::wow_to_bevy(p.pos);
+    let tf = Transform::from_translation(at)
+        .with_rotation(Quat::from_rotation_y(p.yaw))
+        .with_scale(Vec3::splat(p.scale));
+    let key = PropKey {
+        model: p.model.clone(),
+        map: p.map.unwrap_or(layout.map),
+        pos: p.pos,
+        yaw: p.yaw,
+        scale: p.scale,
+        kind: p.kind.clone(),
+    };
+    let mut e = commands.spawn((PlacedProp, CustomModel, key, tf, Visibility::default()));
+    if !p.model.is_empty() {
+        e.insert(SceneRoot(
+            assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", p.model))),
+        ));
+    }
+    if let Some(def) = layout.flames.get(p.flame.as_deref().unwrap_or(&p.model)) {
+        e.insert(flames::FlameSocket::new(def, p.map.is_none_or(|m| m == layout.map)));
+    }
+    if let Some(g) = layout.gain.get(&p.model) {
+        e.insert(PropGain(*g));
+    }
+    if let Some(f) = p.glow.or_else(|| glow::auto_factor(&p.model, &p.kind, p.pos)) {
+        e.insert(glow::PropGlow(f.clamp(0.0, 1.0)));
+    }
+    e.observe(make_unlit);
+    if (p.kind == "rimcliff" || p.model.contains("cliff") || p.model.contains("rock_ledge")) && cliff_look_on() {
+        e.observe(cliff_look);
+    }
+    if p.kind == "ambient" {
+        // A WoW flying doodad (bird, butterfly) loops its one animation; ours carries the flight path.
+        let clip = assets
+            .load(GltfAssetLabel::Animation(0).from_asset(format!("custom://{}", p.model)));
+        e.insert(AmbientClip(
+            clip,
+            (p.pos[0] * 7.31 + p.pos[1] * 3.17).abs() % 6.0,
+        ));
+        e.observe(loop_ambient_clip);
+    }
+    if p.kind == "building" {
+        // A walk-in glTF building: its floor, walls and roof are one trimesh, and its footprint
+        // (square, half-width = radius) is the "indoors" test of [`indoors`].
+        // The forge's fire and a dim ceiling fill, in the smithy's own frame (tools/smithy_shell.py: forge at Blender (1.68, 2.5)).
+        // Other buildings carry their lights in the glb (KHR_lights_punctual, tools/inn_build.py).
+        let smithy = p.model.contains("smithy");
+        e.with_children(|c| {
+            if !smithy {
+                return;
+            }
+            c.spawn((
+                PointLight {
+                    intensity: 50_000.0,
+                    color: Color::srgb(1.0, 0.55, 0.25),
+                    range: 14.0,
+                    shadows_enabled: false,
+                    ..default()
+                },
+                Transform::from_xyz(1.68, 1.4, -2.5),
+            ));
+            c.spawn((
+                PointLight {
+                    intensity: 30_000.0,
+                    color: Color::srgb(1.0, 0.85, 0.65),
+                    range: 14.0,
+                    shadows_enabled: false,
+                    ..default()
+                },
+                Transform::from_xyz(0.0, 3.0, -0.4),
+            ));
+        });
+        let [hx, hz, y0, y1] = p.room.unwrap_or([p.radius, p.radius, -1.0, 8.0]);
+        e.insert(Building {
+            half: Vec2::new(hx, hz),
+            y: (y0, y1),
+            yaw: p.yaw,
+        })
+        .insert(avian3d::prelude::ColliderConstructorHierarchy::new(
+            avian3d::prelude::ColliderConstructor::TrimeshFromMesh,
+        ))
+        .observe(own_static_bodies)
+        .observe(decal_floors);
+    } else if matches!(p.kind.as_str(), "rock" | "deadwood") {
+        // Walkable like a WoW doodad: the mover stands on any default-layer collider.
+        e.insert(avian3d::prelude::ColliderConstructorHierarchy::new(
+            avian3d::prelude::ColliderConstructor::TrimeshFromMesh,
+        ))
+        .observe(own_static_bodies);
+    } else if p.radius > 0.0 {
+        // A solid trunk or wall the body walks into; terrain still carries the ground.
+        let h = (4.0 * p.scale).max(6.0); // tall enough that a jump never clears a scaled-up tree
+                                          // The root flare: trees (scaled up past 2) splay roots well past the trunk; a wider, low
+                                          // drum keeps the body off them, too tall to step up (the mover steps ~1 yd).
+        let roots = (p.scale > 2.0).then(|| (p.radius * 1.7, 2.5_f32));
+        e.with_children(|c| {
+            c.spawn((
+                avian3d::prelude::RigidBody::Static,
+                avian3d::prelude::Collider::cylinder(p.radius / p.scale, h / p.scale),
+                Transform::from_translation(Vec3::Y * (h / 2.0 / p.scale)),
+            ));
+            if let Some((r, rh)) = roots {
+                c.spawn((
+                    avian3d::prelude::RigidBody::Static,
+                    avian3d::prelude::Collider::cylinder(r / p.scale, rh / p.scale),
+                    Transform::from_translation(Vec3::Y * (rh / 2.0 / p.scale)),
+                ));
+            }
+        });
+    }
+    e.id()
 }
 
 /// On an ambient doodad: its glTF's clip and a start offset in seconds, so neighbours are out of step.
@@ -872,6 +929,15 @@ fn clamp_scale(ambient: [f32; 3], diffuse: [f32; 3], ambient_gain: f32, sun_gain
 /// Light our models with the world sun: the sun's direction and colours follow `WowLighting`
 /// (time of day), the ambient colour feeds `GlobalAmbientLight`. A live-tuned `lit` flips every
 /// model material between lit and unlit.
+/// Live character rim/form/spec sliders (`WorldTuning::model_light`) into the M2 light table.
+fn sync_m2_look(tuning: Option<Res<crate::tuning::WorldTuning>>, mut look: ResMut<wrathplus_world::lighting::M2Look>) {
+    let t = crate::tuning::WorldTuning::get(&tuning).model_light;
+    let want = wrathplus_world::lighting::M2Look { rim: t.rim, form: t.form, spec: t.spec }.with_env();
+    if *look != want {
+        *look = want;
+    }
+}
+
 fn sync_model_light(
     mut commands: Commands,
     tuning: Option<Res<crate::tuning::WorldTuning>>,

@@ -14,6 +14,11 @@ pub struct AuraEvents;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BindingSet;
 
+/// The UI key feed inside [`UiInput`], which writes the keyboard capture gate; a system that
+/// claims keys for itself (the lab's edit mode) runs after it and before [`BindingSet`].
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UiKeyFeed;
+
 /// The chat line drain, whose `DoEmote` arm writes the local [`crate::creature_anim::EmoteAnim`]:
 /// the animation chain runs after it, so the same frame's driver sees the play.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
