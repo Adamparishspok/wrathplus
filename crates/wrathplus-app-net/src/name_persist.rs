@@ -51,7 +51,7 @@ pub(crate) struct NameCacheFile {
 fn load_name_cache(
     roster: Res<Roster>,
     mut file: ResMut<NameCacheFile>,
-    mut names: ResMut<NameCache>,
+    names: Res<NameCache>,
 ) {
     let Some((realm, _)) = crate::app_core::state::identity(&roster) else {
         return;
@@ -61,31 +61,23 @@ fn load_name_cache(
     }
     let path = crate::local_state::name_cache_path(&realm);
     file.realm = Some(realm.clone());
-    file.path = path.clone();
     file.saved_generation = names.generation();
-    let Some(path) = path else {
-        return; // a hermetic capture, or no state folder: session-only
-    };
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return; // no cache yet
-    };
-    match NameCache::from_tsv(&text, &realm) {
-        Some(loaded) => {
-            let n = loaded.len();
-            // Install only the file's records: this runs as the pick is in flight, beside the
-            // login's clear and seed of our own name, and must not replace them.
-            names.install_persisted(loaded);
-            file.saved_generation = names.generation();
-            debug!(
-                "names: loaded {n} cached records for {realm} from {}",
-                path.display()
-            );
+    // Names come from the server DB, which can rename a template under the same entry; a
+    // persisted copy would show the old name forever. So the cache is session-only: delete any
+    // old file and leave `path` unset so nothing is written. Queries are cheap.
+    if let Some(path) = path {
+        discard_stale(&path);
+    }
+    file.path = None;
+}
+
+/// Removes a cache file left by an older build.
+fn discard_stale(path: &std::path::Path) {
+    if path.exists() {
+        match std::fs::remove_file(path) {
+            Ok(()) => debug!("names: removed stale cache {}", path.display()),
+            Err(e) => warn!("names: cannot remove {}: {e}", path.display()),
         }
-        // A header mismatch discards the file, as the reference does; the first save overwrites it.
-        None => debug!(
-            "names: discarding {} — header is not this build/locale/format",
-            path.display()
-        ),
     }
 }
 
@@ -168,7 +160,7 @@ mod tests {
     /// The load runs after the login's seed of our own name, the order that would lose it, which
     /// left `UnitName("player")` nil on the first login.
     #[test]
-    fn the_disk_load_installs_templates_without_touching_the_live_session() {
+    fn a_stale_cache_file_is_deleted_not_loaded() {
         use wrathplus_protocol::guid;
         /// `counter | (entry << 24) | (high << 48)`, the server's composition.
         fn compose(high: u16, entry: u32, counter: u32) -> u64 {
@@ -213,7 +205,6 @@ mod tests {
         let mut names = NameCache::default();
         names.insert_player(me, "Nelprifour".into(), None);
         names.insert_pet(PET_NUMBER, "Fluffy".into());
-        let before = names.generation();
 
         let mut app = App::new();
         app.insert_resource(roster_with_pick("Nelprifour", me))
@@ -235,13 +226,10 @@ mod tests {
         );
         assert_eq!(
             names.peek(guard),
-            Some("Stormwind Guard"),
-            "the file's own records are what the load is for"
+            None,
+            "a persisted template must not outlive the server DB: a rename would never show"
         );
-        assert!(
-            names.generation() > before,
-            "a landed record moves the counter the gated feeds watch"
-        );
+        assert!(!path.exists(), "the stale file is removed");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
