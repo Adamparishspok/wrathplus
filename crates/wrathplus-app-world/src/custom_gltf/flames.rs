@@ -202,9 +202,11 @@ pub(super) fn flicker(
     time: Res<Time>,
     lighting: Option<Res<wrathplus_world::lighting::WowLighting>>,
     mut lights: Query<(&FlameLight, &mut PointLight, Option<&mut WorldPointLight>)>,
+    painted: Option<Res<wrathplus_world::sky::PaintedSky>>,
 ) {
     let t = time.elapsed_secs();
-    let dark = lighting.map_or(1.0, |l| super::glow::night_factor(l.celestial_dir.y).powi(3));
+    let rd = super::glow::rain_dark(painted.as_deref());
+    let dark = lighting.map_or(1.0, |l| super::glow::night_factor(l.celestial_dir.y).powi(3).max(rd));
     for (f, mut l, m2) in &mut lights {
         let w = 0.6 * (t * 9.0 + f.phase).sin() + 0.4 * (t * 23.0 + f.phase * 2.3).sin();
         let gain = (1.0 + f.flicker * 0.5 * w) * if f.night_only { dark } else { 1.0 };

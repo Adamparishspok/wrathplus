@@ -275,6 +275,16 @@ pub(super) fn is_glow_name(name: &str) -> bool {
     n.contains("glow") || n.contains("window")
 }
 
+/// LAB_RAIN_LIGHT=1: how far overcast darkness (0..0.6) lights the lanterns by day, so rain gets warm pools. 0 with the knob off.
+pub(super) fn rain_dark(painted: Option<&wrathplus_world::sky::PaintedSky>) -> f32 {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("LAB_RAIN_LIGHT").as_deref() == Ok("1")) {
+        return 0.0;
+    }
+    let t = painted.map_or(0.0, |p| ((p.cloud_cover - 0.55) / 0.40).clamp(0.0, 1.0));
+    0.6 * t * t * (3.0 - 2.0 * t)
+}
+
 /// 1 at night, 0 by day, from the visible sun's height (`celestial_dir.y`).
 pub(super) fn night_factor(sun_y: f32) -> f32 {
     let el = sun_y.clamp(-1.0, 1.0).asin().to_degrees();
@@ -349,10 +359,14 @@ pub(super) fn tend_glow(
     mut buildings: Query<(Entity, &mut GlowBuilding)>,
     globals: Query<&GlobalTransform>,
     mut lights: Query<&mut PointLight>,
+    painted: Option<Res<wrathplus_world::sky::PaintedSky>>,
     mut tick: Local<f32>,
 ) {
     let Some(l) = lighting else { return };
     let night = night_factor(l.celestial_dir.y);
+    let rd = rain_dark(painted.as_deref());
+    let lantern_k = night.powi(3).max(rd);
+    let lantern_range = if rd > 0.0 { 7.0 } else { LANTERN_RANGE };
     let k = glow_scale(night, params.day_floor) * params.strength;
     if set.last.is_nan() || (k - set.last).abs() > 0.004 {
         set.last = k;
@@ -382,7 +396,7 @@ pub(super) fn tend_glow(
         }
     }
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let want = params.light > 0.0 && night > 0.05;
+    let want = params.light > 0.0 && (night > 0.05 || rd > 0.05);
     let keep: Vec<_> = near.iter().take(MAX_LIGHTS).filter(|n| want && n.0 < CULL).map(|n| n.1).collect();
     for (e, mut b) in &mut buildings {
         match (keep.contains(&e), b.light) {
@@ -392,9 +406,9 @@ pub(super) fn tend_glow(
                 let id = commands
                     .spawn((
                         PointLight {
-                            intensity: params.light * if b.halo_size < 2.0 { 0.7 * night.powi(3) } else { night },
+                            intensity: params.light * if b.halo_size < 2.0 { 0.7 * lantern_k } else { night },
                             color: Color::linear_rgb(GOLD[0], GOLD[1], GOLD[2]),
-                            range: if b.halo_size < 2.0 { LANTERN_RANGE } else { LIGHT_RANGE },
+                            range: if b.halo_size < 2.0 { lantern_range } else { LIGHT_RANGE },
                             shadows_enabled: false,
                             ..default()
                         },
@@ -407,7 +421,10 @@ pub(super) fn tend_glow(
             }
             (true, Some(id)) => {
                 if let Ok(mut pl) = lights.get_mut(id) {
-                    pl.intensity = params.light * if b.halo_size < 2.0 { 0.7 * night.powi(3) } else { night };
+                    pl.intensity = params.light * if b.halo_size < 2.0 { 0.7 * lantern_k } else { night };
+                    if b.halo_size < 2.0 {
+                        pl.range = lantern_range;
+                    }
                 }
             }
             (false, Some(id)) => {

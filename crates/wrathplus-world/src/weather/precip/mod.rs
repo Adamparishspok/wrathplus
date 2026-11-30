@@ -20,6 +20,7 @@ use super::{WeatherKind, WeatherState, WeatherTick};
 mod census;
 mod mist;
 mod pool;
+mod puddle;
 mod render;
 mod wind;
 use census::{census, profile};
@@ -387,6 +388,9 @@ fn push_precip(
     wind: Res<WeatherWind>,
     cam: Query<(Entity, &GlobalTransform, &Camera, &Projection), With<WorldCamera>>,
     mut quads: ResMut<EffectQuads>,
+    fx: Option<Res<puddle::FxAssets>>,
+    puddles: Res<puddle::Puddles>,
+    time: Res<Time>,
 ) {
     let (Some(precip), Some(assets)) = (precip, assets) else {
         return;
@@ -433,18 +437,41 @@ fn push_precip(
         light: None,
         clip: None,
     };
+    // LAB_RAIN_FX=1 (FxAssets exists only then): thin, jittered, layered streaks on a softened texture.
+    let fx_on = fx.is_some();
+    let streak_tex = fx
+        .as_ref()
+        .and_then(|f| f.streak_soft.as_ref())
+        .unwrap_or(&assets.streak);
     let start = quads.begin();
-    push_streaks(&mut quads.verts, &precip.rain.drops, wind.tilt, cam_pos);
+    push_streaks(&mut quads.verts, &precip.rain.drops, wind.tilt, cam_pos, fx_on);
     quads.commit_tris(
         start,
-        spec(&assets.streak, EffectBlend::Mod2x, EffectFog::Rain),
+        spec(streak_tex, EffectBlend::Mod2x, EffectFog::Rain),
     );
     let start = quads.begin();
-    push_patters(&mut quads.verts, &precip.rain.patters, cam_right, cam_up);
+    push_patters(&mut quads.verts, &precip.rain.patters, cam_right, cam_up, fx_on);
     quads.commit_tris(
         start,
         spec(&assets.splash, EffectBlend::Mod2x, EffectFog::Rain),
     );
+    if let Some(fx) = &fx {
+        let (mut pud, mut rip) = (Vec::new(), Vec::new());
+        puddle::push_puddles(
+            &puddles,
+            puddle::wetness(&precip),
+            cam_pos,
+            lighting.fog_color,
+            time.elapsed_secs(),
+            &mut pud,
+            &mut rip,
+        );
+        for (verts, tex) in [(pud, &fx.puddle), (rip, &fx.ring)] {
+            let start = quads.begin();
+            quads.verts.extend(verts);
+            quads.commit_quads(start, spec(tex, EffectBlend::Alpha, EffectFog::Scene));
+        }
+    }
     if let Some(view) = &flake_view {
         let start = quads.begin();
         push_flakes(
@@ -482,6 +509,7 @@ pub(super) fn register(app: &mut App) {
         .init_resource::<HeightCache>()
         .init_resource::<WeatherIndoors>()
         .init_resource::<ForcedIndoors>()
+        .init_resource::<puddle::Puddles>()
         .add_systems(
             Update,
             (
@@ -491,6 +519,10 @@ pub(super) fn register(app: &mut App) {
                     .after(WeatherTick)
                     .after(gate_weather_indoors),
             ),
+        )
+        .add_systems(
+            Update,
+            (puddle::fx_assets, puddle::update_puddles).run_if(|| puddle::knob()),
         )
         // The stream push: PostUpdate after the frame's clear (the sim ran in Update).
         .add_systems(PostUpdate, push_precip.after(begin_effect_frame));

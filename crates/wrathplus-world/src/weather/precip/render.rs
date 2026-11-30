@@ -8,16 +8,38 @@ use bevy::math::{Quat, Vec3};
 use crate::particles::buffer::EffectVertex;
 
 use super::pool::{Drop, Patter};
+use super::puddle::hf;
 use super::*;
 
 /// Falling-drop streaks: one fixed-size triangle per drop, tilted at the apex only.
-pub(super) fn push_streaks(out: &mut Vec<EffectVertex>, drops: &[Drop], tilt: Quat, cam: Vec3) {
+pub(super) fn push_streaks(
+    out: &mut Vec<EffectVertex>,
+    drops: &[Drop],
+    tilt: Quat,
+    cam: Vec3,
+    fx: bool,
+) {
     for d in drops.iter().take(POOL) {
         let anti_vel = -d.vel.normalize_or(Vec3::NEG_Y);
         // Tail capped at STREAK_TAIL_PER_YD of the eye distance: a near streak spans at most ~9 deg
         // of screen height instead of a full-height bar; full length from 20 yd out.
-        let tail = STREAK_TAIL.min(cam.distance(d.pos) * STREAK_TAIL_PER_YD);
-        let apex = d.pos + tilt * (anti_vel * tail);
+        let dist = cam.distance(d.pos);
+        let mut tail = STREAK_TAIL.min(dist * STREAK_TAIL_PER_YD);
+        let mut half_w = STREAK_HALF_W;
+        let mut jitter = Quat::IDENTITY;
+        if fx {
+            // Per-drop identity from its (constant, random) velocity: sparse faint near drops, a
+            // denser far curtain, +-6 deg angle, varied length and width.
+            let h = d.vel.x.to_bits() ^ d.vel.y.to_bits().rotate_left(11) ^ d.vel.z.to_bits().rotate_left(21);
+            if hf(h, 1) > (dist / 25.0).clamp(0.12, 1.0) {
+                continue;
+            }
+            tail = (STREAK_TAIL * 0.7 * (0.6 + 0.8 * hf(h, 2))).min(dist * 0.10);
+            half_w = (0.018 + 0.0009 * dist).min(0.05) * (0.7 + 0.5 * hf(h, 3));
+            let axis = (cam - d.pos).normalize_or(Vec3::X);
+            jitter = Quat::from_axis_angle(axis, (hf(h, 4) - 0.5) * 12.0_f32.to_radians());
+        }
+        let apex = d.pos + tilt * (jitter * (anti_vel * tail));
         // A streak passing within STREAK_NEAR_CULL of the eye fills the screen as a tall bar. Culled,
         // not greyed: the vertex colour multiplies the texel before the MOD2X blend, so a 0.5 vertex
         // grey halves the texture's neutral background and the bar turns dark grey instead of vanishing.
@@ -25,7 +47,7 @@ pub(super) fn push_streaks(out: &mut Vec<EffectVertex>, drops: &[Drop], tilt: Qu
             continue;
         }
         let to_cam = (cam - d.pos).normalize_or(Vec3::X);
-        let right = to_cam.cross(anti_vel).normalize_or(Vec3::X) * STREAK_HALF_W;
+        let right = to_cam.cross(anti_vel).normalize_or(Vec3::X) * half_w;
         for (pos, uv) in [
             (d.pos - right, [0.0, 1.0]),
             (d.pos + right, [1.0, 1.0]),
@@ -57,9 +79,11 @@ pub(super) fn push_patters(
     patters: &[Patter],
     cam_right: Vec3,
     cam_up: Vec3,
+    fx: bool,
 ) {
-    let right = cam_right * PATTER_RIGHT;
-    let up = cam_up * PATTER_UP;
+    let k = if fx { 1.7 } else { 1.0 };
+    let right = cam_right * PATTER_RIGHT * k;
+    let up = cam_up * PATTER_UP * k;
     for p in patters.iter().take(GROUND_CAP) {
         let t = (p.age / PATTER_LIFE).clamp(0.0, 1.0);
         let frame = ((t * 4.0) as u32).min(3) as f32;
@@ -180,9 +204,9 @@ mod tests {
     fn streaks_near_the_eye_are_culled() {
         let mut out = Vec::new();
         // Head 2 yd below the eye: the 3 yd tail rises through it.
-        push_streaks(&mut out, &[flake(Vec3::new(0.0, -2.0, -0.5), 0.0)], Quat::IDENTITY, Vec3::ZERO);
+        push_streaks(&mut out, &[flake(Vec3::new(0.0, -2.0, -0.5), 0.0)], Quat::IDENTITY, Vec3::ZERO, false);
         assert!(out.is_empty());
-        push_streaks(&mut out, &[flake(Vec3::new(0.0, 0.0, -10.0), 0.0)], Quat::IDENTITY, Vec3::ZERO);
+        push_streaks(&mut out, &[flake(Vec3::new(0.0, 0.0, -10.0), 0.0)], Quat::IDENTITY, Vec3::ZERO, false);
         assert_eq!(out.len(), 3);
         assert!(out.iter().all(|v| v.color == [1.0; 4]));
         // 10 yd out the tail is capped to 1.5 yd (of 3).
