@@ -291,6 +291,10 @@ const PLATE_DIAG_KNEE: f32 = 1280.0;
 /// 0 pins the native size, 1 is the reference's rate.
 const PLATE_GROWTH_DAMP: f32 = 0.5;
 
+/// Fraction of the viewport height kept clear of plates at the top: the unit frames end ~110 px
+/// at 720p, ~130 px at uiScale 1.2.
+const HUD_TOP_BAND: f32 = 0.18;
+
 /// One gx unit in pixels: the screen diagonal (`0x41ad10`), never uiScale, damped past
 /// [`PLATE_DIAG_KNEE`]. Shared with the chat bubble so its text holds the plate's em.
 pub(crate) fn plate_basis(viewport: Vec2) -> f32 {
@@ -627,12 +631,10 @@ fn drive_vplates(
         let trace = *TRACE.get_or_init(|| std::env::var("WOW_VPLATE_TRACE").as_deref() == Ok("1"));
         // The seat (`0x509ec0`): the plate hangs from its top centre on the projected point, is
         // solved off the plates already claimed, then clamped half a plate inside the screen.
-        let desired = Rect::new(
-            screen.x - pw * 0.5,
-            screen.y,
-            screen.x + pw * 0.5,
-            screen.y + ph,
-        );
+        // Deviation: kept under the HUD's top band (unit, target and boss frames), so a tall unit
+        // close up does not tuck its plate behind them.
+        let y = screen.y.max(viewport.y * HUD_TOP_BAND);
+        let desired = Rect::new(screen.x - pw * 0.5, y, screen.x + pw * 0.5, y + ph);
         let solved = bucket.resolve(desired, viewport);
         // Snap the left edge, not the centre, which an odd width would put between texels; the
         // claim takes the snapped rect, so later plates dodge what is drawn.
