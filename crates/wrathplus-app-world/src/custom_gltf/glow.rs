@@ -45,7 +45,7 @@ impl GlowParams {
         let f = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
         Self {
             enabled: std::env::var("WOW_WINDOW_GLOW").as_deref() != Ok("0"),
-            strength: f("WOW_WINDOW_GLOW_STRENGTH", 2.0),
+            strength: f("WOW_WINDOW_GLOW_STRENGTH", 1.3),
             day_floor: f("WOW_WINDOW_GLOW_DAY", 0.06).clamp(0.0, 1.0),
             light: f("WOW_WINDOW_GLOW_LIGHT", 150_000.0).max(0.0),
         }
@@ -216,11 +216,12 @@ pub(super) fn face_halos(
     camera: Query<&GlobalTransform, With<WorldCamera>>,
     owners: Query<(), With<GlowBuilding>>,
     mut halos: Query<(Entity, &Halo, &mut Transform)>,
+
 ) {
     let (Some(halo), Some(l), Ok(cam)) = (halo, lighting, camera.single()) else { return };
     let k = glow_scale(night_factor(l.celestial_dir.y), params.day_floor);
     if let Some(m) = materials.get_mut(&halo.mat) {
-        m.base_color = Color::linear_rgba(GOLD[0], GOLD[1], GOLD[2], (k * 0.9).min(1.0));
+        m.base_color = Color::linear_rgba(GOLD[0] * 1.6, GOLD[1] * 1.6, GOLD[2] * 1.6, k.min(1.0));
     }
     let eye = cam.translation();
     for (e, h, mut tf) in &mut halos {
@@ -231,7 +232,7 @@ pub(super) fn face_halos(
         let d = eye.distance(h.pos);
         tf.translation = h.pos;
         tf.look_at(eye, Vec3::Y);
-        tf.scale = Vec3::splat((d * 0.012).clamp(h.size * 0.5, h.size));
+        tf.scale = Vec3::splat((d * 0.024).clamp(h.size * 0.5, h.size * 2.0));
     }
 }
 
@@ -364,6 +365,7 @@ pub(super) fn tend_glow(
                         Transform::from_translation(inv.transform_point3(c)),
                     ))
                     .id();
+                info!("glow: light on {e:?} at {c:?}, {} lm", params.light * night);
                 commands.entity(e).add_child(id);
                 b.light = Some(id);
             }
