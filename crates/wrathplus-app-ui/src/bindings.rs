@@ -385,6 +385,11 @@ fn latch_and_dispatch(
                 if !repeat {
                     state.down.push(key);
                 }
+                // Cmd+/ hides or shows all UI on macOS, a second chord for TOGGLEUI (ALT-Z) the Super deviation lets through.
+                if cfg!(target_os = "macos") && sup && !typing && !repeat && !eaten && ev.key_code == KeyCode::Slash {
+                    press(&mut state, &mut script, native.0, "TOGGLEUI", Held::Key(key));
+                    continue;
+                }
                 // `sup`: the Super deviation (module doc).
                 if (typing && !arrow_exempt) || eaten || sup || repeat {
                     continue;
@@ -1351,6 +1356,12 @@ mod tests {
         press_key(&mut app, KeyCode::KeyZ);
         app.update();
         assert!(!state(&app).fired(Input::ToggleSheath));
+        // The one exception, macOS only: Cmd+/ runs TOGGLEUI.
+        let mut app = harness();
+        press_key(&mut app, KeyCode::SuperLeft);
+        press_key(&mut app, KeyCode::Slash);
+        app.update();
+        assert_eq!(lua_count(&app, "UITOGGLES"), i64::from(cfg!(target_os = "macos")));
     }
 
     /// What the layout names `k`, as `layout::record_layout_names` records it from the key's own
