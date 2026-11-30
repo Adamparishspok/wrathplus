@@ -684,6 +684,9 @@ pub(crate) fn make_unlit(
             }
         }
     }
+    if !swirl_meshes.is_empty() {
+        commands.entity(ready.entity).insert(swirl::SwirlProp::new(swirl_meshes));
+    }
     if !glow_meshes.is_empty() {
         let scene = roots.get(ready.entity).ok().and_then(|r| r.0.path()).map_or_else(|| format!("{:?}", ready.entity), |p| p.to_string());
         let glow_scene_is_lantern = scene.contains("lantern");
@@ -750,8 +753,11 @@ fn sync_model_light(
     mut own: Query<(Entity, &mut DirectionalLight, &mut Transform), With<ModelSun>>,
     mut last: Local<Option<bool>>,
     inside: Res<CustomIndoors>,
+    map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
 ) {
     let t = crate::tuning::WorldTuning::get(&tuning).model_light;
+    // Our dungeon interiors (crypt 901, spire 902) take their own Light row's ambient (dark, cool), not the village's warm fixed one.
+    let warm_indoors = inside.0 && !map.is_some_and(|m| matches!(m.0, 901 | 902));
     if *last != Some(t.lit) {
         *last = Some(t.lit);
         for id in &set.0 {
@@ -766,11 +772,8 @@ fn sync_model_light(
             commands.entity(e).despawn();
         }
         if !t.lit {
-    map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
             for mut sun in &mut shadow_suns {
                 if sun.shadows_enabled {
-    // Our dungeon interiors (crypt 901, spire 902) take their own Light row's ambient (dark, cool), not the village's warm fixed one.
-    let warm_indoors = inside.0 && !map.is_some_and(|m| matches!(m.0, 901 | 902));
                     sun.illuminance = 0.0;
                 }
             }
