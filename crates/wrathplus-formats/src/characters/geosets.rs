@@ -170,14 +170,20 @@ impl CharacterGeosets {
             }
         }
         // B7 (`0x477799`): the shirt's doublet and the pants' legs (base 1102, not 1101); skipped
-        // under a chest robe (`0x4777a4`, not a legs robe) or a tabard (`0x4777b8`).
+        // under a chest robe (`0x4777a4`, not a legs robe) or a tabard (`0x4777b8`). Lab: a chest's own
+        // doublet (geosetGroup[1], our plate breastplate) replaces the shirt's.
         if g(1, 2).is_none() && g(7, 0).is_none() {
-            if let Some(v) = g(0, 1) {
+            if let Some(v) = g(1, 1).or_else(|| g(0, 1)) {
                 set.push(1001 + v as u16);
             }
             if let Some(v) = g(3, 0) {
                 set.push(1102 + v as u16);
             }
+        }
+        // Lab: a belt's geosetGroup[0] replaces the belt group (1801 + v, as later clients do).
+        if let Some(v) = g(2, 0) {
+            disable(&mut set, 1800, 1899);
+            set.push(1801 + v as u16);
         }
         // B8 (`0x47780a`): a cloak replaces the cloak group.
         if let Some(v) = equip.cloak.filter(|v| *v != 0) {
@@ -488,6 +494,17 @@ mod tests {
         };
         let set = cg.visible_geosets(1, 0, 0, 0, &eq);
         assert!(set.contains(&1505) && !set.contains(&1501));
+
+        // Lab: a chest's doublet wins over the shirt's; a belt switches its group.
+        let mut eq = EquipGeosets::default();
+        eq.bodyslots[0] = Some([0, 1, 0]);
+        let set = cg.visible_geosets(1, 0, 0, 0, &eq);
+        assert!(set.contains(&1002), "the shirt's doublet alone");
+        eq.bodyslots[1] = Some([0, 2, 0]);
+        eq.bodyslots[2] = Some([1, 0, 0]);
+        let set = cg.visible_geosets(1, 0, 0, 0, &eq);
+        assert!(set.contains(&1003) && !set.contains(&1002), "the chest's doublet over it");
+        assert!(set.selected.contains(&1802), "the belt");
     }
 
     /// Branch B3 (`0x4775bd`) keys the shirt's cuff on the forearm tile, not the chest slot.
