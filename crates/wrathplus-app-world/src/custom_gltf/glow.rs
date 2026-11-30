@@ -24,10 +24,10 @@ use bevy::prelude::*;
 use wrathplus_world::lighting::WowLighting;
 use wrathplus_world::view::WorldCamera;
 
-pub(super) const GOLD: [f32; 3] = [1.0, 0.55, 0.22]; // ~2200 K lantern amber
+pub(super) const GOLD: [f32; 3] = [1.0, 0.45, 0.12]; // ~2200 K lantern amber
 const CULL: f32 = 70.0;
 const MAX_LIGHTS: usize = 8;
-const LIGHT_RANGE: f32 = 14.0;
+const LIGHT_RANGE: f32 = 20.0;
 /// Visible-sun elevation (degrees) where the glow is full / gone.
 const FULL_AT: f32 = 5.0;
 const GONE_AT: f32 = 34.0; // smoothstep: ~0.7 at 15 deg (painting's lit windows at sunset)
@@ -45,9 +45,9 @@ impl GlowParams {
         let f = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
         Self {
             enabled: std::env::var("WOW_WINDOW_GLOW").as_deref() != Ok("0"),
-            strength: f("WOW_WINDOW_GLOW_STRENGTH", 3.0),
+            strength: f("WOW_WINDOW_GLOW_STRENGTH", 2.0),
             day_floor: f("WOW_WINDOW_GLOW_DAY", 0.06).clamp(0.0, 1.0),
-            light: f("WOW_WINDOW_GLOW_LIGHT", 40_000.0).max(0.0),
+            light: f("WOW_WINDOW_GLOW_LIGHT", 150_000.0).max(0.0),
         }
     }
 }
@@ -85,7 +85,6 @@ pub(super) fn glow_scale(night: f32, day_floor: f32) -> f32 {
 /// The painted-window mask beside a `custom://` glb for this material handle, if the file exists.
 pub(super) fn mask_for(h: &Handle<StandardMaterial>, assets: &AssetServer) -> Option<Handle<Image>> {
     let path = h.path();
-    debug!("glow: mask_for path {path:?}");
     let path = path?;
     if !path.source().to_string().contains("custom") {
         return None;
