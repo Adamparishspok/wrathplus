@@ -285,16 +285,16 @@ fn build_light_data(
         fresh.points[2 * i] = [p.x, p.y, p.z, *range];
         fresh.points[2 * i + 1] = [rgb[0], rgb[1], rgb[2], 0.0];
     }
-    // `wow_model.wgsl` reads `points[511]` as `[rim, form, 0, 0]` for entity M2s (players,
-    // creatures, GameObjects): `WOW_M2_RIM` the fresnel rim strength, `WOW_M2_FORM` the blend from
-    // the soft SH lobe toward a harder key-boosted N·L. Both default 0 (off) until A/B signs off;
-    // candidates: WOW_M2_RIM=0.45 WOW_M2_FORM=0.5.
-    static KNOBS: std::sync::OnceLock<[f32; 2]> = std::sync::OnceLock::new();
+    // `wow_model.wgsl` reads `points[511]` as `[rim, form, spec, 0]` for characters (units only,
+    // tag bit 14): `WOW_M2_RIM` the fresnel rim strength, `WOW_M2_FORM` the blend from the soft SH
+    // lobe toward a harder key-boosted N·L, `WOW_M2_SPEC` the plate glint masked by 1 − texel
+    // alpha. All default 0 (off) until A/B signs off; candidates: RIM 0.8, FORM 0.7.
+    static KNOBS: std::sync::OnceLock<[f32; 3]> = std::sync::OnceLock::new();
     let knobs = KNOBS.get_or_init(|| {
         let env = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-        [env("WOW_M2_RIM", 0.0), env("WOW_M2_FORM", 0.0)]
+        [env("WOW_M2_RIM", 0.0), env("WOW_M2_FORM", 0.0), env("WOW_M2_SPEC", 0.0)]
     });
-    fresh.points[2 * MAX_POINT_LIGHTS - 1] = [knobs[0], knobs[1], 0.0, 0.0];
+    fresh.points[2 * MAX_POINT_LIGHTS - 1] = [knobs[0], knobs[1], knobs[2], 0.0];
     // `WOW_POINTS_DUMP=1` prints the nearest 8 packed lights once a second; `=frame` every frame,
     // which a pool that changes frame to frame needs.
     static POINTS_DUMP: std::sync::OnceLock<Option<std::ffi::OsString>> =

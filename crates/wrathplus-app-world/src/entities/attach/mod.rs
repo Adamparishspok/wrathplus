@@ -458,9 +458,11 @@ pub(super) fn attach_entity_visuals(
                         .insert(wrathplus_world::interior::ContainmentAttach);
                 }
                 _ => {
+                    // Units only (players, creatures, NPCs): the character lighting lane.
                     commands
                         .entity(entity)
-                        .remove::<wrathplus_world::interior::ContainmentAttach>();
+                        .remove::<wrathplus_world::interior::ContainmentAttach>()
+                        .insert(wrathplus_world::entity_shade::CharacterLight);
                 }
             }
             let object = WorldObject {

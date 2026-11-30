@@ -45,6 +45,11 @@ const RAMP_EPS: f32 = 1.0 / 640.0;
 
 /// An entity root's light node, the chase pair `0x69e770` steps each frame: intensity
 /// (`[+0xa4]` → `[+0xf8]`, held as `t`) and the ambient word (`[+0x9c]` → `[+0xf4]`).
+/// On a unit root (player, creature, NPC), not a GameObject: the shade walk flags its parts with
+/// [`crate::mesh_tag::CHARACTER_BIT`], the character-only lighting lane.
+#[derive(Component)]
+pub struct CharacterLight;
+
 #[derive(Component)]
 pub struct GroundShade {
     /// The mix, 1 being intensity 0.5: the parts' tag byte and the bake fold's diffuse scale.
@@ -233,6 +238,7 @@ pub(crate) fn update_ground_shade(
         Option<&crate::world_unit::ViewerUnit>,
         // The election's verdict; `Option`, since a fixed doodad's shade root has no `Visibility`.
         Option<&Visibility>,
+        Has<CharacterLight>,
     )>,
     children: Query<&Children>,
     // A fading part is walked (shade and fade own disjoint fields); a probe-slot one is not.
@@ -265,7 +271,7 @@ pub(crate) fn update_ground_shade(
     };
     let step = SHADE_RAMP_PER_SEC * time.delta_secs();
     let ambient_step = AMBIENT_RAMP_PER_SEC * time.delta_secs();
-    for (root, gt, shade, is_self, root_vis) in &mut roots {
+    for (root, gt, shade, is_self, root_vis, is_char) in &mut roots {
         // `WOW_INTERIOR_LOG=1`: the viewer's own node state every 3 s.
         if is_self.is_some() && time.elapsed_secs() - *self_log > 3.0 && interior_log_enabled() {
             let p = gt.translation();
@@ -357,8 +363,9 @@ pub(crate) fn update_ground_shade(
             else {
                 continue;
             };
-            if shade_of(tag.0, ext) != byte {
-                tag.0 = with_shade(tag.0, byte, ext);
+            let want = crate::mesh_tag::with_character(with_shade(tag.0, byte, ext), is_char, ext);
+            if tag.0 != want {
+                tag.0 = want;
             }
         }
     }

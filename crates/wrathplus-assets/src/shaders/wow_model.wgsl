@@ -18,6 +18,7 @@
     mesh_bindings::mesh,
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
     mesh_functions,
+    pbr_types::{STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE},
 }
 
 // The camera-normal lane runs in the normal prepass, whose view group holds only `view`,
@@ -819,12 +820,14 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     let is_wmo = m.model_flags.x > 0.5;
     let is_interior = m.model_flags.z > 0.5;
     let use_doodad_shade = (wow_light.light_sun.w > 0.5) && !is_clutter && !is_wmo;
-    // Entity M2s outside (players, creatures, GameObjects; `points[511]` = [rim, form]): the SH
-    // lobe wraps the sun so far round that a body reads flat, so `form` blends toward a harder
-    // N·L with the key ×1.15 and the ambient ×0.85 at form 1 (×0.45 overnight, so night gains
-    // contrast, not brightness).
+    // Characters outside (units only: players, creatures, NPCs, by the tag's CHARACTER_BIT 14 that
+    // the shade walk sets; never GameObjects, clutter or doodads; `points[511]` = [rim, form,
+    // spec]): the SH lobe wraps the sun so far round that a body reads flat, so `form` blends
+    // toward a harder N·L with the key ×1.15 and the ambient ×0.85 at form 1 (×0.45 overnight, so
+    // night gains contrast, not brightness).
     let m2_knobs = wow_light.points[511];
-    let is_entity = m.sun_scale.x >= 0.85 && m.sun_scale.x < 1.5 && !is_wmo && !is_interior;
+    let is_entity = m.sun_scale.x >= 0.85 && m.sun_scale.x < 1.5 && !is_wmo && !is_interior
+        && !is_clutter && (fade_tag & 0x4000u) != 0u;
     var lit_ent = lit_doodad;
     if (is_entity && use_doodad_shade && m2_knobs.y > 0.0) {
         let f = m2_knobs.y;
@@ -835,12 +838,6 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
             vec3<f32>(1.0),
         );
         lit_ent = mix(lit_doodad, hard, clamp(f, 0.0, 1.0));
-        // Overcast lift, by day only: as the key's share of the light falls (rain cuts the sun),
-        // raise the body up to +25% at form 1 so it does not sink below the scene.
-        let key = dot(wow_light.light_diffuse.rgb, vec3<f32>(0.333)) * intensity;
-        let share = key / max(key + dot(wow_light.light_ambient.rgb, vec3<f32>(0.333)), 1e-3);
-        let lift = 0.25 * f * (1.0 - share) * (1.0 - wow_light.grade.x);
-        lit_ent = clamp(lit_ent * (1.0 + lift), vec3<f32>(0.0), vec3<f32>(1.0));
     }
     let lit_exterior = select(lit_nl, lit_ent, use_doodad_shade);
     // WMO interior groups (`groupFlags & 0x48 == 0`) by batch class (`tint.w`): INT (1) is unlit
@@ -1002,8 +999,8 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     // Entity form shaping, exposure-independent: scale the lit result 0.6..1.4 by half-Lambert
     // toward the key (the sun, or the moon side when the sun is below the horizon, lifted 30%
     // toward up) so every grade keeps a lit and a shaded side at about the same mean.
+    let key_dir = normalize(select(-L, L, L.y > -0.05) + vec3<f32>(0.0, 0.3, 0.0));
     if (is_entity && !is_emissive && m2_knobs.y > 0.0) {
-        let key_dir = normalize(select(-L, L, L.y > -0.05) + vec3<f32>(0.0, 0.3, 0.0));
         let h = clamp(dot(n_lit, key_dir) * 0.5 + 0.5, 0.0, 1.0);
         lit_rgb *= mix(1.0, 0.6 + 0.8 * h, clamp(m2_knobs.y, 0.0, 1.0));
     }
@@ -1015,10 +1012,25 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         let vdir = normalize(view.world_position.xyz - in.world_position.xyz); // to-eye
         let fres = pow(1.0 - clamp(dot(n_lit, vdir), 0.0, 1.0), 4.0);
         let back = clamp(dot(-vdir, L) * 0.5 + 0.5, 0.0, 1.0);
-        let rim_c = wow_light.light_ambient.rgb * 0.5
-            + wow_light.light_diffuse.rgb * (sun_visibility * (0.45 + 1.2 * back * back))
-            + 0.6 * min(in.point_lit, vec3<f32>(1.0));
-        lit_rgb += rim_c * (m2_knobs.x * fres);
+        // The sky/sun part is capped at 1.3× the local lit colour, so by day it never reads as
+        // a white halo; the torch part is not (night and crypt keep the rim3 response).
+        let sky_rim = (wow_light.light_ambient.rgb * 0.5
+            + wow_light.light_diffuse.rgb * (sun_visibility * (0.45 + 1.2 * back * back)))
+            * (m2_knobs.x * fres);
+        let torch_rim = 0.6 * min(in.point_lit, vec3<f32>(1.0)) * (m2_knobs.x * fres);
+        lit_rgb += min(sky_rim, 1.3 * lit_rgb) + torch_rim;
+    }
+    // Plate glint (`points[511].z`, WOW_M2_SPEC): Blinn on the shared key, opaque character
+    // batches only, masked by the INVERTED texel alpha (1 − a), so an unmasked opaque texture
+    // (alpha 1) gets none; capped at 0.35 × the albedo so it reads as painted steel, not chrome.
+    let opaque = (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS)
+        == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE;
+    if (is_entity && opaque && !is_emissive && m2_knobs.z > 0.0) {
+        let vdir = normalize(view.world_position.xyz - in.world_position.xyz);
+        let hv = normalize(key_dir + vdir);
+        let key_c = wow_light.light_diffuse.rgb * sun_visibility + 0.5 * min(in.point_lit, vec3<f32>(1.0));
+        let spec = key_c * (pow(max(dot(n_lit, hv), 0.0), 28.0) * (1.0 - clamp(base_color.a, 0.0, 1.0)) * m2_knobs.z);
+        lit_rgb += min(spec, 0.35 * albedo);
     }
     var rgb = select(lit_rgb, unlit_rgb, is_emissive) + stage_add;
     if (is_wmo && m.wmo_unified.w > 0.5) {

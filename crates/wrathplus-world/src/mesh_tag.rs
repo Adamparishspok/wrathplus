@@ -74,6 +74,10 @@ const SHADE_SHIFT: u32 = 6;
 /// Bits 6..=18 of the interior payload: the SH-probe table slot (13 bits, 8192 slots).
 const PROBE_MASK: u32 = 0x0007_ffc0;
 const PROBE_SHIFT: u32 = 6;
+/// Bit 14 of the exterior payload (free there; a probe slot's bit on the interior payload): a
+/// unit's part (player, creature, NPC; never a GameObject), so `wow_model.wgsl` gives only
+/// characters the `WOW_M2_RIM`/`WOW_M2_FORM` look. Written by the shade walk with the byte.
+pub const CHARACTER_BIT: u32 = 0x0000_4000;
 /// Bits 19..=29, both modes: the rig slot, `0` for none.
 const RIG_MASK: u32 = 0x3ff8_0000;
 const RIG_SHIFT: u32 = 19;
@@ -174,6 +178,11 @@ pub fn exterior_payload(on_bake_law: bool, own_probe: bool) -> Option<ExteriorPa
 /// defeat the sentinel and decode as alpha 0.
 pub(crate) fn with_shade(tag: u32, shade: u8, _: ExteriorPayload) -> u32 {
     (tag & !(ALPHA_MASK | SHADE_MASK)) | carried_alpha(tag) | (u32::from(shade) << SHADE_SHIFT)
+}
+
+/// Sets or clears [`CHARACTER_BIT`] on an exterior-payload tag.
+pub(crate) fn with_character(tag: u32, on: bool, _: ExteriorPayload) -> u32 {
+    if on { tag | CHARACTER_BIT } else { tag & !CHARACTER_BIT }
 }
 
 /// Reads the alpha field as a fraction; the untagged `0` reads `1.0`.
