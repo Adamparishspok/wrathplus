@@ -321,8 +321,8 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         let sun_low = 1.0 - smoothstep(0.342, 0.707, ls.y); // full below 20 deg, gone by 45
         let sd = wow_light.light_diffuse.rgb;
         let warm = sd / max(max(sd.r, max(sd.g, sd.b)), 1e-3);
-        dusk_tint = mix(vec3<f32>(1.0), warm, 0.3 * sun_low * clamp(dot(wn, ls) + 0.3, 0.0, 1.0));
-        color = mix(color, vec3<f32>(dot(color, vec3<f32>(0.299, 0.587, 0.114))), 0.15 * sun_low);
+        dusk_tint = mix(vec3<f32>(1.0), warm, 0.12 * sun_low * clamp(dot(wn, ls), 0.0, 1.0));
+        color = mix(color, vec3<f32>(dot(color, vec3<f32>(0.299, 0.587, 0.114))), 0.05 * sun_low);
         let vdir = normalize(view.world_position.xyz - in.world_position.xyz); // to-eye
         let lh = normalize(vec3<f32>(ls.x, 0.0, ls.z) + vec3<f32>(1e-5, 0.0, 0.0));
         let toward = max(dot(-vdir, lh), 0.0);

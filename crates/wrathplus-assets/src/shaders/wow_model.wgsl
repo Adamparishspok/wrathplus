@@ -960,7 +960,7 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         let sun_low = 1.0 - smoothstep(0.342, 0.707, L.y); // full below 20 deg, gone by 45
         let sd = wow_light.light_diffuse.rgb;
         let warm = sd / max(max(sd.r, max(sd.g, sd.b)), 1e-3);
-        lit_rgb *= mix(vec3<f32>(1.0), warm, 0.3 * sun_low * clamp(dot(n_lit, L) + 0.3, 0.0, 1.0));
+        lit_rgb *= mix(vec3<f32>(1.0), warm, 0.15 * sun_low * clamp(dot(n_lit, L), 0.0, 1.0));
         let vdir = normalize(view.world_position.xyz - in.world_position.xyz); // to-eye
         let lh = normalize(vec3<f32>(L.x, 0.0, L.z) + vec3<f32>(1e-5, 0.0, 0.0));
         let toward = max(dot(-vdir, lh), 0.0);
