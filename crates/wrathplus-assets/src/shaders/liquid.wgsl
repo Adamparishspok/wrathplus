@@ -480,13 +480,18 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
     // only show the sun's disc.
     let sun_dir = select(to_light, normalize(w.sky[5].xyz), dot(w.sky[5].xyz, w.sky[5].xyz) > 0.5);
     let az = max(dot(normalize(-v.xz + vec2<f32>(1e-5, 0.0)), normalize(sun_dir.xz + vec2<f32>(1e-5, 0.0))), 0.0);
-    let column = pow(az, 90.0) * smoothstep(-0.05, 0.10, sun_dir.y);
+    // ~3.5 degrees wide (`pow(az, 360)`), orange-gold, and only on ripple faces tilted to the sun,
+    // so the path reads as broken highlights rather than a solid stripe.
+    let column = pow(az, 360.0) * smoothstep(-0.05, 0.10, sun_dir.y);
     let chop = (m2.xy - 0.5) * 1.1;
     let ng = normalize(vec3<f32>(chop.x, 1.0, chop.y));
-    let glit = pow(max(dot(ng, normalize(sun_dir + v)), 0.0), 60.0);
-    let gold = lake_sky(normalize(sun_dir * vec3<f32>(1.0, 0.25, 1.0)), vec3<f32>(1.0, 0.62, 0.32)) * vec3<f32>(1.0, 0.85, 0.65);
-    rgb = mix(rgb, gold, column * 0.45);
-    rgb += vec3<f32>(1.0, 0.78, 0.45) * glit * column * 1.2;
+    let hs = normalize(sun_dir + v);
+    let rip = smoothstep(0.3, 0.8, pow(max(dot(ng, hs), 0.0), 12.0));
+    let glit = pow(max(dot(ng, hs), 0.0), 60.0);
+    let gold = mix(lake_sky(normalize(sun_dir * vec3<f32>(1.0, 0.25, 1.0)), vec3<f32>(1.0, 0.62, 0.32)), vec3<f32>(1.0, 0.56, 0.24), 0.5)
+        * vec3<f32>(1.0, 0.80, 0.55);
+    rgb = mix(rgb, gold, column * 0.22 * (0.25 + 0.75 * rip));
+    rgb += vec3<f32>(1.0, 0.58, 0.25) * glit * column * 0.5;
 
     // Lamp and window streaks: each point light mirrored below the surface, matched against the
     // view ray. Streak length is fixed in yards: d(ground) = gd^2 / h * d(e.y), so sigma_y =
