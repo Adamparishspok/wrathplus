@@ -41,6 +41,7 @@ mod gameobjects;
 mod glow;
 mod npcs;
 mod spells;
+mod swirl;
 
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::animation::AnimationTargetId;
@@ -159,6 +160,11 @@ impl Plugin for CustomGltfPlugin {
         if gp.enabled {
             app.add_systems(Startup, glow::init_halo)
                 .add_systems(Update, (glow::tend_glow, glow::build_halos, glow::face_halos));
+        }
+        let sp = swirl::SwirlParams::from_env();
+        app.insert_resource(sp).init_resource::<swirl::SwirlSet>();
+        if sp.enabled {
+            app.add_systems(Update, swirl::tend_swirl);
         }
         if !lab_modern() {
             app.add_systems(Update, sync_model_light);
@@ -624,11 +630,14 @@ pub(crate) fn make_unlit(
     mut commands: Commands,
     glow_params: Res<glow::GlowParams>,
     mut glow_set: ResMut<glow::GlowMaterials>,
+    swirl_params: Res<swirl::SwirlParams>,
+    mut swirl_set: ResMut<swirl::SwirlSet>,
     mat_names: Query<&bevy::gltf::GltfMaterialName>,
     roots: Query<&SceneRoot>,
     assets: Res<AssetServer>,
 ) {
     let mut glow_meshes = Vec::new();
+    let mut swirl_meshes = Vec::new();
     let mut glow_mask_hit = false;
     let gain = gains.get(ready.entity).map_or(1.0, |g| g.0);
     let lit = crate::tuning::WorldTuning::get(&tuning).model_light.lit && !lab_modern();
@@ -642,14 +651,18 @@ pub(crate) fn make_unlit(
                 m.perceptual_roughness = 1.0;
                 m.reflectance = 0.0;
                 lit_set.0.insert(h.0.id());
-                let mask = if glow_params.enabled && m.emissive_texture.is_none() { glow::mask_for(&h.0, &assets) } else { None };
+                let mname = mat_names.get(e).ok().map(|n| n.0.as_str());
+                let swirled = swirl_params.enabled && swirl::claim(&mut swirl_set, &h.0, m, mname, &assets);
+                if swirled {
+                    swirl_meshes.push(e);
+                }
+                let mask = if glow_params.enabled && !swirled && m.emissive_texture.is_none() { glow::mask_for(&h.0, &assets) } else { None };
                 let masked = mask.is_some();
                 glow_mask_hit |= masked;
                 if mask.is_some() {
                     m.emissive_texture = mask;
                 }
-                let mname = mat_names.get(e).ok().map(|n| n.0.as_str());
-                if glow_params.enabled && glow::register(&mut glow_set, h.0.id(), m, mname, masked) {
+                if glow_params.enabled && !swirled && glow::register(&mut glow_set, h.0.id(), m, mname, masked) {
                     glow_meshes.push(e);
                 }
                 if let Some(img) = m
