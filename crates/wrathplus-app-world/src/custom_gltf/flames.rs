@@ -79,6 +79,8 @@ pub(super) struct FlameLight {
     flicker: f32,
     phase: f32,
     night_only: bool,
+    color: [f32; 3],
+    range: f32,
 }
 
 /// Which sockets in `near` (distance, index) hold a light: the nearest [`MAX_LIGHTS`] that want one.
@@ -162,6 +164,8 @@ pub(super) fn tend_flames(
                                 flicker: s.def.flicker,
                                 phase: i as f32 * 1.7,
                                 night_only: s.def.night_only,
+                                color: c,
+                                range: s.def.range,
                             },
                         ))
                         .id();
@@ -197,22 +201,30 @@ fn m2_color(c: [f32; 3]) -> [f32; 3] {
     [l.red, l.green, l.blue]
 }
 
-/// Two beating sines: a candle's waver, not a strobe.
+/// Two beating sines: a candle's waver, not a strobe. The `WorldTuning::flames` multipliers apply every frame.
 pub(super) fn flicker(
     time: Res<Time>,
     lighting: Option<Res<wrathplus_world::lighting::WowLighting>>,
     mut lights: Query<(&FlameLight, &mut PointLight, Option<&mut WorldPointLight>)>,
     painted: Option<Res<wrathplus_world::sky::PaintedSky>>,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
+    let ft = crate::tuning::WorldTuning::get(&tuning).flames;
     let t = time.elapsed_secs();
     let rd = super::glow::rain_dark(painted.as_deref());
     let dark = lighting.map_or(1.0, |l| super::glow::night_factor(l.celestial_dir.y).powi(3).max(rd));
     for (f, mut l, m2) in &mut lights {
-        let w = 0.6 * (t * 9.0 + f.phase).sin() + 0.4 * (t * 23.0 + f.phase * 2.3).sin();
-        let gain = (1.0 + f.flicker * 0.5 * w) * if f.night_only { dark } else { 1.0 };
-        l.intensity = f.base * gain;
+        let ts = t * ft.flicker_speed;
+        let w = 0.6 * (ts * 9.0 + f.phase).sin() + 0.4 * (ts * 23.0 + f.phase * 2.3).sin();
+        let gain = (1.0 + f.flicker * ft.flicker * 0.5 * w) * if f.night_only { dark } else { 1.0 };
+        let c = [f.color[0] * ft.tint[0], f.color[1] * ft.tint[1], f.color[2] * ft.tint[2]];
+        l.intensity = f.base * ft.intensity * gain;
+        l.range = f.range * ft.range;
+        l.color = Color::srgb(c[0], c[1], c[2]);
         if let Some(mut m2) = m2 {
-            m2.intensity = m2_intensity() * gain;
+            m2.intensity = m2_intensity() * ft.intensity * gain;
+            m2.range = f.range * ft.range;
+            m2.color = m2_color(c);
         }
     }
 }

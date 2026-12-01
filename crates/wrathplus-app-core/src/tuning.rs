@@ -15,12 +15,33 @@ pub struct WorldTuning {
     pub seat: SeatTuning,
     pub creature: CreatureTuning,
     pub model_light: ModelLightTuning,
+    pub flames: FlameTuning,
 }
 
 impl WorldTuning {
     /// The live values, or the defaults in a world (a test) that never inserted the resource.
     pub fn get(res: &Option<Res<WorldTuning>>) -> WorldTuning {
         res.as_deref().copied().unwrap_or_default()
+    }
+}
+
+/// Prop flames (`custom_gltf/flames.rs`): global multipliers on every `flames` layout entry's light.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FlameTuning {
+    /// Light brightness (x), light reach (x), flicker depth (x).
+    pub intensity: f32,
+    pub range: f32,
+    pub flicker: f32,
+    /// Flame light colour (x per channel).
+    pub tint: [f32; 3],
+    /// Flicker speed (x).
+    pub flicker_speed: f32,
+}
+
+impl Default for FlameTuning {
+    fn default() -> Self {
+        Self { intensity: 1.0, range: 1.0, flicker: 1.0, tint: [1.0; 3], flicker_speed: 1.0 }
     }
 }
 
