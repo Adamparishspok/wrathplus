@@ -17,7 +17,7 @@ use wrathplus_protocol::CharAction;
 use wrathplus_protocol::Character;
 
 use crate::glue_strings::GlueStrings;
-use crate::ui_script::glue::native_glue;
+use crate::ui_script::glue::native_char_screens;
 
 use crate::app_core::session::EnteredWorldMessage;
 use crate::net::{
@@ -78,7 +78,7 @@ impl Plugin for CharSelectPlugin {
             .init_resource::<addons::AddonsPanel>()
             .add_systems(
                 OnEnter(ClientState::CharSelect),
-                (screen::enter_select.run_if(native_glue), stamp_select_entry),
+                (screen::enter_select.run_if(native_char_screens), stamp_select_entry),
             )
             .add_systems(
                 OnExit(ClientState::CharSelect),
@@ -131,7 +131,7 @@ impl Plugin for CharSelectPlugin {
                         // has no push the tick must see, so the chain takes the drain side.
                         .after(crate::app_core::schedule::UiInput)
                         .run_if(in_state(ClientState::CharSelect))
-                        .run_if(native_glue),
+                        .run_if(native_char_screens),
                 )
                     .chain()
                     .after(wrathplus_world::schedule::WorldStage::Net),

@@ -86,9 +86,9 @@ impl Plugin for CharCreatePlugin {
     }
 }
 
-/// The native screen runs unless the stock GlueXML screen hosts the create (`stock_glue_active`).
+/// The native screen runs unless the stock GlueXML screen or a launcher's own screens host the create.
 fn native_create() -> bool {
-    !crate::ui_script::glue::stock_glue_active()
+    crate::ui_script::glue::native_char_screens()
 }
 
 /// `WOW_CHARCREATE_NAME=<name>`: a few seconds after the screen is up, fill the name and fire

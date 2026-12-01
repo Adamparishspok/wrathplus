@@ -84,6 +84,12 @@ pub(crate) fn native_glue() -> bool {
     !stock_glue_active()
 }
 
+/// The native character select and create run only with no stock glue and no launcher screens: with
+/// `WRATHPLUS_LAB_SCREENS=1` and no install (packs-only), the launcher's own screens host them alone.
+pub(crate) fn native_char_screens() -> bool {
+    native_glue() && !lab_screens()
+}
+
 /// UI input's run condition: the in-game UI in the world, or a screen the stock glue hosts.
 pub(crate) fn ui_input_live(
     state: Option<Res<State<crate::app_core::state::ClientState>>>,
