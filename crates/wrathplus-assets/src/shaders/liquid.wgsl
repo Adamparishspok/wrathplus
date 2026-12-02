@@ -291,7 +291,9 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let teal = vec3<f32>(0.46, 0.56, 0.58) * clamp(lit * 1.2, vec3<f32>(0.15), vec3<f32>(1.0));
     let horizon = mix(wow_light.fog_color.rgb, teal, 0.4);
     let zenith = clamp(horizon * vec3<f32>(0.70, 0.86, 1.05), vec3<f32>(0.0), vec3<f32>(1.0));
-    let sky = mix(horizon, zenith, 0.35 + 0.65 * smoothstep(0.05, 0.8, abs(r.y)));
+    let sky_fb = mix(horizon, zenith, 0.35 + 0.65 * smoothstep(0.05, 0.8, abs(r.y)));
+    // The dome's own gradient (dusk pinks and golds) pulled toward the teal-grey fallback so it never goes purple.
+    let sky = mix(lake_sky(vec3<f32>(r.x, abs(r.y), r.z), sky_fb), sky_fb, 0.6) * 0.85;
     let fres = clamp(0.06 + 0.85 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
     var rgb = mix(body, sky, fres);
 

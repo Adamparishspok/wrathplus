@@ -542,7 +542,7 @@ pub(super) fn sync_painted_sky(
         wrathplus_assets::write_gated(
             &mut materials,
             handle,
-            |m| m.extension.path.y > 0.5 && m.extension.path.w > 0.5 && m.extension.sky != sky,
+            |m| m.extension.path.y > 0.5 && m.extension.sky != sky,
             |m| m.extension.sky = sky,
         );
     }
