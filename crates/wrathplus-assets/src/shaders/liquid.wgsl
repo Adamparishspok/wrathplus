@@ -390,6 +390,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     // wobbled by the ripples.
     let cam = view.world_position.xyz;
     let e = normalize(world_pos - cam);
+    let cam_h = max(cam.y - world_pos.y, 0.5);
     let count = min(u32(wow_light.point_count.x), 48u);
     var glow = vec3<f32>(0.0);
     for (var i = 0u; i < count; i = i + 1u) {
@@ -401,14 +402,27 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
             continue;
         }
         let dl = to_l / dist;
+        // Only a light the camera looks toward and that is inside the frame: the matching below also
+        // fires for a view ray pointing straight away from the mirrored light.
+        if (dot(e, dl) < 0.5) {
+            continue;
+        }
+        let lc = position_world_to_clip(pr.xyz);
+        let lndc = lc.xy / max(lc.w, 1e-4);
+        if (lc.w <= 0.0 || abs(lndc.x) > 1.05 || abs(lndc.y) > 1.2) {
+            continue;
+        }
         let right = normalize(cross(dl, vec3<f32>(0.0, 1.0, 0.0)));
         let q = e - dl;
+        // Short soft streak: about 3 yd long either side of the mirrored light, fading with distance.
+        let sy = clamp(3.0 * cam_h / (gd * gd), 0.004, 0.03);
+        let sx = clamp(1.2 / dist, 0.004, 0.03);
         let ax = dot(q, right) + slope.x * 0.012;
-        let ay = q.y + slope.y * 0.03;
-        let streak = exp(-(ax * ax) / 0.00003) * exp(-(ay * ay) / 0.0025);
+        let ay = q.y + slope.y * 0.01;
+        let streak = exp(-0.5 * ax * ax / (sx * sx)) * exp(-0.5 * ay * ay / (sy * sy)) * (1.0 - smoothstep(60.0, 170.0, dist));
         glow += wow_light.points[2u * i + 1u].rgb * streak;
     }
-    rgb += min(glow, vec3<f32>(1.5)) * 0.8;
+    rgb += min(glow, vec3<f32>(1.0)) * 0.6;
 
     // Opacity: clear shallows, solid depths, more mirror-like at grazing angles.
     var alpha = mix(0.3, 0.92, k);
@@ -619,9 +633,12 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
             continue;
         }
         let dl = to_l / dist;
+        if (dot(e, dl) < 0.5) {
+            continue;
+        }
         let right = normalize(cross(dl, vec3<f32>(0.0, 1.0, 0.0)));
         let q = e - dl;
-        let sy = clamp(28.0 * cam_h / (gd * gd), 0.02, 0.2);
+        let sy = clamp(5.0 * cam_h / (gd * gd), 0.01, 0.06);
         let sx = clamp(0.6 / dist, 0.002, 0.03);
         let axp = dot(q, right) + s_fine.x * 0.05 + 0.25 * sx * sin(t * 1.7 + world_pos.z * 0.9);
         let ayp = q.y + s_big.y * 0.03;

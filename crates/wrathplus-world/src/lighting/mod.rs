@@ -186,6 +186,8 @@ impl Default for WorldTime {
 pub struct GameClock {
     /// Minute of the game day (`0..1440`) being rendered.
     pub minute: u32,
+    /// The same, fractional: smooth readers (sky domes, mist) use this so they glide.
+    pub minute_f: f32,
     pub source: ClockSource,
 }
 

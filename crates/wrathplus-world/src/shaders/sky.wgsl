@@ -122,6 +122,35 @@ fn aurora(dir: vec3<f32>) -> vec3<f32> {
     return acc * up;
 }
 
+// Soft, layered cloud deck (own procedural noise, no texture): a domain-warped fbm on a plane high above the
+// eye, thresholded by cloud cover, lit from the sun or moon by a second tap toward the light so the
+// thick parts shade and the edges glow (silver lining). Returns rgb and alpha.
+fn soft_clouds(dir: vec3<f32>, light: vec3<f32>, light_col: vec3<f32>, ambient: vec3<f32>, cover: f32) -> vec4<f32> {
+    if (dir.y < 0.015) { return vec4<f32>(0.0); }
+    let p = dir.xz / (dir.y + 0.22) * 0.9;
+    let t = globals.time * 0.004;
+    let warp = vec2<f32>(vnoise3(vec3<f32>(p * 0.7, t * 3.0)), vnoise3(vec3<f32>(p * 0.7 + 17.3, t * 3.0))) - 0.5;
+    let q = p + warp * 0.9 + vec2<f32>(t, t * 0.4);
+    var f = 0.0;
+    var amp = 0.5;
+    var fq = q;
+    for (var i = 0; i < 4; i++) {
+        f += vnoise3(vec3<f32>(fq, f32(i) * 3.1 + t)) * amp;
+        fq = fq * 2.03 + 11.7;
+        amp *= 0.5;
+    }
+    let thr = mix(0.78, 0.36, clamp(cover, 0.0, 1.0));
+    let dens = smoothstep(thr, thr + 0.28, f);
+    // One tap a little toward the light: a thinner cloud there means this one is sunlit.
+    let ld = normalize(light.xz + vec2<f32>(1e-4, 0.0)) * 0.12;
+    let f2 = vnoise3(vec3<f32>(q + ld, t)) * 0.5 + vnoise3(vec3<f32>((q + ld) * 2.03 + 11.7, 3.1 + t)) * 0.25 + 0.25 * f;
+    let lit = clamp(0.5 + (f - f2) * 4.0, 0.0, 1.0);
+    let body = mix(ambient * 0.8, ambient + light_col, lit);
+    let rim = (1.0 - dens) * dens * 3.0 * light_col * 0.35;
+    let fade = smoothstep(0.015, 0.2, dir.y);
+    return vec4<f32>(body + rim, dens * 0.9 * fade);
+}
+
 fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     let up = dir.y;
     let h = max(up, 0.0);
@@ -154,7 +183,7 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     // Night lane (extra.z): once the sun is well down the sky is a deep blue with a faint glow
     // along the horizon, never the black of a dark Light.dbc stop.
     let dark = (1.0 - smoothstep(-0.16, -0.02, sun.y)) * sky.extra.z;
-    let night_col = mix(vec3<f32>(0.035, 0.055, 0.13), vec3<f32>(0.11, 0.15, 0.27), exp(-h * 9.0));
+    let night_col = mix(vec3<f32>(0.008, 0.014, 0.04), vec3<f32>(0.035, 0.05, 0.10), exp(-h * 9.0));
     col = mix(col, max(col, night_col), dark * (1.0 - 0.5 * heavy));
 
     // Rayleigh-ish: the horizon whitens through the thick air, by day.
@@ -195,6 +224,17 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
         if (sky.extra.y > 0.0) {
             col += aurora(dir) * sky.extra.y * night;
         }
+    }
+
+    // Soft clouds over the stars: moon-lit silver at night, warm-white by day (the painted day dome
+    // draws over this lane, so it is mostly the night sky's).
+    {
+        let by_sun = smoothstep(-0.12, 0.05, sun.y);
+        let ldir = normalize(mix(moon, sun, by_sun));
+        let lcol = mix(vec3<f32>(0.20, 0.25, 0.36) * smoothstep(-0.05, 0.15, moon.y) * (0.3 + 0.7 * mix(0.5 - 0.5 * cos(sky.moon.w * 6.2831853), 1.0, 0.3)), sun_col * vec3<f32>(1.0, 0.92, 0.80) * 0.75, by_sun);
+        let amb = mix(vec3<f32>(0.018, 0.026, 0.05), col * 0.85 + vec3<f32>(0.10, 0.10, 0.12), by_sun);
+        let cl = soft_clouds(dir, ldir, lcol, amb, max(0.18, cover) * 0.9 * (1.0 - storm));
+        col = mix(col, cl.rgb, cl.a * (1.0 - 0.6 * heavy));
     }
 
     // The moon: a lit sphere by the phase, faint by day, with a soft cool glow at night.

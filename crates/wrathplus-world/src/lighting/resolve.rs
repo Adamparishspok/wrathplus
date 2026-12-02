@@ -208,6 +208,7 @@ pub(super) fn update_time_lighting(
         false => debug.lighting.manual_minute.min(1439) as f64 / 1440.0,
     };
     clock.minute = minute;
+    clock.minute_f = minute_f;
     clock.source = source;
 
     // The area-light blend samples the camera eye, not the character, every frame, as the
@@ -231,17 +232,28 @@ pub(super) fn update_time_lighting(
     let storm = weather
         .as_ref()
         .map_or(0.0, |w| crate::weather::storm_blend(w.sky_density));
+    // `Light.dbc` is sampled in half-minute ticks; blend the two ticks around the fractional clock so
+    // sky, fog and ambient colours glide instead of stepping once per game minute.
     let atmo = sampler
         .as_ref()
         .map(|s| {
-            let clear =
-                s.0.sample_blended(map, wow_pos, minute * 2, false, submerged, ghost);
-            if storm > 0.0 {
-                let stormy =
-                    s.0.sample_blended(map, wow_pos, minute * 2, true, submerged, ghost);
-                clear.lerp(&stormy, storm)
+            let at = |time: u32| {
+                let clear = s.0.sample_blended(map, wow_pos, time, false, submerged, ghost);
+                if storm > 0.0 {
+                    let stormy = s.0.sample_blended(map, wow_pos, time, true, submerged, ghost);
+                    clear.lerp(&stormy, storm)
+                } else {
+                    clear
+                }
+            };
+            let ticks = if matches!(source, ClockSource::Manual) { (minute * 2) as f32 } else { (minute_f * 2.0).rem_euclid(2880.0) };
+            let lo = ticks.floor();
+            let frac = ticks - lo;
+            let lo = lo as u32 % 2880;
+            if frac < 0.01 {
+                at(lo)
             } else {
-                clear
+                at(lo).lerp(&at((lo + 1) % 2880), frac)
             }
         })
         .unwrap_or(Atmosphere::DEFAULT);
