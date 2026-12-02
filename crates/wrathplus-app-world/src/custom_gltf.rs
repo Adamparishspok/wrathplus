@@ -40,6 +40,7 @@ mod flames;
 mod gameobjects;
 mod glow;
 mod npcs;
+mod scatter;
 mod spells;
 mod swirl;
 mod texcap;
@@ -178,7 +179,7 @@ impl Plugin for CustomGltfPlugin {
         app.init_resource::<CustomIndoors>();
         if std::env::var_os(PROPS_ENV).is_some() {
             app.init_resource::<wrathplus_world::weather::ForcedIndoors>();
-            app.add_systems(Update, (place_props, cull_far_props, indoors).chain());
+            app.add_systems(Update, (place_props, scatter::stream_scatter, cull_far_props, indoors).chain());
             app.add_systems(Update, (flames::tend_flames, flames::flicker).chain());
         }
         if dressing {
