@@ -871,3 +871,27 @@ mod real_data {
         );
     }
 }
+
+/// The weather state's rain density into the stylized water's ring shader (`anim.x`), write-gated.
+pub(super) fn sync_rain(
+    weather: Option<Res<crate::weather::WeatherState>>,
+    assets: Option<Res<LiquidAssets>>,
+    mut materials: ResMut<Assets<LiquidMaterial>>,
+) {
+    let (Some(weather), Some(wrath)) = (weather, assets.as_ref().and_then(|a| a.wrath.as_ref())) else {
+        return;
+    };
+    let rain = if weather.effect_kind == crate::weather::WeatherKind::Rain {
+        wrathplus_assets::quantize(weather.effect_density.clamp(0.0, 1.0), 64.0)
+    } else {
+        0.0
+    };
+    for handle in wrath.materials() {
+        wrathplus_assets::write_gated(
+            &mut materials,
+            handle,
+            |m| m.extension.path.y > 0.5 && m.extension.anim.x != rain,
+            |m| m.extension.anim.x = rain,
+        );
+    }
+}

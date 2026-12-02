@@ -241,8 +241,64 @@ pub(crate) fn wrath_bevy_mesh(inputs: &WrathMeshInputs) -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, inputs.uvs.clone());
     let uv1: Vec<[f32; 2]> = inputs.depths.iter().map(|&d| [d, 0.0]).collect();
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uv1);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, flow_colors(inputs));
     mesh.insert_indices(Indices::U32(inputs.indices.clone()));
     mesh
+}
+
+/// Per-vertex downhill flow for the stylized arm, in vertex colour: rg = unit downhill direction in
+/// the UV plane (WoW x,y; the generated UVs are scaled x,y) times a strength that ramps in over
+/// 0.3-3 % slope, b = 0, a = 0 (white a = 1 means "no flow" to the shader). Triangle gradients of
+/// the liquid height are area-weighted onto vertices, then relaxed twice along the edges so the
+/// scroll direction is smooth across triangles. A level lake gets zero strength.
+fn flow_colors(inputs: &WrathMeshInputs) -> Vec<[f32; 4]> {
+    let n = inputs.positions.len();
+    // WOW_WATER_FLOW=0: no downhill flow (before/after shots).
+    if std::env::var("WOW_WATER_FLOW").is_ok_and(|v| v == "0") {
+        return vec![[0.0; 4]; n];
+    }
+    // [gx, gy, weight] per vertex.
+    let mut g = vec![[0.0f32; 3]; n];
+    let mut edges = Vec::new();
+    for t in inputs.indices.chunks_exact(3) {
+        let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
+        let (pa, pb, pc) = (inputs.positions[a], inputs.positions[b], inputs.positions[c]);
+        let (e1, e2) = ([pb[0] - pa[0], pb[1] - pa[1]], [pc[0] - pa[0], pc[1] - pa[1]]);
+        let det = e1[0] * e2[1] - e1[1] * e2[0];
+        if det.abs() < 1e-6 {
+            continue;
+        }
+        let (dz1, dz2) = (pb[2] - pa[2], pc[2] - pa[2]);
+        let gx = (dz1 * e2[1] - dz2 * e1[1]) / det;
+        let gy = (dz2 * e1[0] - dz1 * e2[0]) / det;
+        for v in [a, b, c] {
+            g[v][0] += gx * det.abs();
+            g[v][1] += gy * det.abs();
+            g[v][2] += det.abs();
+        }
+        edges.extend([(a, b), (b, c), (c, a)]);
+    }
+    for _ in 0..2 {
+        let mut acc = g.clone();
+        for &(a, b) in &edges {
+            for k in 0..3 {
+                acc[a][k] += g[b][k];
+                acc[b][k] += g[a][k];
+            }
+        }
+        g = acc;
+    }
+    g.iter()
+        .map(|v| {
+            let len = v[0].hypot(v[1]);
+            if len < 1e-12 || v[2] <= 0.0 {
+                return [0.0; 4];
+            }
+            let x = ((len / v[2] - 0.003) / 0.027).clamp(0.0, 1.0);
+            let k = x * x * (3.0 - 2.0 * x) / len;
+            [-v[0] * k, -v[1] * k, 0.0, 0.0]
+        })
+        .collect()
 }
 
 /// Spawn a tile's MH2O layers into `entities`, to despawn with the tile. Positions are already

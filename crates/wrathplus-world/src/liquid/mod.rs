@@ -99,7 +99,7 @@ impl Plugin for LiquidPlugin {
             .add_systems(Startup, surface::setup_liquid.after(AssetSet::Open))
             .add_systems(
                 Update,
-                surface::sync_painted_sky,
+                (surface::sync_painted_sky, surface::sync_rain),
             )
             .add_systems(
                 Update,

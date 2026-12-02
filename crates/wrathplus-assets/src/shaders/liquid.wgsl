@@ -245,6 +245,54 @@ fn nmap(uv: vec2<f32>, rate: f32, layer_off: f32) -> vec3<f32> {
     return mix(s0, s1, f - base);
 }
 
+const FLOW_CYCLE: f32 = 2.4;
+// UV units per second a flowing surface scrolls at (UV = 0.0585 per yard, so about 2 yd/s).
+const FLOW_SPEED: f32 = 0.12;
+
+// A normal-map layer scrolled along the flow, two half-cycle-offset phases cross-faded so the
+// scroll stays sharp however long it runs; still water keeps its own slow drift.
+fn flow_nmap(uv: vec2<f32>, scale: f32, drift: vec2<f32>, fl: vec2<f32>, fs: f32, wa: f32, ph0: f32, rate: f32, off: f32) -> vec3<f32> {
+    let base = uv * scale + drift * anim_time() * (1.0 - fs);
+    let ph1 = fract(ph0 + 0.5);
+    let a = nmap(base - fl * (FLOW_SPEED * FLOW_CYCLE * scale) * ph0, rate, off);
+    let b = nmap(base - fl * (FLOW_SPEED * FLOW_CYCLE * scale) * ph1, rate, off);
+    return mix(b, a, wa);
+}
+
+// Rolling swell: four directional sine trains (wavelengths about 17, 9.5, 5.2, 3.4 yd) summed as a slope
+// field in world XZ. The caller scales it by how open the water is.
+fn swell_slope(p: vec2<f32>, t: f32) -> vec2<f32> {
+    var s = vec2<f32>(0.0);
+    s += vec2<f32>(0.94, 0.34) * (0.31 * cos(dot(vec2<f32>(0.94, 0.34), p) * 0.37 + t * 0.95));
+    s += vec2<f32>(-0.42, 0.91) * (0.27 * cos(dot(vec2<f32>(-0.42, 0.91), p) * 0.66 + t * 1.30 + 1.7));
+    s += vec2<f32>(0.71, -0.70) * (0.22 * cos(dot(vec2<f32>(0.71, -0.70), p) * 1.21 + t * 1.75 + 3.1));
+    s += vec2<f32>(-0.97, -0.25) * (0.16 * cos(dot(vec2<f32>(-0.97, -0.25), p) * 1.85 + t * 2.20 + 0.6));
+    return s;
+}
+
+fn hash21(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+
+// Raindrop rings on a jittered grid, one drop per cell per cycle: xy = slope, z = ring strength.
+// Each ring stays inside its own cell (centre jitter 0.2 + radius 0.28 < 0.5), so one hash set per
+// layer is the whole cost.
+fn rain_rings(p: vec2<f32>, t: f32, rain: f32, cell: f32, seed: f32) -> vec3<f32> {
+    let q = p / cell;
+    let id = floor(q);
+    let f = fract(q) - 0.5;
+    let ct = t * 0.85 + hash21(id + seed) * 7.0;
+    let cyc = floor(ct);
+    let age = fract(ct);
+    let key = id + vec2<f32>(cyc * 13.7, cyc * 5.3) + seed;
+    let on = step(hash21(key + 9.1), clamp(rain, 0.0, 1.0) * 0.85);
+    let c = vec2<f32>(hash21(key), hash21(key + 4.4)) * 0.4 - 0.2;
+    let d = length(f - c);
+    let x = (d - age * 0.28) / 0.035;
+    let ring = exp(-x * x) * (1.0 - age) * (1.0 - age) * on;
+    return vec3<f32>((f - c) / max(d, 1e-4) * ring * 0.9, ring);
+}
+
 fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     // `path.w` = the painted lake look (`painted_lake`, default on; WOW_WATER_PAINTED=0 restores this arm).
     if (w.path.w > 0.5) {
@@ -257,12 +305,35 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let d = max(in.depth * 255.0 / max(w.path.z, 1.0) - 0.12, 0.0);
 
     // Rippled normal: broad slow swell plus finer chop, scrolling apart.
-    let m1 = nmap(in.uv * 0.42 + vec2<f32>(0.011, 0.005) * t, 4.0, 0.0);
-    let m2 = nmap(in.uv * 1.7 + vec2<f32>(-0.019, 0.012) * t, 6.0, 11.0);
-    let s_big = (m1.xy - 0.5) * 0.9;
+    // Flow: the mesh carries the downhill direction in vertex colour (rg, a = 0; `flow_colors`), zero
+    // on level water. Two phases offset by half a cycle cross-fade so the scroll never smears.
+    let fl = select(vec2<f32>(0.0), in.vcolor.xy, in.vcolor.w < 0.5);
+    let fs = min(length(fl), 1.0);
+    let ph0 = fract(t / FLOW_CYCLE);
+    let wa = 1.0 - abs(1.0 - 2.0 * ph0);
+    let m1 = flow_nmap(in.uv, 0.42, vec2<f32>(0.011, 0.005), fl, fs, wa, ph0, 4.0, 0.0);
+    let m2 = flow_nmap(in.uv, 1.7, vec2<f32>(-0.019, 0.012), fl, fs, wa, ph0, 6.0, 11.0);
+    // Open water rolls: depth in yards past the shallows opens the swell; a lake keeps about half of
+    // the ocean's, and distance flattens it (anti-aliasing) without losing the crests' glitter.
+    let open_k = smoothstep(1.8, 6.5, in.depth * 255.0 / max(w.path.z, 1.0)) * select(0.5, 1.0, w.kind.y > 0.5);
+    let gdist = distance(view.world_position.xyz, world_pos);
+    let roll = open_k * (1.0 - 0.7 * smoothstep(60.0, 420.0, gdist));
+    let swell = swell_slope(world_pos.xz, t) * roll;
+    let s_big = (m1.xy - 0.5) * 0.9 + swell;
     let s_fine = (m2.xy - 0.5) * 1.1;
+    // Rain: rings on the surface, driven by `anim.x` (the weather state's rain density).
+    var rain_ring = 0.0;
+    var rain_slope = vec2<f32>(0.0);
+    if (w.anim.x > 0.001) {
+        let cam_d = distance(view.world_position.xyz, world_pos);
+        let near = 1.0 - smoothstep(35.0, 110.0, cam_d);
+        let r1 = rain_rings(world_pos.xz, t, w.anim.x, 2.3, 0.0);
+        let r2 = rain_rings(world_pos.xz + vec2<f32>(7.1, 3.3), t * 1.15, w.anim.x, 1.4, 5.0);
+        rain_slope = (r1.xy + r2.xy) * near;
+        rain_ring = (r1.z + r2.z) * near;
+    }
     // Sky reflection reads the swell with a little chop (smooth bands); the glint the full ripple.
-    let slope_sky = s_big * 1.1 + s_fine * 0.45;
+    let slope_sky = s_big * 1.1 + s_fine * 0.45 + rain_slope * 0.8;
     let n_sky = normalize(vec3<f32>(slope_sky.x, 1.0, slope_sky.y));
     let slope = s_big + s_fine;
 
@@ -272,9 +343,9 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
 
     // Body colour by depth, lit.
     let k = 1.0 - exp(-d / 1.3);
-    let shallow_c = vec3<f32>(0.27, 0.58, 0.52);
+    let shallow_c = vec3<f32>(0.30, 0.62, 0.50);
     // Deep water is a dark teal-grey (the painting's lake), not navy: navy under a lilac sky read purple.
-    let deep_c = vec3<f32>(0.04, 0.17, 0.25);
+    let deep_c = vec3<f32>(0.025, 0.125, 0.15);
     let lit = clamp(
         wow_light.light_ambient.rgb + wow_light.light_diffuse.rgb * 0.55,
         vec3<f32>(0.1),
@@ -282,7 +353,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     );
     // Ripple modelling: slopes facing the sun brighten, those facing away darken, so the surface
     // reads as moving water even where it reflects a flat sky.
-    let wave_shade = clamp(1.0 + 1.0 * dot(s_fine, to_light.xz) + 0.4 * dot(s_big, to_light.xz), 0.85, 1.18);
+    let wave_shade = clamp(1.0 + 1.0 * dot(s_fine, to_light.xz) + (0.4 + 0.9 * open_k) * dot(s_big, to_light.xz), 0.78, 1.28);
     var body = mix(shallow_c, deep_c, k) * lit * wave_shade;
 
     // Sky reflection: the fog colour at the horizon (the hour's tint), cooler overhead, pulled toward
@@ -296,6 +367,8 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let sky = mix(lake_sky(vec3<f32>(r.x, abs(r.y), r.z), sky_fb), sky_fb, 0.6) * 0.85;
     let fres = clamp(0.06 + 0.85 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
     var rgb = mix(body, sky, fres);
+    // Drop rings catch the sky: a pale lift on each ring.
+    rgb += vec3<f32>(0.85, 0.92, 0.95) * min(rain_ring, 1.0) * 0.22 * clamp(lit.g + 0.2, 0.0, 1.0);
 
     // Sun glint: off the calmer sky normal, a tight lobe plus a soft streak, so the sun lays a glow
     // path rather than a band of white sparkles.
@@ -304,6 +377,13 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let sun_up = smoothstep(0.0, 0.2, to_light.y);
     let sun_col = mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.6);
     rgb += sun_col * (pow(nh, 260.0) * 0.55 + pow(nh, 90.0) * 0.08) * sun_up;
+    // Glitter path: sparkles on the wave faces tilted at the sun, confined to a band toward the sun.
+    let n_full = normalize(vec3<f32>(slope.x, 1.0, slope.y));
+    let nhf = max(dot(n_full, h), 0.0);
+    let az = max(dot(normalize(-v.xz + vec2<f32>(1e-5, 0.0)), normalize(to_light.xz + vec2<f32>(1e-5, 0.0))), 0.0);
+    let band = pow(az, 14.0);
+    let spark = pow(nhf, 160.0) * 2.2 + pow(nhf, 40.0) * 0.18;
+    rgb += mix(sun_col, vec3<f32>(1.0, 0.86, 0.55), 0.4) * spark * band * sun_up * (0.35 + 0.65 * open_k);
 
     // Lamp and window light reflected as vertical glow streaks: each point light mirrored below the
     // surface, matched against the view ray with a narrow horizontal and long vertical spread,
@@ -341,6 +421,12 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
 
     // Soft waterline: fade to nothing as the surface meets the ground.
     alpha = alpha * smoothstep(0.0, 0.10, d + foam * 0.06);
+
+    // Aerial haze: far water dissolves into the sky colour (warmer toward the sun) well before the fog wall.
+    let haze_k = smoothstep(90.0, 600.0, gdist) * 0.75;
+    let haze_c = mix(wow_light.fog_color.rgb, sun_col * vec3<f32>(1.0, 0.92, 0.72), pow(az, 8.0) * 0.45 * sun_up);
+    rgb = mix(rgb, haze_c, haze_k);
+    alpha = mix(alpha, 1.0, haze_k);
 
     rgb = apply_fog(rgb, world_pos, in.room_fog);
     return vec4<f32>(rgb, clamp(alpha, 0.0, 1.0));
