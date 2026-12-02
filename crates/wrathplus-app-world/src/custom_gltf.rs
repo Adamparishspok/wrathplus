@@ -42,6 +42,7 @@ mod glow;
 mod npcs;
 mod spells;
 mod swirl;
+mod texcap;
 
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::animation::AnimationTargetId;
@@ -708,7 +709,7 @@ pub(crate) fn make_unlit(
     ready: On<SceneInstanceReady>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
-    (gains, prop_glow): (Query<&PropGain>, Query<&glow::PropGlow>),
+    (gains, prop_glow, mut capped): (Query<&PropGain>, Query<&glow::PropGlow>, Local<std::collections::HashSet<AssetId<Image>>>),
     tuning: Option<Res<crate::tuning::WorldTuning>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -768,6 +769,15 @@ pub(crate) fn make_unlit(
                     let f = &mut img.texture_descriptor.format;
                     if *f == TextureFormat::Rgba8UnormSrgb {
                         *f = TextureFormat::Rgba8Unorm;
+                    }
+                }
+                let cap = texcap::tex_max();
+                for t in [&m.base_color_texture, &m.normal_map_texture, &m.metallic_roughness_texture, &m.emissive_texture, &m.occlusion_texture].into_iter().flatten() {
+                    if cap > 0 && !capped.contains(&t.id()) {
+                        if let Some(img) = images.get_mut(t) {
+                            capped.insert(t.id());
+                            texcap::cap_image(img, cap);
+                        }
                     }
                 }
                 if gain != 1.0 && brightened.0.insert(h.0.id()) {

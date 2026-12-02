@@ -1,0 +1,90 @@
+//! Texture cap for our own glTF art: Tripo textures arrive 2048px with no mips, so a village of them
+//! costs gigabytes and distant props sample the full size. Once per image: cap the larger side at
+//! `WRATHPLUS_TEX_MAX` (default 1024, 0 = off), build a CPU box-filter mip chain, sample trilinear.
+use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::prelude::*;
+use bevy::render::render_resource::TextureFormat;
+
+pub(super) fn tex_max() -> u32 {
+    static V: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("WRATHPLUS_TEX_MAX").ok().and_then(|s| s.parse().ok()).unwrap_or(1024))
+}
+
+/// Returns false when the image was left alone (off, compressed, not RGBA8, already mipped).
+/// shortcut: runs on the main thread once per image (Triangle filter, ~ms each); move to AsyncComputeTaskPool if load hitches show up.
+pub(super) fn cap_image(img: &mut Image, max: u32) -> bool {
+    let (ow, oh) = (img.texture_descriptor.size.width, img.texture_descriptor.size.height);
+    let fmt_ok = matches!(img.texture_descriptor.format, TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb);
+    let Some(data) = img.data.as_ref() else { return false };
+    if max == 0 || !fmt_ok || img.texture_descriptor.mip_level_count > 1 || img.texture_descriptor.size.depth_or_array_layers != 1 || ow == 0 || oh == 0 || data.len() != (ow * oh * 4) as usize {
+        return false;
+    }
+    let (mut w, mut h) = (ow, oh);
+    let mut level = if ow.max(oh) > max {
+        let s = max as f32 / ow.max(oh) as f32;
+        w = ((ow as f32 * s).round() as u32).max(1);
+        h = ((oh as f32 * s).round() as u32).max(1);
+        let Some(buf) = image::RgbaImage::from_raw(ow, oh, data.clone()) else { return false };
+        image::imageops::resize(&buf, w, h, image::imageops::FilterType::Triangle).into_raw()
+    } else {
+        data.clone()
+    };
+    let (fw, fh) = (w, h);
+    let mut out = level.clone();
+    let mut levels = 1;
+    while w > 1 || h > 1 {
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut next = Vec::with_capacity((nw * nh * 4) as usize);
+        for y in 0..nh {
+            for x in 0..nw {
+                let (x0, x1, y0, y1) = (x * 2, (x * 2 + 1).min(w - 1), y * 2, (y * 2 + 1).min(h - 1));
+                for c in 0..4 {
+                    let p = |xx: u32, yy: u32| level[((yy * w + xx) * 4 + c) as usize] as u32;
+                    next.push(((p(x0, y0) + p(x1, y0) + p(x0, y1) + p(x1, y1) + 2) / 4) as u8);
+                }
+            }
+        }
+        out.extend_from_slice(&next);
+        level = next;
+        (w, h) = (nw, nh);
+        levels += 1;
+    }
+    img.texture_descriptor.size.width = fw;
+    img.texture_descriptor.size.height = fh;
+    img.texture_descriptor.mip_level_count = levels;
+    img.data = Some(out);
+    let mut d = match &img.sampler {
+        ImageSampler::Descriptor(d) => d.clone(),
+        _ => ImageSamplerDescriptor::default(),
+    };
+    d.mipmap_filter = ImageFilterMode::Linear;
+    d.min_filter = ImageFilterMode::Linear;
+    d.mag_filter = ImageFilterMode::Linear;
+    d.anisotropy_clamp = 8;
+    img.sampler = ImageSampler::Descriptor(d);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension};
+
+    #[test]
+    fn caps_and_mips() {
+        let mut img = Image::new(
+            Extent3d { width: 2048, height: 1024, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            vec![128; 2048 * 1024 * 4],
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        assert!(cap_image(&mut img, 1024));
+        assert_eq!((img.width(), img.height()), (1024, 512));
+        assert_eq!(img.texture_descriptor.mip_level_count, 11);
+        let want: usize = (0..11).map(|l| ((1024u32 >> l).max(1) * (512u32 >> l).max(1) * 4) as usize).sum();
+        assert_eq!(img.data.as_ref().unwrap().len(), want);
+        assert!(!cap_image(&mut img, 1024), "already mipped");
+    }
+}
