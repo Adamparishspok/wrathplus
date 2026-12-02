@@ -41,6 +41,7 @@ fn reopen_app() -> (App, crossbeam_channel::Receiver<ClientCommand>) {
                 super::super::feed_gossip,
                 super::super::select::drain_gossip,
                 crate::ui_trainer::drain_trainer,
+                crate::ui_session::quest_close_ends_gossip,
                 crate::ui_session::feed_interact_npc,
             )
                 .chain(),
@@ -174,4 +175,43 @@ fn walking_away_frees_the_re_click() {
     app.update();
     assert_eq!(app.world().resource::<TrainerOpen>().trainer, None);
     assert!(!refused(&app));
+}
+
+/// The play-test bug: a quest opened from the gossip menu, closed by Escape / Goodbye / Decline /
+/// a turn-in (all `CloseQuest` or a server `QUESTGIVER_QUEST_COMPLETE`, no `GOSSIP_COMPLETE`),
+/// left the menu latched on the NPC and the next right-click was refused.
+#[test]
+fn closing_a_quest_panel_opened_from_gossip_frees_the_re_click() {
+    for close in ["CloseQuest()", "QUEST_COMPLETE"] {
+        let (mut app, _rx) = reopen_app();
+        receive(
+            &mut app,
+            SessionEvent::GossipMenu {
+                npc: LLANE,
+                text_id: TEXT,
+                options: vec![],
+                quests: vec![(100, 2, 1, "A Threat Within".into())],
+                quest_info: vec![],
+            },
+        );
+        app.world_mut()
+            .resource_mut::<QuestGiver>()
+            .open(LLANE, crate::app_core::state::QuestView::Greeting(wrathplus_protocol::types::QuestGiverList {
+                    npc: LLANE,
+                    greeting: String::new(),
+                    emote_delay: 0,
+                    emote: 0,
+                    quests: vec![],
+                }));
+        app.update();
+        assert!(refused(&app), "open: the re-click is refused");
+        if close == "CloseQuest()" {
+            lua(&mut app, close);
+            app.world_mut().resource_mut::<QuestGiver>().clear(); // drain_quest's Close
+        } else {
+            app.world_mut().resource_mut::<QuestGiver>().clear(); // on_complete's clear
+        }
+        app.update();
+        assert!(!refused(&app), "{close}: the right-click goes out again");
+    }
 }

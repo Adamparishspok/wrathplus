@@ -22,7 +22,8 @@ impl Plugin for UiSessionPlugin {
         // facing chain: a `MERCHANT_SHOW` handler reads `UnitName("NPC")` the frame it opens.
         app.init_resource::<InteractNpc>().add_systems(
             Update,
-            feed_interact_npc
+            (quest_close_ends_gossip, feed_interact_npc)
+                .chain()
                 .in_set(WorldStage::Net)
                 .after(crate::net::apply_net_updates)
                 .before(crate::motion::drive_display_facing),
@@ -101,6 +102,24 @@ pub(crate) fn close_npc_session_out_of_range<T: NpcSession>(
 }
 
 pub(crate) use crate::app_core::state::InteractNpc;
+
+/// A quest panel opened from a gossip menu shares its NPC (the reference's one `[0xb4e2d0]`), but
+/// closing the panel by Escape, Goodbye, Decline or a turn-in sent no `SMSG_GOSSIP_COMPLETE`
+/// (AzerothCore only sends it on accept), so the menu stayed latched on the NPC and the re-click
+/// gate refused every right-click on it ("the dialog won't open again"). The panel closing ends
+/// the interaction.
+pub fn quest_close_ends_gossip(
+    quest: Res<crate::app_core::state::QuestGiver>,
+    mut gossip: ResMut<crate::app_core::interaction::GossipState>,
+    mut last: Local<Option<u64>>,
+) {
+    if let (None, Some(npc)) = (quest.npc, *last) {
+        if gossip.npc == Some(npc) {
+            gossip.clear();
+        }
+    }
+    *last = quest.npc;
+}
 /// Collapse the portrait-bound sessions into [`InteractNpc`]: they are mutually exclusive, so the
 /// first open one in the chain wins. `Option<Res<_>>` lets a test mount it without every window.
 pub fn feed_interact_npc(
