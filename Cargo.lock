@@ -8914,6 +8914,7 @@ dependencies = [
  "cosmic-text 0.16.0",
  "cpal 0.17.1",
  "crossbeam-channel",
+ "flate2",
  "fontdb",
  "half",
  "image",

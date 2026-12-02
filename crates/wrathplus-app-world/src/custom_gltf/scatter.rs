@@ -7,6 +7,13 @@
 //! Each tile's props are grouped by 66 yd cell and model range; a group is spawned while the camera is within its
 //! range of the cell (nearest edge) and dropped past 1.15 x that, so grass lives tens of yards out and cliff bands
 //! hundreds: the density and LOD budget lives in the files. At most [`SPAWN_BUDGET`] props spawn per frame.
+//!
+//! Grass is not stored as props. The JSON's optional `"grass"` block (`{"r", "step", "sets": [[{"m","lo","hi","w"}]]}`)
+//! plus the sibling `<tx>_<ty>.grs` name the cells of a `step` yd grid that carry a clump. The .grs is zlib of `n: u32`
+//! then six columns of `n` records sorted by cell: `a: u8`, `b: u8`, `set: u8`, `z: i16` (1/16 yd, delta from the
+//! previous record), `gx: i8`, `gy: i8` (uphill gradient, 1/20). Where in its cell a clump stands, and its tufts, come
+//! from a splitmix seed of tile and cell (`tools/world_scatter.py` repeats the hash to test the spot), so the same
+//! file always grows the same grass. The tile JSON itself is zlib too (`<tx>_<ty>.json.z`).
 //! A map with no scatter folder costs one failed `read_dir`.
 
 use std::collections::HashMap;
@@ -28,6 +35,23 @@ const SPAWN_BUDGET: usize = 1500;
 struct TileFile {
     models: Vec<ModelDef>,
     p: Vec<[f32; 6]>,
+    #[serde(default)]
+    grass: Option<GrassDef>,
+}
+
+#[derive(serde::Deserialize)]
+struct GrassDef {
+    r: f32,
+    step: f32,
+    sets: Vec<Vec<GrassModel>>,
+}
+
+#[derive(serde::Deserialize)]
+struct GrassModel {
+    m: String,
+    lo: f32,
+    hi: f32,
+    w: f32,
 }
 
 #[derive(serde::Deserialize)]
@@ -63,15 +87,88 @@ fn tile_of(x: f32, y: f32) -> (i32, i32) {
     (((OFF - y) / TILE).floor() as i32, ((OFF - x) / TILE).floor() as i32)
 }
 
+fn mix(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Next uniform value in [0, 1) of a splitmix stream.
+fn next(s: &mut u64) -> f32 {
+    *s = mix(*s);
+    (*s >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// Seed of one grass cell: tile and cell index (`world_scatter.py` `_cell_seed` mirrors it).
+fn cell_seed(tile: (i32, i32), a: u8, b: u8) -> u64 {
+    mix(((tile.0 as u64) << 48) ^ ((tile.1 as u64) << 32) ^ ((a as u64) << 8) ^ b as u64)
+}
+
+/// Grass records (see the module doc) to `[model, x, y, z, yaw, scale]` rows, appending the grass models to `models`.
+fn expand_grass(tile: (i32, i32), g: &GrassDef, grs: &[u8], models: &mut Vec<ModelDef>, rows: &mut Vec<[f32; 6]>) {
+    let first: Vec<usize> = g
+        .sets
+        .iter()
+        .map(|set| {
+            let at = models.len();
+            models.extend(set.iter().map(|m| ModelDef { m: m.m.clone(), r: g.r, k: "grass".into() }));
+            at
+        })
+        .collect();
+    let n = grs.get(..4).map_or(0, |h| u32::from_le_bytes([h[0], h[1], h[2], h[3]]) as usize);
+    if n == 0 || grs.len() != 4 + 7 * n {
+        return;
+    }
+    let col = &grs[4..];
+    let (x1, y1) = (OFF - tile.1 as f32 * TILE, OFF - tile.0 as f32 * TILE);
+    let mut z16 = 0i32;
+    for i in 0..n {
+        let (a, b, set) = (col[i], col[n + i], col[2 * n + i] as usize);
+        z16 += i16::from_le_bytes([col[3 * n + 2 * i], col[3 * n + 2 * i + 1]]) as i32;
+        let (gx, gy) = (col[5 * n + i] as i8 as f32 / 20.0, col[6 * n + i] as i8 as f32 / 20.0);
+        let Some(items) = g.sets.get(set) else { continue };
+        let mut s = cell_seed(tile, a, b);
+        let (cx, cy) = (x1 - (a as f32 + next(&mut s)) * g.step, y1 - (b as f32 + next(&mut s)) * g.step);
+        let z0 = z16 as f32 / 16.0;
+        let total: f32 = items.iter().map(|m| m.w).sum();
+        for k in 0..3 + (next(&mut s) * 3.0) as usize {
+            let (dx, dy) = if k == 0 { (0.0, 0.0) } else { ((next(&mut s) - 0.5) * 3.2, (next(&mut s) - 0.5) * 3.2) };
+            let mut t = next(&mut s) * total;
+            let mi = items.iter().position(|m| { t -= m.w; t <= 0.0 }).unwrap_or(items.len() - 1);
+            let m = &items[mi];
+            let sc = (m.lo + next(&mut s) * (m.hi - m.lo)) * if k == 0 { 1.0 } else { 0.85 };
+            let yaw = next(&mut s) * std::f32::consts::TAU;
+            // the ground under a member: the centre's height along its slope
+            rows.push([(first[set] + mi) as f32, cx + dx, cy + dy, z0 + gx * dx + gy * dy - 0.05, yaw, sc]);
+        }
+    }
+}
+
 fn load(dir: &PathBuf, (tx, ty): (i32, i32)) -> Option<Tile> {
-    let bytes = std::fs::read(dir.join(format!("{tx}_{ty}.json"))).ok()?;
-    let f: TileFile = match serde_json::from_slice(&bytes) {
+    let z = std::fs::read(dir.join(format!("{tx}_{ty}.json.z"))).ok()?;
+    let mut bytes = Vec::new();
+    if let Err(e) = std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(&z[..]), &mut bytes) {
+        error!("scatter: {tx}_{ty}.json.z rejected: {e}");
+        return None;
+    }
+    let mut f: TileFile = match serde_json::from_slice(&bytes) {
         Ok(f) => f,
         Err(e) => {
             error!("scatter: {tx}_{ty}.json rejected: {e}");
             return None;
         }
     };
+    if let Some(g) = &f.grass {
+        let mut grs = Vec::new();
+        if let Ok(z) = std::fs::read(dir.join(format!("{tx}_{ty}.grs"))) {
+            if std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(&z[..]), &mut grs).is_err() {
+                error!("scatter: {tx}_{ty}.grs rejected");
+                grs.clear();
+            }
+        }
+        expand_grass((tx, ty), g, &grs, &mut f.models, &mut f.p);
+    }
     let mut by: HashMap<(i32, i32, u32), Group> = HashMap::new();
     for row in &f.p {
         let mi = row[0] as usize;
@@ -112,7 +209,7 @@ pub(super) fn stream_scatter(
         st.dir = std::env::var_os(PROPS_ENV)
             .map(PathBuf::from)
             .and_then(|p| p.parent().map(|d| d.join("scatter").join(map.0.to_string())))
-            .filter(|d| d.is_dir());
+            .filter(|d| d.is_dir() && std::env::var_os("WOW_NO_SCATTER").is_none()); // WOW_NO_SCATTER=1: the fps baseline
         st.reach = 0.0;
         if let Some(d) = &st.dir {
             info!("scatter: streaming map {} from {d:?}", map.0);
@@ -197,5 +294,30 @@ mod tests {
         assert_eq!(tile_of(0.0 + 1.0, 0.0 - 1.0), (32, 31));
         assert_eq!(box_dist(Vec2::new(5.0, 5.0), Vec2::ZERO), 0.0);
         assert!((box_dist(Vec2::new(CELL + 3.0, 1.0), Vec2::ZERO) - 3.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn grass_expands_the_same_every_time() {
+        let g = GrassDef { r: 55.0, step: 3.4, sets: vec![vec![GrassModel { m: "a.glb".into(), lo: 1.0, hi: 2.0, w: 1.0 }]] };
+        // one record: cell (2, 3), set 0, z = 10 yd, no slope
+        let mut rec = 1u32.to_le_bytes().to_vec();
+        rec.extend_from_slice(&[2, 3, 0]);
+        rec.extend_from_slice(&160i16.to_le_bytes());
+        rec.extend_from_slice(&[0, 0]);
+        let run = || {
+            let (mut m, mut rows) = (Vec::new(), Vec::new());
+            expand_grass((4, 5), &g, &rec, &mut m, &mut rows);
+            (m.len(), rows)
+        };
+        let (n, a) = run();
+        assert_eq!(n, 1);
+        assert!((3..=5).contains(&a.len()), "{}", a.len());
+        assert_eq!(a, run().1);
+        let mut s = cell_seed((4, 5), 2, 3);
+        let (x0, y0) = (OFF - 5.0 * TILE - (2.0 + next(&mut s)) * 3.4, OFF - 4.0 * TILE - (3.0 + next(&mut s)) * 3.4);
+        assert!((a[0][1] - x0).abs() < 1e-2 && (a[0][2] - y0).abs() < 1e-2 && (a[0][3] - 9.95).abs() < 1e-3);
+        assert!(a.iter().all(|r| (r[1] - x0).abs() <= 1.7 && (r[2] - y0).abs() <= 1.7));
+        // golden values the generator's Python mirror must reproduce
+        assert_eq!(cell_seed((4, 5), 2, 3), 0x60fc_ceef_da1e_2354);
     }
 }

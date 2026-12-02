@@ -44,6 +44,8 @@ wrathplus-world = { path = "../wrathplus-world", default-features = false }
 # The CVar diff persisted in `wrathplus-config/config.toml`.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Zlib for the seeded grass records of the world scatter.
+flate2 = "1.1"
 toml = "0.8"
 # Collision for our kinematic character controller; 0.6 targets Bevy 0.18, 0.7 moves to 0.19.
 avian3d = "0.6"
