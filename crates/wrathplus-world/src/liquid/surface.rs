@@ -465,11 +465,12 @@ pub(super) fn is_stylized_texture(pattern: &str) -> bool {
 
 /// The painted lake look (`liquid.wgsl::painted_lake`) for the stylized arm: a screen-space
 /// mirror off Bevy's transmission copy, so stylized materials draw opaque in the transmissive
-/// phase and composite themselves (`wrath_surface`). Default on; WOW_WATER_PAINTED=0 restores the
-/// earlier blended look.
+/// phase and composite themselves (`wrath_surface`). Default OFF since 2026-12-02: the mirror bent
+/// the scene across the lake ("odd light bending"); the WoW-style blended arm is the standing look.
+/// WOW_WATER_PAINTED=1 brings the screen-space mirror back (before/after shots only).
 pub(super) fn painted_water() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("WOW_WATER_PAINTED").map_or(true, |v| v != "0"))
+    *ON.get_or_init(|| std::env::var("WOW_WATER_PAINTED").map_or(false, |v| v == "1"))
 }
 
 pub(super) fn liquid_ext(

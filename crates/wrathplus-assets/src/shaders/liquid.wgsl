@@ -272,9 +272,9 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
 
     // Body colour by depth, lit.
     let k = 1.0 - exp(-d / 1.3);
-    let shallow_c = vec3<f32>(0.24, 0.52, 0.50);
+    let shallow_c = vec3<f32>(0.27, 0.58, 0.52);
     // Deep water is a dark teal-grey (the painting's lake), not navy: navy under a lilac sky read purple.
-    let deep_c = vec3<f32>(0.05, 0.15, 0.17);
+    let deep_c = vec3<f32>(0.04, 0.17, 0.25);
     let lit = clamp(
         wow_light.light_ambient.rgb + wow_light.light_diffuse.rgb * 0.55,
         vec3<f32>(0.1),
@@ -301,7 +301,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let nh = max(dot(n_sky, h), 0.0);
     let sun_up = smoothstep(0.0, 0.2, to_light.y);
     let sun_col = mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.6);
-    rgb += sun_col * (pow(nh, 300.0) * 0.9 + pow(nh, 40.0) * 0.12) * sun_up;
+    rgb += sun_col * (pow(nh, 260.0) * 0.55 + pow(nh, 90.0) * 0.08) * sun_up;
 
     // Lamp and window light reflected as vertical glow streaks: each point light mirrored below the
     // surface, matched against the view ray with a narrow horizontal and long vertical spread,
