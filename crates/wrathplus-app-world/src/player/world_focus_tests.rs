@@ -111,6 +111,29 @@ fn an_ordinary_frame_arms_nothing() {
     assert!(!p.world_stale);
 }
 
+/// A login the server ports on at once (out of an expired instance) owes the ack before any self
+/// pose: the stream must follow the destination, or residency never comes and the ack never goes.
+#[test]
+fn a_worldport_before_the_first_self_pose_streams_the_destination() {
+    let mut app = App::new();
+    app.insert_resource(ViewFocus::default())
+        .insert_resource(Player {
+            active: false,
+            owes_worldport_ack: true,
+            ..Player::default()
+        })
+        .add_systems(Update, publish_view_focus);
+    app.update();
+    assert!(app.world().resource::<ViewFocus>().follows_body());
+
+    app.world_mut().resource_mut::<Player>().owes_worldport_ack = false;
+    app.update();
+    assert!(
+        !app.world().resource::<ViewFocus>().follows_body(),
+        "no avatar and no owed ack: the entry row or the camera"
+    );
+}
+
 #[test]
 fn a_slow_but_advancing_stream_never_times_out() {
     let mut app = app();
