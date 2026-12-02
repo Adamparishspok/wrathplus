@@ -92,6 +92,12 @@ pub(super) fn publish_view_focus(
                 ViewFocus::body(wow, paced)
             }
         }
+        // A worldport before the first self pose (a login the server moves on at once, as out of
+        // an expired instance): stream the destination. The entry row still names the map we never
+        // entered, the server sends no self until the ack, and the ack waits for this residency.
+        Some(p) if p.owes_worldport_ack || p.native_worldport_ack.is_some() => {
+            ViewFocus::body(wrathplus_assets::coords::bevy_to_wow(p.pos), false)
+        }
         // No avatar: the picked character's row for the entry window, else
         // whatever the camera can see.
         _ => match entry {
