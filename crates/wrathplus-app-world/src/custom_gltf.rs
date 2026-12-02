@@ -240,6 +240,10 @@ struct Layout {
     /// Flame sockets by a prop's `flame` key or model path (`flames.rs`).
     #[serde(default)]
     flames: std::collections::HashMap<String, flames::FlameDef>,
+    /// Models that are solid by their own mesh whatever their kind (castle, walls, towers, big
+    /// rocks): `tools/prop_collide.py` writes the list, `tools/zone_vmaps.py` reads it for the server.
+    #[serde(default)]
+    solid: Vec<String>,
 }
 
 /// Materials already brightened: instances share handles, so brighten each once, not per instance.
@@ -457,6 +461,10 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
             (p.pos[0] * 7.31 + p.pos[1] * 3.17).abs() % 6.0,
         ));
         e.observe(loop_ambient_clip);
+        // Birds roost at night (butterflies keep flying: they glow-less but small).
+        if p.model.contains("bird") {
+            e.insert(RoostsAtNight);
+        }
     }
     if p.kind == "building" {
         // A walk-in glTF building: its floor, walls and roof are one trimesh, and its footprint
@@ -500,7 +508,7 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
         ))
         .observe(own_static_bodies)
         .observe(decal_floors);
-    } else if matches!(p.kind.as_str(), "rock" | "deadwood") {
+    } else if matches!(p.kind.as_str(), "rock" | "deadwood") || layout.solid.contains(&p.model) {
         // Walkable like a WoW doodad: the mover stands on any default-layer collider.
         e.insert(avian3d::prelude::ColliderConstructorHierarchy::new(
             avian3d::prelude::ColliderConstructor::TrimeshFromMesh,
@@ -634,17 +642,27 @@ fn sync_fog(
     }
 }
 
+/// A flying doodad that is hidden while it is night (birds).
+#[derive(Component)]
+struct RoostsAtNight;
+
 /// Hide props past the fog end: the terrain there is the flat fog colour (then discarded at the far
 /// clip), so a fully fogged tree on the rim would only be a flat cut-out against the sky.
 fn cull_far_props(
     lighting: Option<Res<wrathplus_world::lighting::WowLighting>>,
     camera: Query<&GlobalTransform, With<WorldCamera>>,
-    mut props: Query<(&Transform, &mut Visibility), With<PlacedProp>>,
+    mut props: Query<(&Transform, &mut Visibility, Has<RoostsAtNight>), With<PlacedProp>>,
 ) {
     let (Some(l), Ok(cam)) = (lighting, camera.single()) else {
         return;
     };
+    let night = glow::night_factor(l.celestial_dir.y) > 0.5;
     if l.fog_end <= 1.0 {
+        for (_, mut v, roost) in &mut props {
+            if roost {
+                v.set_if_neq(if night { Visibility::Hidden } else { Visibility::Inherited });
+            }
+        }
         return;
     }
     // `WOW_PROP_CULL=k` culls at k x the fog end (A/B): the terrain past the fog end still shows a
@@ -653,8 +671,8 @@ fn cull_far_props(
     let k = *K.get_or_init(|| std::env::var("WOW_PROP_CULL").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0f32).max(1.0));
     let end = l.fog_end * k;
     let (eye, end2) = (cam.translation(), end * end);
-    for (tf, mut v) in &mut props {
-        let want = if tf.translation.distance_squared(eye) > end2 {
+    for (tf, mut v, roost) in &mut props {
+        let want = if (roost && night) || tf.translation.distance_squared(eye) > end2 {
             Visibility::Hidden
         } else {
             Visibility::Inherited
