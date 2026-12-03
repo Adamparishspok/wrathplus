@@ -65,3 +65,12 @@ fn the_stock_sound_panels_cvars_drive_the_mixer() {
         );
     }
 }
+
+/// WrathPlus's own fifth bucket, which the Hollowmere settings window drives: the dialog slider.
+#[test]
+fn the_dialog_volume_cvar_drives_the_mixer() {
+    let mut app = cvar_app();
+    assert_eq!(res::<SoundConfig>(&app).dialog, 1.0);
+    assert_eq!(apply(&mut app, "Sound_DialogVolume", "0.3"), SetOutcome::Changed);
+    assert_eq!(res::<SoundConfig>(&app).dialog, 0.3);
+}

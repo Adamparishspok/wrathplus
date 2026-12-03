@@ -31,6 +31,8 @@ pub(crate) enum SoundCategory {
     Sfx,
     Music,
     Ambience,
+    /// Spoken lines: `PlaySoundFile` (voiceover) and NPC greetings, on `Sound_DialogVolume`.
+    Dialog,
 }
 
 /// One kit's depleting variation pool (`0x45bb70` pick, `0x45bd40` refill): with all-1 weights, no
@@ -541,6 +543,7 @@ pub(super) fn play_kit_ext(
         SoundCategory::Sfx => "sfx",
         SoundCategory::Music => "music",
         SoundCategory::Ambience => "ambience",
+        SoundCategory::Dialog => "dialog",
     };
     let spatial = match pos {
         Some(_) if eax_def != 0 => "3d wet",

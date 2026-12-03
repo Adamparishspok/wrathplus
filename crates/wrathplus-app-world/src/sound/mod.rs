@@ -75,6 +75,8 @@ pub struct SoundConfig {
     pub sfx: f32,
     pub music: f32,
     pub ambience: f32,
+    /// `Sound_DialogVolume` (WrathPlus's own, "1.0"): voiceover files and NPC greetings.
+    pub dialog: f32,
     /// `Sound_EnableSFX` (build 12340, default "1", `0x4d1681`), the panel's Sound Effects box.
     pub sfx_enabled: bool,
     /// `Sound_EnableMusic`/`Sound_EnableAmbience` ("1", `0x4d16ed`/`0x4d16a7`). 1.12's music
@@ -147,6 +149,7 @@ impl SoundConfig {
             kit::SoundCategory::Sfx if self.sfx_enabled => self.sfx,
             kit::SoundCategory::Music if self.music_enabled => self.music,
             kit::SoundCategory::Ambience if self.ambience_enabled => self.ambience,
+            kit::SoundCategory::Dialog if self.sfx_enabled => self.dialog,
             _ => 0.0,
         }
     }
@@ -162,6 +165,7 @@ impl Default for SoundConfig {
             sfx: 1.0,
             music: 0.4,
             ambience: 0.6,
+            dialog: 1.0,
             music_enabled: true,
             ambience_enabled: true,
             error_speech: true,

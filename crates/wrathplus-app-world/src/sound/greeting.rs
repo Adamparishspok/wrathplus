@@ -174,7 +174,7 @@ fn play_line(
         listener,
         KitRef::Id(kit_id),
         Some(pos),
-        SoundCategory::Sfx,
+        SoundCategory::Dialog,
         PlayExtras {
             variant,
             source: Some(npc),

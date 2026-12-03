@@ -179,6 +179,7 @@ impl Plugin for CustomGltfPlugin {
         app.init_resource::<CustomIndoors>();
         if std::env::var_os(PROPS_ENV).is_some() {
             app.init_resource::<wrathplus_world::weather::ForcedIndoors>();
+            app.init_resource::<GrassSettings>();
             app.add_systems(Update, (place_props, scatter::stream_scatter, cull_far_props, indoors).chain());
             app.add_systems(Update, (flames::tend_flames, flames::flicker).chain());
         }
@@ -299,6 +300,26 @@ struct Prop {
 /// A prop spawned from the layout (or by [`SpawnProp`]).
 #[derive(Component)]
 pub struct PlacedProp;
+
+/// The Settings window's ground-cover controls for layout grass: `density` is the share of tufts kept (1 = as
+/// placed), `range` the share of the 300 yd cut-off the slider tops out at (1 = none beyond the fog end). The defaults
+/// change nothing.
+#[derive(Resource, Clone, Copy, PartialEq)]
+pub struct GrassSettings {
+    pub density: f32,
+    pub range: f32,
+}
+
+impl Default for GrassSettings {
+    fn default() -> Self {
+        Self { density: 1.0, range: 1.0 }
+    }
+}
+
+/// A layout grass tuft or fern: the Settings window's ground clutter density and distance act on these. The value is a
+/// stable 0..1 hash of its place, so thinning keeps the same tufts every time.
+#[derive(Component)]
+struct GroundCover(f32);
 
 /// A placed prop's layout entry as loaded: what an editor matches it by in `layout.json`.
 #[derive(Component, Clone, Debug)]
@@ -470,6 +491,10 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
     }
     if let Some(f) = p.glow.or_else(|| glow::auto_factor(&p.model, &p.kind, p.pos)) {
         e.insert(glow::PropGlow(f.clamp(0.0, 1.0)));
+    }
+    if p.model.contains("grass") {
+        let h = (p.pos[0] * 12.9898 + p.pos[1] * 78.233).sin() * 43758.547;
+        e.insert(GroundCover(h - h.floor()));
     }
     e.observe(make_unlit);
     if (p.kind == "rimcliff" || p.model.contains("cliff") || p.model.contains("rock_ledge")) && cliff_look_on() {
@@ -674,14 +699,16 @@ struct RoostsAtNight;
 fn cull_far_props(
     lighting: Option<Res<wrathplus_world::lighting::WowLighting>>,
     camera: Query<&GlobalTransform, With<WorldCamera>>,
-    mut props: Query<(&Transform, &mut Visibility, Has<RoostsAtNight>), With<PlacedProp>>,
+    mut props: Query<(&Transform, &mut Visibility, Has<RoostsAtNight>, Option<&GroundCover>), With<PlacedProp>>,
+    grass: Option<Res<GrassSettings>>,
 ) {
+    let grass = grass.map(|g| *g).unwrap_or_default();
     let (Some(l), Ok(cam)) = (lighting, camera.single()) else {
         return;
     };
     let night = glow::night_factor(l.celestial_dir.y) > 0.5;
     if l.fog_end <= 1.0 {
-        for (_, mut v, roost) in &mut props {
+        for (_, mut v, roost, _) in &mut props {
             if roost {
                 v.set_if_neq(if night { Visibility::Hidden } else { Visibility::Inherited });
             }
@@ -694,8 +721,13 @@ fn cull_far_props(
     let k = *K.get_or_init(|| std::env::var("WOW_PROP_CULL").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0f32).max(1.0));
     let end = l.fog_end * k;
     let (eye, end2) = (cam.translation(), end * end);
-    for (tf, mut v, roost) in &mut props {
-        let want = if (roost && night) || tf.translation.distance_squared(eye) > end2 {
+    // layout grass: thinned by the density setting and cut past its distance (`range` is a share of the 300 yd the
+    // slider tops out at; at the default 1.0 nothing here changes, the fog end still rules)
+    let grass_end2 = (grass.range * 300.0).powi(2);
+    for (tf, mut v, roost, cover) in &mut props {
+        let d2 = tf.translation.distance_squared(eye);
+        let thinned = cover.is_some_and(|c| c.0 >= grass.density || (grass.range < 1.0 && d2 > grass_end2));
+        let want = if (roost && night) || d2 > end2 || thinned {
             Visibility::Hidden
         } else {
             Visibility::Inherited

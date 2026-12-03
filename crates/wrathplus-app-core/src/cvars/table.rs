@@ -143,6 +143,8 @@ pub const REGISTERED: &[Registered] = &[
     same("Sound_SFXVolume", "1.0"),
     same("Sound_MusicVolume", "0.4"),
     same("Sound_AmbienceVolume", "0.6"),
+    // WrathPlus's own fifth bucket: voiceover files and NPC greetings (`SoundCategory::Dialog`).
+    ours("Sound_DialogVolume", "1.0", "WrathPlus's own: spoken lines; 3.3.5 has no dialog slider"),
     // Enable All Sound, which pauses the whole engine; Sound Effects is its own box in 3.3.5.
     same("Sound_EnableAllSound", "1"),
     same("Sound_EnableSFX", "1"),

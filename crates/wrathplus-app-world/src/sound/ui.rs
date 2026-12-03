@@ -62,7 +62,7 @@ fn drain_ui_sounds(
                     &mut out,
                     &config,
                     path,
-                    kit::SoundCategory::Sfx,
+                    kit::SoundCategory::Dialog,
                 ) {
                     debug!("sound(ui): {req:?} — {e:#}");
                 }

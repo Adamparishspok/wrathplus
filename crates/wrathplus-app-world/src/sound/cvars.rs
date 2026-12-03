@@ -13,6 +13,7 @@ pub fn on_cvar(ev: On<crate::cvars::CvarChanged>, mut sound: ResMut<SoundConfig>
         "sound_sfxvolume" => sound.sfx = v.clamp(0.0, 1.0),
         "sound_musicvolume" => sound.music = v.clamp(0.0, 1.0),
         "sound_ambiencevolume" => sound.ambience = v.clamp(0.0, 1.0),
+        "sound_dialogvolume" => sound.dialog = v.clamp(0.0, 1.0),
         "sound_enableallsound" => sound.enabled = v != 0.0,
         "sound_enablesfx" => sound.sfx_enabled = v != 0.0,
         "sound_enablemusic" => sound.music_enabled = v != 0.0,
