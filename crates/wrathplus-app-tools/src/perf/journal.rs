@@ -44,9 +44,13 @@ pub fn on_cvar(ev: On<crate::cvars::CvarChanged>, mut journal: ResMut<FpsJournal
 impl Plugin for FpsJournalPlugin {
     fn build(&self, app: &mut App) {
         // Bevy's per-pass render diagnostics, the source of the GPU columns and of Tracy's GPU
-        // zones, registered in every build.
-        app.add_plugins(RenderDiagnosticsPlugin)
-            .init_resource::<FpsJournalSetting>()
+        // zones. Only with WOW_FPS_JOURNAL set: on Metal it allocates GPU counter sample buffers,
+        // a system-wide resource; when they run out the device goes invalid and the client panics
+        // at the next buffer creation. shortcut: the in-game fpsJournal CVar gets no GPU columns.
+        if std::env::var("WOW_FPS_JOURNAL").is_ok_and(|p| !p.is_empty()) {
+            app.add_plugins(RenderDiagnosticsPlugin);
+        }
+        app.init_resource::<FpsJournalSetting>()
             .add_observer(on_cvar)
             .insert_resource(FpsJournal {
                 env_path: std::env::var("WOW_FPS_JOURNAL")
