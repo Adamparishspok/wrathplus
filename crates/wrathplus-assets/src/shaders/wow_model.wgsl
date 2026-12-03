@@ -220,7 +220,7 @@ fn wow_normalize(v: vec3<f32>) -> vec3<f32> {
 // on both horizontal axes, no vertical bound) when `reach` (the radius) is known, else the packed
 // per-light range. A seated light falls off as `1/(0.7·d + 0.03·d²)`, diffuse only, on the
 // submitted normal (no GL_LIGHT_MODEL_TWO_SIDE). Mirrored in terrain.wgsl.
-fn point_light_sum(P: vec3<f32>, N: vec3<f32>, anchor: vec3<f32>, reach: f32) -> vec3<f32> {
+fn point_light_sum(P: vec3<f32>, N: vec3<f32>, anchor: vec3<f32>, reach: f32, nearest3: bool) -> vec3<f32> {
     // Bevy x/z are WoW −y/−x; the cell partition is symmetric under the flip.
     let lo = floor((anchor.xz - vec2<f32>(reach)) * 0.05 - 0.5);
     let hi = floor((anchor.xz + vec2<f32>(reach)) * 0.05 + 0.5);
@@ -252,7 +252,11 @@ fn point_light_sum(P: vec3<f32>, N: vec3<f32>, anchor: vec3<f32>, reach: f32) ->
         n = min(n + 1u, 4u);
     }
     var sum = vec3<f32>(0.0);
-    for (var s = n - min(n, 3u); s < n; s = s + 1u) {
+    // Units (players, NPCs) seat the three nearest of the four candidates, not the reference's three farthest: that quirk
+    // dropped the nearest light, so a figure standing at a campfire in a lit village took no light from it.
+    let first = select(n - min(n, 3u), 0u, nearest3);
+    let last = select(n, min(n, 3u), nearest3);
+    for (var s = first; s < last; s = s + 1u) {
         let pos_range = wow_light.points[2u * sel[s]];
         let to_light = pos_range.xyz - P;
         let d = length(to_light);
@@ -514,7 +518,7 @@ fn vertex(vertex: WowVertex) -> WowVsOut {
             );
             reach = m.light_sphere.w * scale;
         }
-        out.point_lit = point_light_sum(out.world_position.xyz, out.world_normal, anchor, reach);
+        out.point_lit = point_light_sum(out.world_position.xyz, out.world_normal, anchor, reach, (mesh_functions::get_tag(vertex.instance_index) & 0x4000u) != 0u);
     }
     out.unified_light = vec3<f32>(0.0);
     if (m.wmo_unified.w > 0.5) {
@@ -838,6 +842,10 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
             vec3<f32>(1.0),
         );
         lit_ent = mix(lit_doodad, hard, clamp(f, 0.0, 1.0));
+    }
+    // A faint moon-blue floor on units, so a figure reads as a silhouette on the darkest night; far below any day value.
+    if (is_entity) {
+        lit_ent = max(lit_ent, vec3<f32>(0.030, 0.038, 0.060));
     }
     let lit_exterior = select(lit_nl, lit_ent, use_doodad_shade);
     // WMO interior groups (`groupFlags & 0x48 == 0`) by batch class (`tint.w`): INT (1) is unlit

@@ -63,7 +63,7 @@ pub use glue_booth::{
     GLUE_SLOT,
 };
 mod glue_figures;
-pub use glue_figures::GlueFigure;
+pub use glue_figures::{GlueFigure, GlueFiguresWorldLit};
 pub(crate) use glue_figures::{GlueFigureBake, GlueFigureStood};
 mod glue_stage;
 pub use glue_stage::{glue_stage, stage_from_path};
@@ -776,6 +776,7 @@ impl Plugin for PortraitPlugin {
             .init_resource::<BoothPanes>()
             .init_resource::<GxAspect>()
             .init_resource::<BoothLight>()
+            .init_resource::<glue_figures::GlueFiguresWorldLit>()
             .add_systems(Startup, setup_booths)
             // The variant-cache reaper: booth twins die with their world source material.
             .add_systems(Update, (light::reap_dead_variants, feed_gx_aspect))

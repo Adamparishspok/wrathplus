@@ -17,6 +17,12 @@ use super::{
     PreviewRider, SelectLook,
 };
 
+/// Set by a caller whose scene is the live world (the lab camp standing in the zone): its figures keep the world's own
+/// materials, so they take the live time of day, weather and the world's point lights (a campfire, lanterns), instead of
+/// the booth pane's frozen light.
+#[derive(Resource, Default, Clone, Copy)]
+pub struct GlueFiguresWorldLit(pub bool);
+
 /// One roster row to stand in the caller's scene. Its [`RenderLayers`], if any, go on every part.
 /// shortcut: built once per entity, so a changed look needs a fresh entity; fine while the only
 /// caller respawns its rows when the roster changes.
@@ -45,6 +51,7 @@ pub(super) fn stand_glue_figures(
     figures: Query<(Entity, &GlueFigureBake, Option<&RenderLayers>)>,
     mut booth_light: ResMut<BoothLight>,
     mut materials: ResMut<Assets<WowModelMaterial>>,
+    world_lit: Option<Res<GlueFiguresWorldLit>>,
     creatures: Option<Res<Creatures>>,
     anim_data: Option<Res<crate::creature_anim::AnimData>>,
     mut palettes: ResMut<wrathplus_world::rig_palette::RigPalettes>,
@@ -56,8 +63,14 @@ pub(super) fn stand_glue_figures(
         let Some(rig) = creatures.display_rig(bake.display_id) else {
             continue;
         };
-        let mut relight =
-            |m: &Handle<WowModelMaterial>| booth_light.pane.variant(m, &mut materials);
+        let world_lit = world_lit.as_ref().is_some_and(|w| w.0);
+        let mut relight = |m: &Handle<WowModelMaterial>| {
+            if world_lit {
+                m.clone()
+            } else {
+                booth_light.pane.variant(m, &mut materials)
+            }
+        };
         let parts: Vec<BoothPart> = bake
             .parts
             .iter()
