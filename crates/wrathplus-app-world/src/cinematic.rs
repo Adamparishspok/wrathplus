@@ -437,6 +437,7 @@ fn drive(
     screen: Option<Res<LoadingScreen>>,
     mut camera: Query<&mut Transform, With<WorldCamera>>,
     mut frame_ms: Local<Vec<(f32, f32)>>,
+    mut base: Local<(bool, Vec<f32>)>,
 ) {
     // `WOW_CINE_PROFILE=1`: frame-time percentiles over the whole cinematic, logged when it ends.
     if cine.playing.is_some() && std::env::var_os("WOW_CINE_PROFILE").is_some() {
@@ -445,7 +446,23 @@ fn drive(
         }
         let at_ms = cine.playing.as_ref().map_or(0.0, |p| p.elapsed.as_secs_f32() * 1000.0);
         frame_ms.push((at_ms, time.delta_secs() * 1000.0));
+    } else if frame_ms.is_empty() && base.0 {
+        // `WOW_CINE_PROFILE` also records 40 s of standing in the world after the cinematic, the same
+        // frame-time stats with no cinematic running, to tell what the cinematic itself costs.
+        base.1.push(time.delta_secs() * 1000.0);
+        if base.1.iter().sum::<f32>() >= 40_000.0 {
+            let mut v = std::mem::take(&mut base.1);
+            base.0 = false;
+            v.sort_by(|a, b| a.total_cmp(b));
+            let at = |q: f32| v[((v.len() - 1) as f32 * q) as usize];
+            info!(
+                "cinematic profile (standing after): {} frames, frame ms p50 {:.1} p95 {:.1} p99 {:.1} max {:.1}, >33 ms: {}, >50 ms: {}",
+                v.len(), at(0.5), at(0.95), at(0.99), v[v.len() - 1],
+                v.iter().filter(|m| **m > 33.4).count(), v.iter().filter(|m| **m > 50.0).count()
+            );
+        }
     } else if !frame_ms.is_empty() {
+        base.0 = true;
         let raw = std::mem::take(&mut *frame_ms);
         // `WOW_CINE_PROFILE=<path>` also writes the per-frame CSV (cinematic ms, frame ms).
         if let Some(path) = std::env::var("WOW_CINE_PROFILE").ok().filter(|p| p != "1") {
