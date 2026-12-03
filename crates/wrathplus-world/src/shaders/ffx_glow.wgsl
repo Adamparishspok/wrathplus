@@ -111,7 +111,15 @@ fn combine_body(uv: vec2<f32>, frag_coord: vec2<f32>) -> vec4<f32> {
     // The haze fades toward the blur before the glow add; z is the larger of the drunk fraction
     // and 84/255 while submerged.
     let hazed = mix(sg, min(bg, vec3<f32>(1.0)), ffx.lane.z);
-    let outg = min(hazed + ffx.lane.x * bg * bg, vec3<f32>(1.0));
+    // The zone glow adds w*bg^2: on a big bright area (sky, clouds, pale horizon) that clipped it to 255, so it is damped
+    // where the BLUR is bright (small lights such as windows and lanterns blur dark and keep it) and a hue-preserving
+    // shoulder holds wide highlights near 0.8.
+    let wide = smoothstep(0.5, 0.85, max(bg.r, max(bg.g, bg.b)));
+    var sum = hazed + ffx.lane.x * bg * bg * (1.0 - 0.85 * wide);
+    let m = max(sum.r, max(sum.g, sum.b));
+    let mo = select(m, 0.62 + (m - 0.62) * 0.5, m > 0.62);
+    sum = mix(sum, sum * (mo / max(m, 0.0001)), wide);
+    let outg = min(sum, vec3<f32>(1.0));
     return combine_out(graded(outg), scene.a, frag_coord);
 }
 

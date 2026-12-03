@@ -18,6 +18,14 @@ struct CloudWeather {
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> cw: CloudWeather;
 
+// Hue-preserving highlight shoulder on the brightest channel (the day sky and cloud tops clipped to 255: no cloud
+// detail, cyan horizon). Dark values pass through, so night and dusk are untouched.
+fn sky_shoulder(c: vec3<f32>) -> vec3<f32> {
+    let m = max(c.r, max(c.g, c.b));
+    let mo = select(m, 0.62 + (m - 0.62) * 0.45, m > 0.62);
+    return c * (mo / max(m, 0.0001));
+}
+
 fn hash2(p: vec2<i32>) -> f32 {
     var h = u32(p.x) * 374761393u + u32(p.y) * 668265263u;
     h = (h ^ (h >> 13u)) * 1274126177u;
@@ -133,5 +141,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         a = body * a_rim * horizon * mix(0.72 + 0.28 * thick, 1.0, cover);
         a = mix(a, a_rim * horizon, heavy);
     }
-    return vec4<f32>(col * a, a);
+    return vec4<f32>(sky_shoulder(col) * a, a);
 }

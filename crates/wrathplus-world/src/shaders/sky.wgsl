@@ -151,6 +151,14 @@ fn soft_clouds(dir: vec3<f32>, light: vec3<f32>, light_col: vec3<f32>, ambient: 
     return vec4<f32>(body + rim, dens * 0.9 * fade);
 }
 
+// Hue-preserving highlight shoulder on the brightest channel (the day sky and cloud tops clipped to 255: no cloud
+// detail, cyan horizon). Dark values pass through, so night and dusk are untouched.
+fn sky_shoulder(c: vec3<f32>) -> vec3<f32> {
+    let m = max(c.r, max(c.g, c.b));
+    let mo = select(m, 0.62 + (m - 0.62) * 0.45, m > 0.62);
+    return c * (mo / max(m, 0.0001));
+}
+
 fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     let up = dir.y;
     let h = max(up, 0.0);
@@ -282,7 +290,7 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
 
     // Lightning: the whole sky lights cold.
     col = mix(col, vec3<f32>(0.80, 0.85, 1.0), sky.weather.z * 0.55);
-    return col;
+    return sky_shoulder(col);
 }
 
 @fragment

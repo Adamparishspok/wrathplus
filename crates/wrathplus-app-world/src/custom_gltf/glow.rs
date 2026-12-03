@@ -34,7 +34,7 @@ const LANTERN_RANGE: f32 = 5.0;
 const HALO_FAR: f32 = 300.0;
 /// Visible-sun elevation (degrees) where the glow is full / gone.
 const FULL_AT: f32 = 5.0;
-const GONE_AT: f32 = 34.0; // smoothstep: ~0.7 at 15 deg (painting's lit windows at sunset)
+const GONE_AT: f32 = 42.0; // smoothstep: ~0.7 at 15 deg (painting's lit windows at sunset)
 
 #[derive(Resource, Clone, Copy, Debug)]
 pub(crate) struct GlowParams {
@@ -49,8 +49,8 @@ impl GlowParams {
         let f = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
         Self {
             enabled: std::env::var("WOW_WINDOW_GLOW").as_deref() != Ok("0"),
-            strength: f("WOW_WINDOW_GLOW_STRENGTH", 0.7),
-            day_floor: f("WOW_WINDOW_GLOW_DAY", 0.06).clamp(0.0, 1.0),
+            strength: f("WOW_WINDOW_GLOW_STRENGTH", 1.5),
+            day_floor: f("WOW_WINDOW_GLOW_DAY", 0.15).clamp(0.0, 1.0),
             light: f("WOW_WINDOW_GLOW_LIGHT", 15_000.0).max(0.0),
         }
     }
