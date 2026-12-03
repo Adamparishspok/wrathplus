@@ -135,6 +135,25 @@ fn apply_scroll(uv: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(uv.x, uv.y + w.anim.z * fract(anim_time() / 10.0));
 }
 
+// Classic valley haze (lab `ClassicHaze`, rows 5.z in (0, 0.5] and 19.zw = base height, falloff): optical depth of an
+// exponential height density integrated along the eye ray, so low ground and water hold haze and ridges clear it.
+// Off (z == 0) and under Plus (z > 0.5) it returns 1, so no other path changes.
+fn classic_haze(world_pos: vec3<f32>) -> f32 {
+    let k = wow_light.fog_params.z;
+    if (k <= 0.0 || k > 0.5) { return 1.0; }
+    let f = max(wow_light.wmo_fog_params.w, 0.0001);
+    let base = wow_light.wmo_fog_params.z;
+    let eye = view.world_position.xyz;
+    let d = length(world_pos - eye);
+    let y0 = eye.y - base;
+    let y1 = world_pos.y - base;
+    let a = exp(clamp(-f * y0, -4.0, 0.7));
+    let b = exp(clamp(-f * y1, -4.0, 0.7));
+    var mean_density = 0.5 * (a + b);
+    if (abs(f * (y1 - y0)) > 0.02) { mean_density = (a - b) / (f * (y1 - y0)); }
+    return exp(-d * k * 0.04 * mean_density);
+}
+
 // Planar eye-Z GL_LINEAR fog in gamma space, as terrain.wgsl; GL_FOG defaults on (`0x593bf0`) and
 // no liquid pass turns it off. Block 1 (`+0x70/74/78`) is the scene fog (`0x66ff20`); block 2
 // (`+0x80/84/88`) is the interior haze, eased toward the MFOG or zone target over about 4 s
@@ -164,6 +183,7 @@ fn apply_fog(rgb: vec3<f32>, world_pos: vec3<f32>, room_fog: u32) -> vec3<f32> {
             let optical_depth = max(distance - fog_span.x, 0.0) * 3.0 / denom * density;
             factor = exp(-optical_depth);
         }
+    factor *= classic_haze(world_pos);
     return mix(fog_color.xyz, rgb, factor);
 }
 

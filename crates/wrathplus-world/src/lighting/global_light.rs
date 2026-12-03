@@ -220,6 +220,7 @@ pub(super) fn per_frame_blob_bytes() -> u64 {
 fn build_light_data(
     light: Res<WowLighting>,
     modern: Option<Res<crate::modern_lighting::ModernLighting>>,
+    haze: Option<Res<crate::modern_lighting::ClassicHaze>>,
     painted: Option<Res<crate::sky::PaintedSky>>,
     debug: Res<DebugState>,
     view: Res<ViewDistance>,
@@ -271,6 +272,11 @@ fn build_light_data(
         rows,
         modern.as_deref().copied().unwrap_or_default(),
         cam_pos.y,
+    );
+    crate::modern_lighting::pack_haze(
+        rows,
+        modern.as_deref().copied().unwrap_or_default(),
+        haze.as_deref().copied().unwrap_or_default(),
     );
     // Row 20 `.z`: the painted sky ([`crate::sky::PaintedSky`]), which `wdl.wgsl` reads to shade the
     // far band as hazy relief instead of the flat fog slab. Off, the lane stays 0.

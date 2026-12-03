@@ -17,6 +17,15 @@ pub struct ModernLighting {
     pub linear_hdr: bool,
 }
 
+/// Classic valley haze: height fog on top of the WoW linear fog. `strength` 0 is off (byte-identical rows), up to 0.5;
+/// density is `strength * 0.04` per yd at `base_y` and falls by e per `1 / falloff` yd above it.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, ExtractResource)]
+pub struct ClassicHaze {
+    pub strength: f32,
+    pub base_y: f32,
+    pub falloff: f32,
+}
+
 impl ModernLighting {
     pub fn post_process(self) -> bool {
         self.bloom || self.tone_mapping || self.colour_grading || self.linear_hdr
@@ -26,6 +35,14 @@ impl ModernLighting {
 /// Occupies only previously zero spare lanes. Classic is a byte-identical no-op.
 /// Also packs the shadow opt-in into row 12.w; all disabled lanes stay untouched.
 /// Height is relative to the eye, avoiding a sea-level assumption on elevated continents.
+pub(crate) fn pack_haze(rows: &mut [[f32; 4]; 21], policy: ModernLighting, haze: ClassicHaze) {
+    if !policy.fog && haze.strength > 0.0 {
+        rows[5][2] = haze.strength.min(0.5);
+        rows[19][2] = haze.base_y;
+        rows[19][3] = haze.falloff;
+    }
+}
+
 pub(crate) fn pack_fog(rows: &mut [[f32; 4]; 21], policy: ModernLighting, eye_y: f32) {
     if policy.shadows {
         rows[12][3] = 1.0;
