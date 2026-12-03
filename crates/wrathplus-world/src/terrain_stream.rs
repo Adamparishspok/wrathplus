@@ -83,6 +83,9 @@ pub struct TerrainStreamer {
     settled: bool,
     /// The off-grid focus tile last warned about, so the warning fires once per tile.
     off_grid_reported: Option<(i32, i32)>,
+    /// Extra view points (wow x, y) whose windows stay wanted and resident beside the focus's: a
+    /// cinematic's whole flight path, prefetched under black so no tile streams mid-shot.
+    prefetch: Vec<[f32; 2]>,
 }
 
 /// The map-global WMO's placement id: a WMO-only map has no ADT uniqueIds to collide with, and
@@ -90,6 +93,12 @@ pub struct TerrainStreamer {
 const GLOBAL_WMO_UID: u32 = u32::MAX;
 
 impl TerrainStreamer {
+    /// Want (and keep) the windows around these wow `[x, y]` points as well as the focus's; empty
+    /// clears. The loading progress counts them, so [`WorldLoadProgress::is_ready`] covers them.
+    pub fn set_prefetch(&mut self, points: Vec<[f32; 2]>) {
+        self.prefetch = points;
+    }
+
     /// `(spawned, requested)` tiles for the debug panel: furnished, and all in the window.
     pub fn residency(&self) -> (usize, usize) {
         let spawned = self.tiles.values().filter(|t| t.furnished).count();
@@ -578,6 +587,7 @@ fn stream_terrain(
     // Skip an unchanged frame only in a paced, complete, presentable world, since the tail it
     // bypasses releases a load; even then the undrawn count stays fresh, so a rebake un-skips it.
     if same_window
+        && state.prefetch.is_empty()
         && state.settled
         && focus.paced
         && state.was_paced == focus.paced
@@ -606,6 +616,16 @@ fn stream_terrain(
     // Every tile the outer window touches on the 64×64 grid, less those the WDT's `MAIN` bit 0
     // says do not exist, as the reference tests (`0x69863c`).
     let mut desired = window.wanted_tiles();
+    let prefetch_windows: Vec<StreamWindow> = state
+        .prefetch
+        .iter()
+        .map(|p| StreamWindow::at(view.farclip, p[0], p[1]))
+        .collect();
+    for w in &prefetch_windows {
+        desired.extend(w.wanted_tiles());
+    }
+    desired.sort_unstable();
+    desired.dedup();
     if let Some(w) = wdt_index {
         desired.retain(|&(tx, ty)| w.has_tile(tx as u32, ty as u32));
     }
@@ -643,7 +663,7 @@ fn stream_terrain(
             .tiles
             .keys()
             .copied()
-            .filter(|&tile| !window.keeps(tile))
+            .filter(|&tile| !window.keeps(tile) && !prefetch_windows.iter().any(|w| w.keeps(tile)))
             .collect()
     };
     let stale_empty = stale.is_empty();

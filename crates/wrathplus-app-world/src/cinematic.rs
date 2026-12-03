@@ -47,6 +47,8 @@ pub(crate) struct Cinematics(pub(crate) CinematicCatalog);
 pub struct Cinematic {
     /// The reference's single-slot latch (`0xc4d75c`): a sequence the world was not ready to show.
     pending: Option<u32>,
+    /// The flight path is wanted resident ([`TerrainStreamer::set_prefetch`]); frames waited since.
+    prefetch_frames: Option<u32>,
     playing: Option<Playing>,
     /// Seconds of black left while the world comes back after the end. The reference's
     /// EndCinematic (`0x48f080`) blocks on a terrain load at full black and raises no loading cover
@@ -108,6 +110,7 @@ impl Cinematic {
     pub fn playing_for_test() -> Self {
         Self {
             pending: None,
+            prefetch_frames: None,
             playing: Some(Playing {
                 run: 0,
                 sequence_id: 0,
@@ -152,7 +155,7 @@ impl Plugin for CinematicPlugin {
                 Update,
                 // One chain in one frame, after the net drain and after `control` seats the
                 // camera: no follow-camera frame shows, and this pose is the last word on it.
-                (take_trigger, start_pending, drive)
+                (take_trigger, start_pending, drive, release_prefetch)
                     .chain()
                     .in_set(WorldStage::Input)
                     .after(PlayerControlSet),
@@ -325,6 +328,19 @@ fn relinquish(cine: &mut Cinematic, net: Option<&NetCommands>, why: &str) {
     }
 }
 
+/// Drop the flight-path prefetch once the cinematic is over (finished, skipped or abandoned).
+fn release_prefetch(
+    mut cine: ResMut<Cinematic>,
+    streamer: Option<ResMut<wrathplus_world::terrain_stream::TerrainStreamer>>,
+) {
+    if cine.prefetch_frames.is_some() && cine.pending.is_none() && !cine.is_playing() {
+        cine.prefetch_frames = None;
+        if let Some(mut s) = streamer {
+            s.set_prefetch(Vec::new());
+        }
+    }
+}
+
 /// Start a latched cinematic once the world is actually up.
 fn start_pending(
     mut cine: ResMut<Cinematic>,
@@ -336,6 +352,7 @@ fn start_pending(
     mut fade: ResMut<crate::screen_fade::ScreenFade>,
     progress: Option<Res<wrathplus_world::terrain_stream::WorldLoadProgress>>,
     hold: Res<CinematicHold>,
+    mut streamer: Option<ResMut<wrathplus_world::terrain_stream::TerrainStreamer>>,
 ) {
     let Some(id) = cine.pending else { return };
     if hold.0 && std::env::var_os("WOW_CINE_NOGATE").is_none() {
@@ -358,6 +375,40 @@ fn start_pending(
     let (Some(catalog), Some(assets)) = (catalog, assets) else {
         return;
     };
+    // Prefetch the whole flight: want (and keep) the windows around every point the camera passes or
+    // looks at, so tiles and their models are resident before the first frame and none streams
+    // mid-shot. The loading progress counts them; a few frames let it see the new total first.
+    if let Some(streamer) = streamer.as_deref_mut() {
+        match cine.prefetch_frames {
+            None => {
+                let mut pts = Vec::new();
+                for row in catalog.0.shots(id) {
+                    if let Ok(path) = CinematicPath::load(&mut assets.chain.lock_recover(), row) {
+                        let mut ms = 0;
+                        while ms <= path.duration_ms {
+                            let v = path.sample(ms);
+                            pts.push([v.eye[0], v.eye[1]]);
+                            pts.push([v.target[0], v.target[1]]);
+                            ms += 2000;
+                        }
+                    }
+                }
+                info!("cinematic: prefetching the flight path ({} view points)", pts.len());
+                streamer.set_prefetch(pts);
+                cine.prefetch_frames = Some(0);
+                return;
+            }
+            Some(n) if n < 3 => {
+                cine.prefetch_frames = Some(n + 1);
+                return;
+            }
+            Some(_) => {
+                if !progress.as_deref().is_some_and(|p| p.is_ready() && p.presentable()) {
+                    return;
+                }
+            }
+        }
+    }
     // The shot is armed as the fade-out's completion (`0x48edc5` arms `0x4c0d10(0x48edd0, 0,
     // 0.25)`), so all below runs at full black. Gated after every can't-play return, so a failed
     // start never darkens the screen.
