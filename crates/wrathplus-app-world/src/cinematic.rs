@@ -133,11 +133,17 @@ struct Takeover {
     cursor: bool,
 }
 
+/// A game layer's own loading cover (mmo-bevy-lab's loading overlay outlives the engine's by its calm
+/// hold) raises this while it is on screen, so the intro waits for the player to actually see the world.
+#[derive(Resource, Default)]
+pub struct CinematicHold(pub bool);
+
 pub struct CinematicPlugin;
 
 impl Plugin for CinematicPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Cinematic>()
+            .init_resource::<CinematicHold>()
             .add_systems(
                 Startup,
                 (load_catalog.after(AssetSet::Open), spawn_letterbox),
@@ -328,11 +334,25 @@ fn start_pending(
     net: Option<Res<NetCommands>>,
     state: Res<State<ClientState>>,
     mut fade: ResMut<crate::screen_fade::ScreenFade>,
+    progress: Option<Res<wrathplus_world::terrain_stream::WorldLoadProgress>>,
+    hold: Res<CinematicHold>,
 ) {
     let Some(id) = cine.pending else { return };
+    if hold.0 && std::env::var_os("WOW_CINE_NOGATE").is_none() {
+        return;
+    }
     // The world-load gate: in the world, where `CinematicFrame` (the only ESC route) exists, and
     // not under the loading cover, which would hide the opening seconds.
     if *state.get() != ClientState::InWorld || screen.is_some_and(|s| s.covering()) {
+        return;
+    }
+    // The intro waits for the world itself, not just the cover: every wanted terrain unit resident and
+    // no collider/merge backlog (the same terms the loading cover and the settle release key on), so
+    // the voice-over and the camera both begin on the first frame the player could see the world.
+    // `WOW_CINE_NOGATE=1` restores the old cover-only gate for before/after measurements.
+    if std::env::var_os("WOW_CINE_NOGATE").is_none()
+        && !progress.as_deref().is_some_and(|p| p.is_ready() && p.presentable())
+    {
         return;
     }
     let (Some(catalog), Some(assets)) = (catalog, assets) else {
@@ -416,7 +436,31 @@ fn drive(
     progress: Option<Res<wrathplus_world::terrain_stream::WorldLoadProgress>>,
     screen: Option<Res<LoadingScreen>>,
     mut camera: Query<&mut Transform, With<WorldCamera>>,
+    mut frame_ms: Local<Vec<(f32, f32)>>,
 ) {
+    // `WOW_CINE_PROFILE=1`: frame-time percentiles over the whole cinematic, logged when it ends.
+    if cine.playing.is_some() && std::env::var_os("WOW_CINE_PROFILE").is_some() {
+        if frame_ms.capacity() == 0 {
+            frame_ms.reserve(16_384);
+        }
+        let at_ms = cine.playing.as_ref().map_or(0.0, |p| p.elapsed.as_secs_f32() * 1000.0);
+        frame_ms.push((at_ms, time.delta_secs() * 1000.0));
+    } else if !frame_ms.is_empty() {
+        let raw = std::mem::take(&mut *frame_ms);
+        // `WOW_CINE_PROFILE=<path>` also writes the per-frame CSV (cinematic ms, frame ms).
+        if let Some(path) = std::env::var("WOW_CINE_PROFILE").ok().filter(|p| p != "1") {
+            let csv: String = raw.iter().map(|(t, d)| format!("{t:.0},{d:.2}\n")).collect();
+            let _ = std::fs::write(path, format!("cine_ms,frame_ms\n{csv}"));
+        }
+        let mut v: Vec<f32> = raw.iter().map(|r| r.1).collect();
+        v.sort_by(|a, b| a.total_cmp(b));
+        let at = |q: f32| v[((v.len() - 1) as f32 * q) as usize];
+        info!(
+            "cinematic profile: {} frames, frame ms p50 {:.1} p95 {:.1} p99 {:.1} max {:.1}, >33 ms: {}, >50 ms: {}",
+            v.len(), at(0.5), at(0.95), at(0.99), v[v.len() - 1],
+            v.iter().filter(|m| **m > 33.4).count(), v.iter().filter(|m| **m > 50.0).count()
+        );
+    }
     // --- The end boundary's tail: hold the black while the world comes back around the body.
     // Both terms, as each covers the other's one-frame race; either false keeps the black.
     if let Some(left) = cine.settling {

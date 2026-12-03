@@ -425,6 +425,12 @@ pub(super) fn play_kit_ext(
     if config.world_hold {
         return Ok(false);
     }
+    // A cinematic plays only its own narration and bed: no NPC voices, barks, combat or UI sounds
+    // (`music_suppressed` is the cinematic's flag, fed by `feed_music_suppression`). They are dropped,
+    // not queued; quest text is UI and stays.
+    if config.music_suppressed {
+        return Ok(false);
+    }
     let kit = match kit_ref {
         KitRef::Id(id) => kits.catalog.get(id),
         KitRef::Name(name) => kits.catalog.by_name(name),
@@ -720,7 +726,7 @@ pub(crate) fn play_file(
     category: SoundCategory,
 ) -> Result<()> {
     // The loading-screen hold, as in [`play_kit_ext`].
-    if config.world_hold {
+    if config.world_hold || config.music_suppressed {
         return Ok(());
     }
     let data = kits.sfx(assets, path)?;
