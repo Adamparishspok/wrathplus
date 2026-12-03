@@ -3,6 +3,8 @@
 //! answered by the pending pick (reconnect), `WOW_CHAR`, or a choice on the screen, which opens on
 //! the character last entered as (`lastCharacterIndex`).
 
+mod addon_list;
+pub use addon_list::{AddonList, AddonRow};
 mod addons;
 mod dialog;
 pub(crate) mod glue_rows;
