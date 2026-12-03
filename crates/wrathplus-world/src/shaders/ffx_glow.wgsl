@@ -120,6 +120,13 @@ fn combine_body(uv: vec2<f32>, frag_coord: vec2<f32>) -> vec4<f32> {
 fn graded(c: vec3<f32>) -> vec3<f32> {
     let g = ffx.grade;
     var o = c * g.x;
+    // Day look (the lab sets brightness below 1 by day; identity leaves all of this off): a highlight shoulder so the
+    // sky stops clipping, cyan taken out of the sky and water, and a small shadow lift (fill).
+    let a = clamp((1.0 - g.x) * 10.0, 0.0, 1.0);
+    o = o - a * 0.7 * max(o - vec3<f32>(0.6), vec3<f32>(0.0));
+    let lc = dot(o, vec3<f32>(0.299, 0.587, 0.114));
+    o = mix(o, vec3<f32>(lc), a * min(1.0 * clamp(min(o.g, o.b) - o.r, 0.0, 1.0), 0.22));
+    o = o + a * 0.03 * (vec3<f32>(1.0) - o) * (vec3<f32>(1.0) - o);
     let l = dot(o, vec3<f32>(0.299, 0.587, 0.114));
     o = mix(vec3<f32>(l), o, g.y);
     o = o * vec3<f32>(1.0 + g.z, 1.0, 1.0 - g.z);
