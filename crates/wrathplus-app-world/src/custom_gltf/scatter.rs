@@ -28,6 +28,7 @@ use super::{spawn_prop, LoadedLayout, Prop, PROPS_ENV};
 const TILE: f32 = 533.333_3;
 const OFF: f32 = 32.0 * TILE;
 const CELL: f32 = TILE / 8.0;
+const GRASS_CELL: f32 = TILE / 32.0;
 /// Props spawned per frame at most: crossing into new ground spreads the scene spawns over a few frames.
 const SPAWN_BUDGET: usize = 1500;
 
@@ -69,9 +70,11 @@ struct ModelDef {
 }
 
 struct Group {
-    /// Cell box in WoW x, y: min corner (the box is CELL square).
+    /// Cell box in WoW x, y: min corner (the box is `size` square).
     lo: Vec2,
+    size: f32,
     range: f32,
+    grass: bool,
     rows: Vec<(u16, [f32; 5])>,
     live: Vec<Entity>,
 }
@@ -177,24 +180,45 @@ fn load(dir: &PathBuf, (tx, ty): (i32, i32)) -> Option<Tile> {
         }
         expand_grass((tx, ty), g, &grs, &mut f.models, &mut f.p);
     }
-    let mut by: HashMap<(i32, i32, u32), Group> = HashMap::new();
-    for row in &f.p {
-        let mi = row[0] as usize;
-        let Some(md) = f.models.get(mi) else { continue };
-        let (cx, cy) = (((OFF - row[1]) / CELL).floor(), ((OFF - row[2]) / CELL).floor());
-        let g = by.entry((cx as i32, cy as i32, md.r as u32)).or_insert_with(|| Group {
-            lo: Vec2::new(OFF - (cx + 1.0) * CELL, OFF - (cy + 1.0) * CELL),
-            range: md.r,
+    // Grass is the entity hog (tens of thousands of tufts in view), so it streams on a finer cell grid and fades by
+    // distance: every tuft stands to a hashed share of its range (full cover close, thinning outward), and jittered
+    // twins of each stand only close up, so the foreground reads dense for fewer entities than one flat band.
+    let flat = std::env::var_os("WOW_GRASS_FLAT").is_some(); // A/B: the old one-band grass on the coarse cell grid
+    let mut by: HashMap<(i32, i32, u32, bool), Group> = HashMap::new();
+    let mut put = |row: &[f32; 6], md: &ModelDef, range: f32| {
+        let grass = md.k == "grass";
+        let cell = if grass && !flat { GRASS_CELL } else { CELL };
+        let (cx, cy) = (((OFF - row[1]) / cell).floor(), ((OFF - row[2]) / cell).floor());
+        let g = by.entry((cx as i32, cy as i32, range as u32, grass)).or_insert_with(|| Group {
+            lo: Vec2::new(OFF - (cx + 1.0) * cell, OFF - (cy + 1.0) * cell),
+            size: cell,
+            range,
+            grass,
             rows: Vec::new(),
             live: Vec::new(),
         });
-        g.rows.push((mi as u16, [row[1], row[2], row[3], row[4], row[5]]));
+        g.rows.push((row[0] as u16, [row[1], row[2], row[3], row[4], row[5]]));
+    };
+    for row in &f.p {
+        let Some(md) = f.models.get(row[0] as usize) else { continue };
+        if md.k != "grass" || flat {
+            put(row, md, md.r);
+            continue;
+        }
+        let h = (mix(row[1].to_bits() as u64 ^ (row[2].to_bits() as u64) << 32) >> 40) as f32 / (1u64 << 24) as f32;
+        // a quarter each stand to 2x, 1.4x, 1x and 0.65x of the file's range: sparse far cover, full near
+        put(row, md, md.r * if h < 0.25 { 2.0 } else if h < 0.5 { 1.4 } else if h < 0.75 { 1.0 } else { 0.65 });
+        // jittered twins for the foreground: one out to half the range, a second to a third
+        for (k, f) in [(1.0_f32, 0.5_f32), (2.0, 0.3)] {
+            let twin = [row[0], row[1] + 0.35 * k, row[2] - 0.3 * k, row[3], row[4] + 1.3 * k, row[5] * 0.9];
+            put(&twin, md, md.r * f);
+        }
     }
     Some(Tile { models: f.models, groups: by.into_values().collect() })
 }
 
-fn box_dist(p: Vec2, lo: Vec2) -> f32 {
-    let d = (lo - p).max(p - (lo + Vec2::splat(CELL))).max(Vec2::ZERO);
+fn box_dist(p: Vec2, lo: Vec2, size: f32) -> f32 {
+    let d = (lo - p).max(p - (lo + Vec2::splat(size))).max(Vec2::ZERO);
     d.length()
 }
 
@@ -262,7 +286,7 @@ pub(super) fn stream_scatter(
     }
     for t in st.tiles.values_mut().flatten() {
         for g in &mut t.groups {
-            let d = box_dist(eye, g.lo);
+            let d = box_dist(eye, g.lo, g.size);
             if g.live.is_empty() && d < g.range && budget >= g.rows.len().min(SPAWN_BUDGET) {
                 budget = budget.saturating_sub(g.rows.len());
                 for (mi, r) in &g.rows {
@@ -300,8 +324,8 @@ mod tests {
         // world_scatter.py: tile tx holds wow y in (OFF - (tx+1) TILE, OFF - tx TILE]
         assert_eq!(tile_of(OFF - 10.0, OFF - 10.0), (0, 0));
         assert_eq!(tile_of(0.0 + 1.0, 0.0 - 1.0), (32, 31));
-        assert_eq!(box_dist(Vec2::new(5.0, 5.0), Vec2::ZERO), 0.0);
-        assert!((box_dist(Vec2::new(CELL + 3.0, 1.0), Vec2::ZERO) - 3.0).abs() < 1e-3);
+        assert_eq!(box_dist(Vec2::new(5.0, 5.0), Vec2::ZERO, CELL), 0.0);
+        assert!((box_dist(Vec2::new(CELL + 3.0, 1.0), Vec2::ZERO, CELL) - 3.0).abs() < 1e-3);
     }
 
     #[test]
