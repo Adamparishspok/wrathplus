@@ -550,6 +550,9 @@ pub struct CameraControl {
     /// The self-avatar's alpha from the camera-to-pivot distance, 1 in third person to 0 in first
     /// (`self_model_fade_alpha`); applied by [`apply_self_model_fade`].
     pub(super) self_fade_alpha: f32,
+    /// The realized camera-to-pivot distance (yd) after collision, from the seated eye; the
+    /// number `self_fade_alpha` is computed from. Read by the agent's `AgentCameraDistance`.
+    pub(super) realized_distance: f32,
     /// The auto-follow's state; on the rig because it is pose, not setting.
     pub(super) follow: FollowRig,
     /// The framing pivot's height channel ([`PivotGlide`]), on the camera rather than the body so
@@ -597,8 +600,13 @@ impl CameraControl {
 
     /// The self-avatar's render alpha this frame. The blob shadow multiplies it in, as the
     /// reference's shadow diffuse rides the body's model fade slot (`[model+0x180]`).
-    pub(crate) fn self_fade(&self) -> f32 {
+    pub fn self_fade(&self) -> f32 {
         self.self_fade_alpha
+    }
+
+    /// The realized camera-to-pivot distance (yd) after collision.
+    pub fn realized_distance(&self) -> f32 {
+        self.realized_distance
     }
 }
 
@@ -1269,8 +1277,9 @@ pub(super) fn seat_camera(
 
     // Fade by the realized camera-to-pivot distance from the seated eye, not the bobbed one, and
     // the live `nearclip`: the fade finishes where the near plane starts cutting.
+    rig.realized_distance = (seated - pivot).length();
     rig.self_fade_alpha = self_model_fade_alpha(
-        (seated - pivot).length(),
+        rig.realized_distance,
         dynamics.nearclip,
         SELF_FADE_WINDOW,
     );

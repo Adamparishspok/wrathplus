@@ -83,6 +83,7 @@ pub(super) fn setup_player(
         collision_distance: CAM_DIST_DEFAULT,
         // Opaque until `control` first computes the fade.
         self_fade_alpha: 1.0,
+        realized_distance: 0.0,
         ..default()
     });
 

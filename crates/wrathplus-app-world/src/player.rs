@@ -79,7 +79,8 @@ pub(crate) use camera::apply_self_model_fade;
 use controller::control;
 // The private camera and `state` items are re-imported for the modules beside this one, which
 // name them `super::X`.
-pub(crate) use camera::{head_height, CameraControl, CameraPivot};
+pub(crate) use camera::{head_height, CameraPivot};
+pub use camera::CameraControl;
 use camera::{model_pivot_height, run_look_session, FlyCam, LookButton};
 use camera_zoom::{apply_zoom_scroll, CAM_DIST_DEFAULT};
 // `/follow`: chat sends the request, `crate::target` resolves the subject into the state, and
