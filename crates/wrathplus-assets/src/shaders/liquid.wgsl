@@ -415,7 +415,8 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
         let right = normalize(cross(dl, vec3<f32>(0.0, 1.0, 0.0)));
         let q = e - dl;
         // Short soft streak: about 3 yd long either side of the mirrored light, fading with distance.
-        let sy = clamp(3.0 * cam_h / (gd * gd), 0.004, 0.03);
+        let gd0 = max(distance(cam.xz, world_pos.xz), 1.0); // `gd` is defined further down: using it here broke the whole liquid shader (no water at all)
+        let sy = clamp(3.0 * cam_h / (gd0 * gd0), 0.004, 0.03);
         let sx = clamp(1.2 / dist, 0.004, 0.03);
         let ax = dot(q, right) + slope.x * 0.012;
         let ay = q.y + slope.y * 0.01;
