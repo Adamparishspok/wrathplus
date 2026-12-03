@@ -254,7 +254,21 @@ pub(crate) struct Brightened(std::collections::HashSet<AssetId<StandardMaterial>
 #[derive(Component)]
 pub(crate) struct PropGain(f32);
 
-#[derive(serde::Deserialize)]
+/// `<layout dir>/graft.json` (written by the lab's `tools/world_gen.py`): map `from`'s layout props stand on map `to` too,
+/// shifted by (dx, dy) in WoW x, y. The Hollowmere graft: map 451's village on the continent's pad, one layout for both.
+#[derive(serde::Deserialize, Clone, Copy)]
+struct Graft {
+    to: u32,
+    dx: f32,
+    dy: f32,
+}
+
+fn read_graft() -> Option<Graft> {
+    let path = std::env::var_os(PROPS_ENV).map(std::path::PathBuf::from)?.with_file_name("graft.json");
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+#[derive(serde::Deserialize, Clone)]
 struct Prop {
     /// Empty: a bare flame socket, no scene (`flames.rs`).
     #[serde(default)]
@@ -405,11 +419,20 @@ fn place_props(
         info!("custom_gltf: left map {:?}, props removed", *placed_on);
     }
     *placed_on = Some(map.0);
-    let here: Vec<&Prop> = layout
+    let mut here: Vec<std::borrow::Cow<Prop>> = layout
         .props
         .iter()
         .filter(|p| p.map.unwrap_or(layout.map) == map.0)
+        .map(std::borrow::Cow::Borrowed)
         .collect();
+    if let Some(g) = read_graft().filter(|g| g.to == map.0) {
+        for p in layout.props.iter().filter(|p| p.map.unwrap_or(layout.map) == layout.map) {
+            let mut q = p.clone();
+            q.pos = [p.pos[0] + g.dx, p.pos[1] + g.dy, p.pos[2]];
+            q.map = Some(g.to);
+            here.push(std::borrow::Cow::Owned(q));
+        }
+    }
     if here.is_empty() {
         return;
     }

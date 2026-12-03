@@ -10,7 +10,7 @@
 //!
 //! Grass is not stored as props. The JSON's optional `"grass"` block (`{"r", "step", "sets": [[{"m","lo","hi","w"}]]}`)
 //! plus the sibling `<tx>_<ty>.grs` name the cells of a `step` yd grid that carry a clump. The .grs is zlib of `n: u32`
-//! then six columns of `n` records sorted by cell: `a: u8`, `b: u8`, `set: u8`, `z: i16` (1/16 yd, delta from the
+//! then six columns of `n` records sorted by cell: `a: u16`, `b: u16`, `set: u8`, `z: i16` (1/16 yd, delta from the
 //! previous record), `gx: i8`, `gy: i8` (uphill gradient, 1/20). Where in its cell a clump stands, and its tufts, come
 //! from a splitmix seed of tile and cell (`tools/world_scatter.py` repeats the hash to test the spot), so the same
 //! file always grows the same grass. The tile JSON itself is zlib too (`<tx>_<ty>.json.z`).
@@ -43,7 +43,14 @@ struct TileFile {
 struct GrassDef {
     r: f32,
     step: f32,
+    /// Width (yd) of the box a clump's tufts scatter in; absent: 3.2.
+    #[serde(default = "default_spread")]
+    spread: f32,
     sets: Vec<Vec<GrassModel>>,
+}
+
+fn default_spread() -> f32 {
+    3.2
 }
 
 #[derive(serde::Deserialize)]
@@ -101,7 +108,7 @@ fn next(s: &mut u64) -> f32 {
 }
 
 /// Seed of one grass cell: tile and cell index (`world_scatter.py` `_cell_seed` mirrors it).
-fn cell_seed(tile: (i32, i32), a: u8, b: u8) -> u64 {
+fn cell_seed(tile: (i32, i32), a: u16, b: u16) -> u64 {
     mix(((tile.0 as u64) << 48) ^ ((tile.1 as u64) << 32) ^ ((a as u64) << 8) ^ b as u64)
 }
 
@@ -117,23 +124,24 @@ fn expand_grass(tile: (i32, i32), g: &GrassDef, grs: &[u8], models: &mut Vec<Mod
         })
         .collect();
     let n = grs.get(..4).map_or(0, |h| u32::from_le_bytes([h[0], h[1], h[2], h[3]]) as usize);
-    if n == 0 || grs.len() != 4 + 7 * n {
+    if n == 0 || grs.len() != 4 + 9 * n {
         return;
     }
     let col = &grs[4..];
     let (x1, y1) = (OFF - tile.1 as f32 * TILE, OFF - tile.0 as f32 * TILE);
     let mut z16 = 0i32;
     for i in 0..n {
-        let (a, b, set) = (col[i], col[n + i], col[2 * n + i] as usize);
-        z16 += i16::from_le_bytes([col[3 * n + 2 * i], col[3 * n + 2 * i + 1]]) as i32;
-        let (gx, gy) = (col[5 * n + i] as i8 as f32 / 20.0, col[6 * n + i] as i8 as f32 / 20.0);
+        let (a, b) = (u16::from_le_bytes([col[2 * i], col[2 * i + 1]]), u16::from_le_bytes([col[2 * n + 2 * i], col[2 * n + 2 * i + 1]]));
+        let set = col[4 * n + i] as usize;
+        z16 += i16::from_le_bytes([col[5 * n + 2 * i], col[5 * n + 2 * i + 1]]) as i32;
+        let (gx, gy) = (col[7 * n + i] as i8 as f32 / 20.0, col[8 * n + i] as i8 as f32 / 20.0);
         let Some(items) = g.sets.get(set) else { continue };
         let mut s = cell_seed(tile, a, b);
         let (cx, cy) = (x1 - (a as f32 + next(&mut s)) * g.step, y1 - (b as f32 + next(&mut s)) * g.step);
         let z0 = z16 as f32 / 16.0;
         let total: f32 = items.iter().map(|m| m.w).sum();
-        for k in 0..3 + (next(&mut s) * 3.0) as usize {
-            let (dx, dy) = if k == 0 { (0.0, 0.0) } else { ((next(&mut s) - 0.5) * 3.2, (next(&mut s) - 0.5) * 3.2) };
+        for k in 0..2 + (next(&mut s) * 3.0) as usize {
+            let (dx, dy) = if k == 0 { (0.0, 0.0) } else { ((next(&mut s) - 0.5) * g.spread, (next(&mut s) - 0.5) * g.spread) };
             let mut t = next(&mut s) * total;
             let mi = items.iter().position(|m| { t -= m.w; t <= 0.0 }).unwrap_or(items.len() - 1);
             let m = &items[mi];
@@ -298,10 +306,12 @@ mod tests {
 
     #[test]
     fn grass_expands_the_same_every_time() {
-        let g = GrassDef { r: 55.0, step: 3.4, sets: vec![vec![GrassModel { m: "a.glb".into(), lo: 1.0, hi: 2.0, w: 1.0 }]] };
+        let g = GrassDef { r: 55.0, step: 3.4, spread: 3.2, sets: vec![vec![GrassModel { m: "a.glb".into(), lo: 1.0, hi: 2.0, w: 1.0 }]] };
         // one record: cell (2, 3), set 0, z = 10 yd, no slope
         let mut rec = 1u32.to_le_bytes().to_vec();
-        rec.extend_from_slice(&[2, 3, 0]);
+        rec.extend_from_slice(&2u16.to_le_bytes());
+        rec.extend_from_slice(&3u16.to_le_bytes());
+        rec.push(0);
         rec.extend_from_slice(&160i16.to_le_bytes());
         rec.extend_from_slice(&[0, 0]);
         let run = || {
@@ -311,7 +321,7 @@ mod tests {
         };
         let (n, a) = run();
         assert_eq!(n, 1);
-        assert!((3..=5).contains(&a.len()), "{}", a.len());
+        assert!((2..=4).contains(&a.len()), "{}", a.len());
         assert_eq!(a, run().1);
         let mut s = cell_seed((4, 5), 2, 3);
         let (x0, y0) = (OFF - 5.0 * TILE - (2.0 + next(&mut s)) * 3.4, OFF - 4.0 * TILE - (3.0 + next(&mut s)) * 3.4);
