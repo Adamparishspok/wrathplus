@@ -882,6 +882,7 @@ fn feed_world_map(
     script: Option<NonSendMut<UiScript>>,
     data: Option<Res<WorldMapUiData>>,
     player: Res<Player>,
+    cam: Query<&GlobalTransform, With<wrathplus_world::view::WorldCamera>>,
     map: Option<Res<CurrentMap>>,
     world: wrathplus_world::world_point::WorldPoint,
     self_q: Query<&ObjectStore, With<SelfPlayer>>,
@@ -1028,6 +1029,12 @@ fn feed_world_map(
         })
         .collect();
 
+    // The camera's yaw as a WoW facing: its forward vector through the same bevy -> WoW map.
+    if let Some(gt) = cam.iter().next() {
+        let o = bevy_to_wow(gt.translation());
+        let t = bevy_to_wow(gt.translation() + gt.forward().as_vec3());
+        script.set_camera_facing((t[1] - o[1]).atan2(t[0] - o[0]));
+    }
     script.set_world_map_feed(
         player_sel.zone,
         Some(player_pos),

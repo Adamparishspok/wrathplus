@@ -7,6 +7,16 @@ use super::Model;
 
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     lua.globals().set(
+        "GetCameraFacing",
+        lua.create_function(|lua, ()| {
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(model
+                .worldmap
+                .camera_facing
+                .rem_euclid(std::f32::consts::TAU))
+        })?,
+    )?;
+    lua.globals().set(
         "GetPlayerFacing",
         lua.create_function(|lua, ()| {
             let model = lua.app_data_ref::<Model>().expect("model app_data");

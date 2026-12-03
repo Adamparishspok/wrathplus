@@ -283,6 +283,8 @@ pub struct WorldMapState {
     pub members: Vec<(u64, MapPos)>,
     /// Radians, 0 north, counterclockwise-positive; `UpdateWorldMapArrowFrames` turns the arrows.
     pub player_facing: f32,
+    /// The camera's yaw in the same convention (radians, 0 = north, counter-clockwise); `GetCameraFacing()`.
+    pub camera_facing: f32,
     /// The corpse's position (`0x523e80`), `None` for none.
     pub corpse_pos: Option<MapPos>,
     /// The host's projection for the positions above; `None` answers `(0, 0)`.
@@ -564,6 +566,11 @@ impl super::UiScript {
         model.worldmap.player_facing = player_facing;
         model.worldmap.corpse_pos = corpse_pos;
         model.worldmap.members = members;
+    }
+
+    /// Pushes the camera's facing for `GetCameraFacing()`.
+    pub fn set_camera_facing(&mut self, facing: f32) {
+        self.model_mut().worldmap.camera_facing = facing;
     }
 
     /// Installs the host's projection, which the position getters call with the live selection.
