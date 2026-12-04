@@ -560,8 +560,11 @@ fn emit_minimap(
             cache.tiles.clear();
             cache.map_id = Some(map.0);
         }
+        // Our UI keeps the map at full brightness at night (playtest 2026-12-04); WOW_MM_DAYTINT=1
+        // restores the reference's day-night modulation.
         let tint = lighting
             .as_ref()
+            .filter(|_| std::env::var_os("WOW_MM_DAYTINT").is_some())
             .map(|l| minimap_day_tint(l.ambient, l.diffuse))
             .unwrap_or([1.0, 1.0, 1.0]);
         // World coords shrink as tile indices grow, so the view square's max-corner gives the low
