@@ -10,7 +10,9 @@ use std::collections::HashSet;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension};
+use wrathplus_world::lighting::WowLighting;
+use wrathplus_world::view::WorldCamera;
 
 /// Pane colour in the raw (gamma) values the lit model path multiplies: a dark sky blue, the specular colour of the metal.
 const PANE: [f32; 3] = [0.42, 0.55, 0.72];
@@ -127,5 +129,107 @@ pub(super) fn bake_glass(mut p: ResMut<GlassPending>, mut materials: ResMut<Asse
             m.metallic = 1.0;
             m.perceptual_roughness = 1.0;
         }
+    }
+}
+
+/// Cube size of the sky environment map the glass reflects (tiny: a smooth gradient).
+const ENV_SIZE: u32 = 16;
+/// Radiance units to Bevy's cd/m2 at the default exposure (one unit is about 998 lux, as the model sun).
+const ENV_UNITS: f32 = 998.0;
+
+/// The sky colour along `dir` (Bevy world, y up): the Light.dbc stops zenith to horizon (as the lake's mirror), a warm glow
+/// round the sun, and a dark horizon-tinted ground below the horizon. Raw gamma values, stored in an sRGB cube.
+fn sky_dir(sky: &[[f32; 3]; 5], sun: Vec3, dir: Vec3) -> [f32; 3] {
+    let h = dir.y.max(0.0);
+    let m = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0));
+    let hor = m(sky[4], sky[3], 0.35);
+    let mut c = m(hor, sky[2], 1.0 - (-h * 7.0).exp());
+    c = m(c, sky[0], ((h - 0.55) / 0.45).clamp(0.0, 1.0));
+    if dir.y < 0.0 {
+        c = c.map(|v| v * (0.35 + 0.65 * (1.0 + dir.y * 6.0).clamp(0.0, 1.0)));
+    }
+    let glow = dir.dot(sun).max(0.0).powf(48.0) * 0.7;
+    [0, 1, 2].map(|i| c[i] + ([1.0, 0.8, 0.5][i] - c[i]) * glow)
+}
+
+/// Face (0..6: +X -X +Y -Y +Z -Z) texel direction for u, v in -1..1.
+fn face_dir(f: usize, u: f32, v: f32) -> Vec3 {
+    match f {
+        0 => Vec3::new(1.0, -v, -u),
+        1 => Vec3::new(-1.0, -v, u),
+        2 => Vec3::new(u, 1.0, v),
+        3 => Vec3::new(u, -1.0, -v),
+        4 => Vec3::new(u, -v, 1.0),
+        _ => Vec3::new(-u, -v, -1.0),
+    }
+    .normalize()
+}
+
+fn cube(data: Vec<u8>) -> Image {
+    let mut img = Image::new(
+        Extent3d { width: ENV_SIZE, height: ENV_SIZE, depth_or_array_layers: 6 },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    img.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+    img
+}
+
+/// A sky environment map on the world camera so glass (smooth metal) mirrors the real sky by reflection vector instead of a flat
+/// ambient. Specular only: the diffuse cube is black, so matte models are untouched. `WOW_GLASS_ENV=0` turns it off (A/B).
+pub(super) fn sky_env(
+    mut commands: Commands,
+    light: Option<Res<WowLighting>>,
+    cam: Query<(Entity, Option<&bevy::light::EnvironmentMapLight>), With<WorldCamera>>,
+    mut images: ResMut<Assets<Image>>,
+    mut state: Local<Option<(Handle<Image>, Handle<Image>, u64)>>,
+) {
+    if !enabled() || std::env::var("WOW_GLASS_ENV").as_deref() == Ok("0") {
+        return;
+    }
+    let (Some(l), Some((e, has))) = (light, cam.iter().next()) else { return };
+    let q = |v: f32| (v * 64.0).round() as i64;
+    let key = l.sky.iter().flatten().map(|v| q(*v)).chain([q(l.celestial_dir.x), q(l.celestial_dir.y), q(l.celestial_dir.z)]).fold(0u64, |a, v| a.wrapping_mul(1099511628211) ^ v as u64);
+    if state.is_none() {
+        let spec = images.add(cube(vec![0; (ENV_SIZE * ENV_SIZE * 6 * 4) as usize]));
+        let diff = images.add(cube(vec![0; (ENV_SIZE * ENV_SIZE * 6 * 4) as usize]));
+        *state = Some((spec, diff, u64::MAX));
+    }
+    let (spec, diff, last) = state.as_mut().unwrap();
+    if *last != key {
+        *last = key;
+        let sun = l.celestial_dir.try_normalize().unwrap_or(Vec3::Y);
+        let mut data = Vec::with_capacity((ENV_SIZE * ENV_SIZE * 6 * 4) as usize);
+        for f in 0..6 {
+            for j in 0..ENV_SIZE {
+                for i in 0..ENV_SIZE {
+                    let (u, v) = ((i as f32 + 0.5) / ENV_SIZE as f32 * 2.0 - 1.0, (j as f32 + 0.5) / ENV_SIZE as f32 * 2.0 - 1.0);
+                    let c = sky_dir(&l.sky, sun, face_dir(f, u, v));
+                    data.extend([c[0], c[1], c[2]].map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8));
+                    data.push(255);
+                }
+            }
+        }
+        if let Some(img) = images.get_mut(&*spec) {
+            img.data = Some(data);
+        }
+    }
+    if has.is_none() {
+        commands.entity(e).insert(bevy::light::EnvironmentMapLight { diffuse_map: diff.clone(), specular_map: spec.clone(), intensity: ENV_UNITS, ..default() });
+    }
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::*;
+    #[test]
+    fn sky_is_bluer_overhead_and_dark_below() {
+        let sky = [[0.2, 0.3, 0.8], [0.3, 0.4, 0.8], [0.5, 0.6, 0.9], [0.8, 0.8, 0.9], [0.9, 0.85, 0.8]];
+        let up = sky_dir(&sky, Vec3::X, Vec3::Y);
+        let down = sky_dir(&sky, Vec3::X, Vec3::NEG_Y);
+        assert!(up[2] > up[0] && down[0] < 0.4);
+        assert!((face_dir(2, 0.0, 0.0) - Vec3::Y).length() < 1e-5);
     }
 }
