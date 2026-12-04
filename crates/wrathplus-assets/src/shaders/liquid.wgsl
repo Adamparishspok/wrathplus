@@ -415,10 +415,40 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let cam = view.world_position.xyz;
     let e = normalize(world_pos - cam);
     let cam_h = max(cam.y - world_pos.y, 0.5);
-    let count = min(u32(wow_light.point_count.x), 48u);
+    let count = min(u32(wow_light.point_count.x), 255u);
     var glow = vec3<f32>(0.0);
+    var far_glow = vec3<f32>(0.0);
     for (var i = 0u; i < count; i = i + 1u) {
         let pr = wow_light.points[2u * i];
+        // Far lamps (dusk-lights, colour row w = 1): a long warm column on the water under each light, broken by the ripples.
+        if (wow_light.points[2u * i + 1u].w > 0.5) {
+            let flp = vec3<f32>(pr.x, 2.0 * world_pos.y - pr.y, pr.z);
+            let fto = flp - cam;
+            let fdist = length(fto);
+            if (fdist < 20.0 || fdist > 600.0) {
+                continue;
+            }
+            let fdl = fto / fdist;
+            if (dot(e, fdl) < 0.97) {
+                continue;
+            }
+            let fright = normalize(cross(fdl, vec3<f32>(0.0, 1.0, 0.0)));
+            let fq = e - fdl;
+            let fay = fq.y + slope.y * 0.02;
+            let rel = -fay; // below the mirrored light on screen = nearer the camera
+            let sx = clamp(1.4 / fdist, 0.0035, 0.01) * (1.0 + clamp(rel, 0.0, 0.1) * 22.0);
+            let fax = dot(fq, fright) + slope.x * 0.02;
+            let col_w = exp(-0.5 * fax * fax / (sx * sx));
+            let len_l = 0.03 + 0.018 * clamp(cam_h * 0.2, 0.0, 2.0);
+            let down = select(exp(-0.5 * rel * rel / (0.0035 * 0.0035)), (1.0 - exp(-rel / 0.0025)) * exp(-rel / len_l), rel > 0.0);
+            let broken = mix(0.35, 1.0, smoothstep(-0.2, 0.6, sin(fay * 520.0 + slope.y * 70.0 + slope.x * 35.0)));
+            let fade = 1.0 - smoothstep(380.0, 600.0, fdist);
+            far_glow += wow_light.points[2u * i + 1u].rgb * (col_w * down * broken * fade);
+            continue;
+        }
+        if (i >= 48u) {
+            continue;
+        }
         let lp = vec3<f32>(pr.x, 2.0 * world_pos.y - pr.y, pr.z);
         let to_l = lp - cam;
         let dist = length(to_l);
@@ -448,6 +478,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
         glow += wow_light.points[2u * i + 1u].rgb * streak;
     }
     rgb += min(glow, vec3<f32>(1.0)) * 0.6;
+    rgb += min(far_glow * 0.5, vec3<f32>(1.1));
 
     // Opacity: clear shallows, solid depths, more mirror-like at grazing angles.
     var alpha = mix(0.3, 0.92, k);

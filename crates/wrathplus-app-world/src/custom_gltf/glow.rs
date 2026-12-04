@@ -365,7 +365,7 @@ pub(super) fn tend_glow(
     let Some(l) = lighting else { return };
     let night = night_factor(l.celestial_dir.y);
     let rd = rain_dark(painted.as_deref());
-    let lantern_k = night.powi(3).max(rd);
+    let lantern_k = super::flames::lamp_k(l.celestial_dir.y, rd);
     let lantern_range = if rd > 0.0 { 7.0 } else { LANTERN_RANGE };
     let k = glow_scale(night, params.day_floor) * params.strength;
     if set.last.is_nan() || (k - set.last).abs() > 0.004 {

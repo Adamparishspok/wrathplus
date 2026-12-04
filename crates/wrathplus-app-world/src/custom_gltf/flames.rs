@@ -10,6 +10,10 @@
 //! prop's scale; `intensity` 0 means the flame only (the interior glbs carry their own KHR lights). A prop with an empty
 //! `model` is a bare socket (the kit sconces baked into an interior piece): only the flame stands there.
 //!
+//! Dusk lights (`WOW_DUSK_LIGHTS=0` switches all of this off for A/B): outdoor lamps ramp in over dusk ([`lamp_k`]), and a lit
+//! socket beyond real-light reach (or past the 24-light cap) gets a far lamp: a [`FarLamp`] `WorldPointLight` that only the
+//! shared light table sees (terrain pools, water streaks) plus two additive billboard cards (flame point + soft halo).
+//!
 //! Cost: a socket spawns its effect only within [`FLAME_RANGE`] yd of the camera (hysteresis [`FLAME_HOLD`]), and only the
 //! [`MAX_LIGHTS`] nearest lit sockets carry a point light.
 
@@ -17,7 +21,7 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 
-use wrathplus_world::lighting::WorldPointLight;
+use wrathplus_world::lighting::{FarLamp, WorldPointLight};
 use wrathplus_world::view::WorldCamera;
 
 use crate::entities::spell_fx::own_vfx::{spawn_own, OwnVfx};
@@ -26,6 +30,25 @@ const FLAME_RANGE: f32 = 60.0;
 const FLAME_HOLD: f32 = 66.0;
 // A crypt room (the cloister) holds ~27 sconces; 12 left most of a room unlit.
 const MAX_LIGHTS: usize = 24;
+/// Far lamps (table light + sprites): the nearest this many lit sockets past real-light reach, within [`FAR_MAX`] yd.
+const MAX_FAR: usize = 96;
+const FAR_MAX: f32 = 560.0;
+
+/// `WOW_DUSK_LIGHTS=0` restores the old lamp behaviour exactly (night-cubed ramp, no far lamps).
+pub(super) fn dusk_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("WOW_DUSK_LIGHTS").as_deref() != Ok("0"))
+}
+
+/// Outdoor lamp strength 0..1: ramps in over dusk (about 1 by sun 17 deg, so fully on before dark), 0 by day; off after dawn.
+pub(super) fn lamp_k(sun_y: f32, rain_dark: f32) -> f32 {
+    let nf = super::glow::night_factor(sun_y);
+    if !dusk_on() {
+        return nf.powi(3).max(rain_dark);
+    }
+    let t = ((nf - 0.3) / 0.4).clamp(0.0, 1.0);
+    (t * t * (3.0 - 2.0 * t)).max(rain_dark)
+}
 
 #[derive(serde::Deserialize, Clone)]
 pub(super) struct FlameDef {
@@ -61,6 +84,72 @@ pub(super) struct FlameSocket {
     def: Arc<FlameDef>,
     fx: Option<Entity>,
     light: Option<Entity>,
+    /// The far lamp (top-level entity at the flame's world spot) while this socket is lit past real-light reach.
+    far: Option<Entity>,
+}
+
+/// On a far lamp entity: its socket (the lamp goes when the prop does) and its flicker phase.
+#[derive(Component)]
+pub(super) struct FarOf {
+    socket: Entity,
+    phase: f32,
+    base: f32,
+    flicker: f32,
+    color: [f32; 3],
+}
+
+/// The two billboard cards under a far lamp: 0 = flame point, 1 = soft halo.
+#[derive(Component)]
+pub(super) struct FarCard(u8);
+
+#[derive(Resource)]
+pub(super) struct FarAssets {
+    quad: Handle<Mesh>,
+    core: Handle<StandardMaterial>,
+    halo: Handle<StandardMaterial>,
+}
+
+pub(super) fn init_far(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    const N: u32 = 64;
+    let mut tex = |f: &dyn Fn(f32) -> f32| {
+        let mut px = Vec::with_capacity((N * N * 4) as usize);
+        for y in 0..N {
+            for x in 0..N {
+                let (dx, dy) = ((x as f32 + 0.5) / N as f32 * 2.0 - 1.0, (y as f32 + 0.5) / N as f32 * 2.0 - 1.0);
+                let a = f((dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+                px.extend_from_slice(&[255, 255, 255, (a * 255.0) as u8]);
+            }
+        }
+        images.add(Image::new(
+            Extent3d { width: N, height: N, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            px,
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::default(),
+        ))
+    };
+    let core_t = tex(&|r| (-r * r * 9.0).exp() * (1.0 - r).max(0.0).min(1.0).sqrt());
+    let halo_t = tex(&|r| (1.0 - r).max(0.0).powf(2.6));
+    let mut mat = |t: Handle<Image>| {
+        materials.add(StandardMaterial {
+            base_color: Color::linear_rgba(1.0, 0.5, 0.15, 0.0),
+            base_color_texture: Some(t),
+            unlit: true,
+            alpha_mode: AlphaMode::Add,
+            cull_mode: None,
+            fog_enabled: false,
+            ..default()
+        })
+    };
+    let (core, halo) = (mat(core_t), mat(halo_t));
+    commands.insert_resource(FarAssets { quad: meshes.add(Rectangle::new(1.0, 1.0)), core, halo });
 }
 
 impl FlameSocket {
@@ -68,8 +157,9 @@ impl FlameSocket {
     pub(super) fn new(def: &FlameDef, outdoor: bool) -> Self {
         let mut d = def.clone();
         // shortcut: outdoor lanterns/braziers/lamps are all < 40k lm (lantern post and lamp 36k: they lit the ground by day too); replace with the layout flag once layout.json carries it.
-        d.night_only = outdoor && (d.night_only || (d.intensity > 0.0 && d.intensity < 40_000.0));
-        Self { def: Arc::new(d), fx: None, light: None }
+        // Dusk lights: every lit outdoor socket is a lamp (the 90k lantern post was always lit by day under the 40k test).
+        d.night_only = outdoor && (d.night_only || (d.intensity > 0.0 && (dusk_on() || d.intensity < 40_000.0)));
+        Self { def: Arc::new(d), fx: None, light: None, far: None }
     }
 }
 
@@ -100,6 +190,13 @@ pub(super) fn tend_flames(
         Option<Res<wrathplus_assets::WorldAssets>>,
         Res<AssetServer>,
     ),
+    (lighting, painted, far_assets, far_lamps, alive): (
+        Option<Res<wrathplus_world::lighting::WowLighting>>,
+        Option<Res<wrathplus_world::sky::PaintedSky>>,
+        Option<Res<FarAssets>>,
+        Query<(Entity, &FarOf)>,
+        Query<Entity, With<FlameSocket>>,
+    ),
 ) {
     // Four times a second: a flame does not need to react to a frame.
     if time.elapsed_secs() - *last < 0.25 {
@@ -120,9 +217,64 @@ pub(super) fn tend_flames(
         }
     }
     let lights = lit(&mut near);
+    // Far lamps: lit sockets that hold no real light, nearest first, while the lamps are (becoming) on.
+    let lamp = lighting.as_ref().map_or(0.0, |l| lamp_k(l.celestial_dir.y, super::glow::rain_dark(painted.as_deref())));
+    let mut far_set = std::collections::HashSet::new();
+    if dusk_on() && lamp > 0.01 && far_assets.is_some() {
+        let mut cand: Vec<(f32, usize)> = all
+            .iter()
+            .enumerate()
+            .filter(|(i, (_, _, s))| s.def.night_only && s.def.intensity > 0.0 && !lights.contains(i))
+            .map(|(i, (_, gt, _))| (gt.translation().distance(eye), i))
+            .filter(|(d, _)| *d < FAR_MAX)
+            .collect();
+        cand.sort_by(|a, b| a.0.total_cmp(&b.0));
+        far_set.extend(cand.into_iter().take(MAX_FAR).map(|c| c.1));
+    }
+    for (e, f) in &far_lamps {
+        if alive.get(f.socket).is_err() {
+            commands.entity(e).despawn();
+        }
+    }
     let near_set: std::collections::HashSet<usize> = near.iter().map(|n| n.1).collect();
-    for (i, (prop, _, s)) in all.iter_mut().enumerate() {
+    for (i, (prop, gt, s)) in all.iter_mut().enumerate() {
         let at = Vec3::from(s.def.offset); // the parent's local frame
+        match (far_set.contains(&i), s.far) {
+            (true, None) => {
+                if let Some(fa) = far_assets.as_ref() {
+                    let world = gt.affine().transform_point3(at + Vec3::Y * 0.15);
+                    let c = s.def.color;
+                    let card = |k: u8| {
+                        (
+                            FarCard(k),
+                            Mesh3d(fa.quad.clone()),
+                            MeshMaterial3d(if k == 0 { fa.core.clone() } else { fa.halo.clone() }),
+                            Transform::default(),
+                            bevy::light::NotShadowCaster,
+                        )
+                    };
+                    let id = commands
+                        .spawn((
+                            Transform::from_translation(world),
+                            Visibility::default(),
+                            FarLamp,
+                            WorldPointLight { color: m2_color(c), intensity: 0.0, range: s.def.range },
+                            FarOf { socket: *prop, phase: i as f32 * 1.7, base: s.def.intensity, flicker: s.def.flicker, color: c },
+                        ))
+                        .with_children(|p| {
+                            p.spawn(card(0));
+                            p.spawn(card(1));
+                        })
+                        .id();
+                    s.far = Some(id);
+                }
+            }
+            (false, Some(e)) => {
+                commands.entity(e).despawn();
+                s.far = None;
+            }
+            _ => {}
+        }
         if near_set.contains(&i) {
             if s.fx.is_none() {
                 let path = format!("Spells\\Lab\\{}.vfx", s.def.vfx);
@@ -212,7 +364,7 @@ pub(super) fn flicker(
     let ft = crate::tuning::WorldTuning::get(&tuning).flames;
     let t = time.elapsed_secs();
     let rd = super::glow::rain_dark(painted.as_deref());
-    let dark = lighting.map_or(1.0, |l| super::glow::night_factor(l.celestial_dir.y).powi(3).max(rd));
+    let dark = lighting.map_or(1.0, |l| lamp_k(l.celestial_dir.y, rd));
     for (f, mut l, m2) in &mut lights {
         let ts = t * ft.flicker_speed;
         let w = 0.6 * (ts * 9.0 + f.phase).sin() + 0.4 * (ts * 23.0 + f.phase * 2.3).sin();
@@ -226,6 +378,51 @@ pub(super) fn flicker(
             m2.range = f.range * ft.range;
             m2.color = m2_color(c);
         }
+    }
+}
+
+/// Every frame: far lamps flicker, face their cards to the camera and size them so a lamp reads as a point (core, a few px)
+/// with a soft halo (a warm bloom on what stands near it) at 150-500 yd. Cards fade out inside 70 yd where the real flame
+/// effect takes over.
+pub(super) fn animate_far(
+    time: Res<Time>,
+    lighting: Option<Res<wrathplus_world::lighting::WowLighting>>,
+    painted: Option<Res<wrathplus_world::sky::PaintedSky>>,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
+    assets: Option<Res<FarAssets>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    camera: Query<&GlobalTransform, With<WorldCamera>>,
+    mut lamps: Query<(&GlobalTransform, &FarOf, &mut WorldPointLight)>,
+    mut cards: Query<(&FarCard, &ChildOf, &mut Transform)>,
+) {
+    let (Some(l), Some(fa), Ok(cam)) = (lighting, assets, camera.single()) else { return };
+    let ft = crate::tuning::WorldTuning::get(&tuning).flames;
+    let lamp = lamp_k(l.celestial_dir.y, super::glow::rain_dark(painted.as_deref()));
+    if let Some(m) = materials.get_mut(&fa.core) {
+        m.base_color = Color::linear_rgba(2.6, 1.5, 0.6, lamp.min(1.0));
+    }
+    if let Some(m) = materials.get_mut(&fa.halo) {
+        m.base_color = Color::linear_rgba(1.0, 0.45, 0.12, 0.55 * lamp.min(1.0));
+    }
+    let (eye, t) = (cam.translation(), time.elapsed_secs() * ft.flicker_speed);
+    for (gt, f, mut wl) in &mut lamps {
+        let w = 0.6 * (t * 9.0 + f.phase).sin() + 0.4 * (t * 23.0 + f.phase * 2.3).sin();
+        let gain = (1.0 + f.flicker * ft.flicker * 0.5 * w) * lamp;
+        wl.intensity = m2_intensity() * ft.intensity * gain;
+        wl.color = m2_color([f.color[0] * ft.tint[0], f.color[1] * ft.tint[1], f.color[2] * ft.tint[2]]);
+        let _ = (gt, f.base);
+    }
+    for (card, parent, mut tf) in &mut cards {
+        let Ok((gt, f, _)) = lamps.get(parent.parent()) else { continue };
+        let p = gt.translation();
+        let d = eye.distance(p).max(1.0);
+        let near = ((d - 45.0) / 25.0).clamp(0.0, 1.0);
+        let w = 0.6 * (t * 9.0 + f.phase).sin() + 0.4 * (t * 23.0 + f.phase * 2.3).sin();
+        let size = if card.0 == 0 { (d * 0.0045).max(0.3) } else { (d * 0.02).clamp(2.0, 9.0) };
+        let s = size * near * (1.0 + 0.06 * f.flicker * w);
+        *tf = Transform::from_translation(Vec3::ZERO)
+            .looking_at(eye - p, Vec3::Y)
+            .with_scale(Vec3::splat(s));
     }
 }
 

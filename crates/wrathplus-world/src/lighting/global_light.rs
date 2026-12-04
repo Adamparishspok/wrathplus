@@ -116,6 +116,11 @@ pub struct WorldPointLight {
     pub range: f32,
 }
 
+/// Marks a [`WorldPointLight`] as a far lamp (dusk-lights): a lantern or fire beyond real-light range that only the
+/// table sees. Its colour row's `.w` is packed as 1 so the water shader can streak it long; terrain and M2 ignore `.w`.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct FarLamp;
+
 /// The packed light for this frame, extracted for [`upload_light`].
 #[derive(Resource, Clone, Copy, ExtractResource)]
 struct WowLightData(LightStd430);
@@ -225,7 +230,7 @@ fn build_light_data(
     debug: Res<DebugState>,
     view: Res<ViewDistance>,
     cam: Query<&GlobalTransform, With<WorldCamera>>,
-    lights_q: Query<(&WorldPointLight, &GlobalTransform, Option<&LightRooms>)>,
+    lights_q: Query<(&WorldPointLight, &GlobalTransform, Option<&LightRooms>, Has<FarLamp>)>,
     // The per-frame portal PVS, for the rooms term.
     portals: Query<&crate::wmo_portal::WmoPortalInstance>,
     mut data: ResMut<WowLightData>,
@@ -289,9 +294,9 @@ fn build_light_data(
             rows[20][3] = 1.0;
         }
     }
-    let mut pts: Vec<(f32, Vec3, f32, [f32; 3])> = lights_q
+    let mut pts: Vec<(f32, Vec3, f32, [f32; 3], f32)> = lights_q
         .iter()
-        .filter(|(_, _, rooms)| {
+        .filter(|(_, _, rooms, _)| {
             // A culled room's light registers nothing in the reference ([`LightRooms`]); a light
             // that names no rooms always passes.
             crate::wmo_portal::room_admits(
@@ -299,14 +304,14 @@ fn build_light_data(
                 rooms.and_then(|r| portals.get(r.0.instance).ok()),
             )
         })
-        .filter_map(|(pl, gt, _)| {
+        .filter_map(|(pl, gt, _, far)| {
             let p = gt.translation();
             let d2 = p.distance_squared(cam_pos);
             (d2 < POINT_PACK_RADIUS * POINT_PACK_RADIUS).then(|| {
                 let c = pl.color;
                 let s = pl.intensity / (4.0 * std::f32::consts::PI);
                 let rgb = commit_raw([c[0] * s, c[1] * s, c[2] * s]);
-                (d2, p, pl.range, rgb)
+                (d2, p, pl.range, rgb, if far { 1.0 } else { 0.0 })
             })
         })
         .collect();
@@ -315,9 +320,9 @@ fn build_light_data(
     pts.truncate(MAX_POINT_LIGHTS - 1);
     // Only `.x`: `.y` is the linear-HDR lane `pack_fog` already wrote this frame.
     fresh.rows[20][0] = pts.len() as f32;
-    for (i, (_, p, range, rgb)) in pts.iter().enumerate() {
+    for (i, (_, p, range, rgb, far)) in pts.iter().enumerate() {
         fresh.points[2 * i] = [p.x, p.y, p.z, *range];
-        fresh.points[2 * i + 1] = [rgb[0], rgb[1], rgb[2], 0.0];
+        fresh.points[2 * i + 1] = [rgb[0], rgb[1], rgb[2], *far];
     }
     // `wow_model.wgsl` reads `points[511]` as `[rim, form, spec, 0]` for characters (units only,
     // tag bit 14): `WOW_M2_RIM` the fresnel rim strength, `WOW_M2_FORM` the blend from the soft SH
@@ -345,7 +350,7 @@ fn build_light_data(
             let snap = |v: f32| (((half + v) / cell).floor() + 0.5) * cell - half;
             let anchor = Vec3::new(snap(cam_pos.x), cam_pos.y, snap(cam_pos.z));
             let (mut boxed, mut sphere) = (0usize, 0usize);
-            for (_, p, _, _) in &pts {
+            for (_, p, _, _, _) in &pts {
                 let dv = *p - anchor;
                 boxed += usize::from(dv.x.abs().max(dv.z.abs()) <= 33.570_166);
                 sphere += usize::from(dv.length() <= 48.0);
@@ -354,7 +359,7 @@ fn build_light_data(
                 "[points] {} packed, cam {cam_pos:.1?} — this chunk's candidates: {boxed} (was {sphere} at the 48 yd sphere), 3 slots",
                 pts.len()
             );
-            for (d2, p, _, rgb) in pts.iter().take(8) {
+            for (d2, p, _, rgb, _) in pts.iter().take(8) {
                 eprintln!(
                     "  d {:6.2}  at [{:8.2},{:7.2},{:8.2}]  rgb [{:.3},{:.3},{:.3}]",
                     d2.sqrt(),

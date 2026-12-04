@@ -186,7 +186,8 @@ impl Plugin for CustomGltfPlugin {
             app.init_resource::<wrathplus_world::weather::ForcedIndoors>();
             app.init_resource::<GrassSettings>();
             app.add_systems(Update, (place_props, scatter::stream_scatter, cull_far_props, indoors).chain());
-            app.add_systems(Update, (flames::tend_flames, flames::flicker).chain());
+            app.add_systems(Startup, flames::init_far);
+            app.add_systems(Update, (flames::tend_flames, flames::flicker, flames::animate_far).chain());
         }
         if dressing {
             app.init_resource::<PaperDollWanted>();
