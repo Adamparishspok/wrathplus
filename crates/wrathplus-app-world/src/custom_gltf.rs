@@ -1977,7 +1977,9 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
         Some(113) => &[("EmoteSalute", false), ("Emote", false), ("Idle", true)],
         Some(185) => &[("EmoteNod", false), ("Emote", false), ("Idle", true)],
         Some(186) => &[("EmoteNo", false), ("Emote", false), ("Idle", true)],
-        Some(34 | 35 | 62 | 63 | 71) => &[("Emote", false), ("Idle", true)], // no clip of their own
+        // STATE_WORK (creature_addon emote 173/233/234, the smith's hammer loop): a swing on repeat for bodies with no work clip.
+        Some(62 | 136) => &[("Paladin_Hammer", true), ("Attack1", true), ("Idle", true)],
+        Some(34 | 35 | 63 | 71) => &[("Emote", false), ("Idle", true)], // no clip of their own
 
         _ => &[("Idle", true)],
     }
