@@ -78,9 +78,10 @@ pub mod test_bake;
 /// window's NPC ([`crate::app_core::state::InteractNpc`]); `"targettarget"` resolves only while
 /// drawn, and so do a party member's pet, `"partypetN"`, and the loot source `SetLootPortrait`
 /// binds ([`wrathplus_ui::script::LOOT_PORTRAIT_UNIT`]).
-const SLOTS: [&str; 14] = [
+const SLOTS: [&str; 15] = [
     "player",
     "target",
+    "focus",
     "targettarget",
     "pet",
     "npc",
@@ -655,6 +656,7 @@ pub(crate) struct PartyBooths<'w, 's> {
     index: Res<'w, crate::net::GuidIndex>,
     palettes: ResMut<'w, wrathplus_world::rig_palette::RigPalettes>,
     pet_bar: Res<'w, crate::app_core::state::PetBar>,
+    focus: Option<Res<'w, crate::app_core::state::FocusUnit>>,
     names: Res<'w, crate::names::NameCache>,
     /// What the UI drew last frame, read by `"targettarget"` and the loot source.
     panes: Res<'w, BoothPanes>,
@@ -1403,6 +1405,13 @@ fn sync_portraits(
         let unit: Option<Entity> = match token {
             "player" => self_q.single().ok(),
             "target" => selection.target,
+            // Held focus unit, streamed guids only; bakes nothing while no focus is held.
+            "focus" => party
+                .focus
+                .as_deref()
+                .map(|f| f.guid)
+                .filter(|g| *g != 0)
+                .and_then(|g| party.index.0.get(&g).copied()),
             // Gated on the UI drawing the slot: its frame ships hidden (`SHOW_TARGET_OF_TARGET`
             // defaults to `"0"`), and ungated it would re-bake on every target switch.
             "targettarget" => party
