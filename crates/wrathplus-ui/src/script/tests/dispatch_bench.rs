@@ -159,4 +159,56 @@ fn dispatch_bench() {
         "ctrl: variadic hop + relay",
         &format!("for _ = 1, {N} do local v = __mv_relay(F, 1, 2) end"),
     );
+
+    // An engine call of an empty `OnUpdate(self, elapsed)` from Rust: mlua's own call against the
+    // reference's, whose message handler adds a C frame and a `lua_pcall` (`raise::protected_call`).
+    let lua = s.lua();
+    let f: mlua::Function = lua
+        .load("return function(self, elapsed) end")
+        .eval()
+        .unwrap();
+    let this: mlua::Table = lua.globals().get("F").unwrap();
+    let engine = |what: &str, call: &dyn Fn() -> mlua::Result<()>| {
+        let mut best = f64::INFINITY;
+        for _ in 0..ROUNDS {
+            let t = Instant::now();
+            for _ in 0..N {
+                call().expect("engine call");
+            }
+            best = best.min(ns_per(t, N));
+        }
+        println!("[dispatch] {what:>26}  {best:7.1} ns");
+    };
+    engine("engine call: Function::call", &|| f.call((&this, 0.016)));
+    engine("engine call: protected", &|| {
+        crate::script::raise::protected_call(lua, &f, (&this, 0.016))
+    });
+
+    // A hide and a show of a 201-frame subtree (a window of 40 slots, each with four children),
+    // per frame visited: bare, then with `OnShow`/`OnHide` on every frame.
+    s.run(
+        r#"
+        P = CreateFrame("Frame") All = { P }
+        for _ = 1, 40 do
+            local slot = CreateFrame("Button", nil, P) All[#All + 1] = slot
+            for _ = 1, 4 do All[#All + 1] = CreateFrame("Frame", nil, slot) end
+        end
+        "#,
+    )
+    .expect("subtree");
+    let toggles = N / 402 / 20;
+    let subtree = |what: &str| {
+        let mut best = f64::INFINITY;
+        for _ in 0..ROUNDS {
+            let t = Instant::now();
+            s.run(&format!("for _ = 1, {toggles} do P:Hide() P:Show() end"))
+                .expect("toggle");
+            best = best.min(ns_per(t, toggles * 402));
+        }
+        println!("[dispatch] {what:>26}  {best:7.1} ns");
+    };
+    subtree("show/hide walk: bare");
+    s.run("local f = function() end for _, x in ipairs(All) do x:SetScript('OnShow', f) x:SetScript('OnHide', f) end")
+        .expect("scripts");
+    subtree("show/hide walk: scripted");
 }

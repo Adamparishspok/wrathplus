@@ -353,7 +353,7 @@ pub(super) fn fire_cleared(lua: &Lua, h: FrameHandle) {
     if let Err(e) = event::fire_widget_handler(lua, id, "OnTooltipCleared", Vec::new()) {
         lua.app_data_mut::<Model>()
             .expect("model app_data")
-            .record_script_error(e.to_string());
+            .record_script_error(&e);
     }
 }
 
@@ -374,7 +374,7 @@ pub(super) fn finish_content(lua: &Lua, h: FrameHandle, script: &'static str) {
         if let Err(e) = event::fire_widget_handler(lua, id, script, Vec::new()) {
             lua.app_data_mut::<Model>()
                 .expect("model app_data")
-                .record_script_error(e.to_string());
+                .record_script_error(&e);
         }
     }
     show_or_hide_empty(lua, h);
@@ -418,13 +418,9 @@ fn now(lua: &Lua) -> f64 {
     crate::script::clock::now(lua)
 }
 
-/// Shows or hides through the arena and fires the visibility events.
+/// Shows or hides through the live walk, firing the visibility scripts.
 pub(super) fn set_shown(lua: &Lua, h: FrameHandle, shown: bool) {
-    let changed = {
-        let mut model = lua.app_data_mut::<Model>().expect("model app_data");
-        model.arena.set_shown(h, shown)
-    };
-    event::fire_visibility_changes(lua, changed);
+    event::set_shown(lua, h, shown);
 }
 
 /// The default line colour, gold `0xffffd200` (stored at `0xc0d3e8` by `0x528e50`). The zone
@@ -585,7 +581,7 @@ pub(super) fn append_line(
 
 mod verbs;
 pub(super) use verbs::install;
-pub(in crate::script) use verbs::place;
+pub(in crate::script) use verbs::{offset, place};
 
 /// The full hide shared by `Hide`, a `Show` with no owner or no lines, and the end of a fade.
 pub(super) fn hide_tooltip(lua: &Lua, h: FrameHandle) {

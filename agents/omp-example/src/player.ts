@@ -9,9 +9,12 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentClient } from "../../mcp/src/client.ts";
+import { GEAR_LUA, gearLineFrom } from "../../mcp/src/gear.ts";
+import { moduleInventory, overrideLines, overridesInFolder } from "../../mcp/src/hygiene.ts";
+import { openTrials, parseLedger } from "../../mcp/src/judge.ts";
 import { judgeFolder, latestSamplesFile, readSamples } from "../../mcp/src/rules.ts";
 import { digestLines, flushNotices, NOTICED, NoticeBatch, passedLua } from "./notice.ts";
-import { readRules, type Review, Reviewer } from "./rules.ts";
+import { HOLD_LUA, holdOf, lastKeep, readRules, type Review, Reviewer, type Seen } from "./rules.ts";
 import { type Frame, OmpRpc } from "./rpc.ts";
 import { ompCli, ompEnv, prepareWorkDir, type Settings, settingsFromEnv, trialRunning } from "./setup.ts";
 import { appendJsonl, totals, usageFromFrame } from "./usage.ts";
@@ -191,7 +194,20 @@ class Player {
     const evidence =
       reason === "checkin" || reason === "reflect" ? [...this.repeats.take(), ...this.evidence.take(), ...(await this.passed())] : [];
     const review = reason === "checkin" || reason === "reflect" ? await this.review() : undefined;
+    if (review) {
+      const gear = await this.gear();
+      if (gear) review.gear = gear;
+    }
     return wakeMessage(reason, lines, status, this.s.checkinMinutes, evidence, review);
+  }
+
+  /** Worn gear's wear in one line when anything is broken or under 20%, else null. */
+  async gear(): Promise<string | null> {
+    try {
+      return gearLineFrom(await this.client.lua(GEAR_LUA));
+    } catch {
+      return null;
+    }
   }
 
   async modulesFolder(): Promise<string | undefined> {
@@ -206,17 +222,41 @@ class Player {
   }
 
   /** The rules (module headers, notes/rules.md) with their cost since each was set, from the
-   *  scorecard's samples, and the decision a stall asks for. */
+   *  scorecard's samples, the modules that override built-ins or wrap stock functions, and the
+   *  decision a stall asks for. */
   async review(): Promise<Review> {
     try {
       const folder = await this.modulesFolder();
       const dir = this.s.judgeDir ?? (folder ? judgeFolder(folder) : undefined);
       const path = dir ? latestSamplesFile(dir) : undefined;
-      return this.reviewer.review(path ? readSamples(path) : [], readRules(folder, this.s.workDir), Date.now());
+      const seen = await this.seen(dir);
+      if (folder) {
+        seen.overrides = overrideLines(overridesInFolder(folder), Date.now());
+        seen.inventory = moduleInventory(folder);
+      }
+      return this.reviewer.review(path ? readSamples(path) : [], readRules(folder, this.s.workDir), Date.now(), seen);
     } catch (error) {
       this.log(`review: ${(error as Error).message}`);
       return { rules: [] };
     }
+  }
+
+  /** What a stall review shows it is waiting on: the judge's trials under way (its ledger on disk),
+   *  the goal runner's hold, and the journal's last reasoned keep. */
+  async seen(judgeDir: string | undefined): Promise<Seen> {
+    const out: Seen = {};
+    const ledger = judgeDir ? join(judgeDir, "ledger.jsonl") : undefined;
+    if (ledger && existsSync(ledger)) out.trials = openTrials(parseLedger(readFileSync(ledger, "utf8")));
+    const journal = join(this.s.workDir, "notes", "journal.md");
+    const keep = existsSync(journal) ? lastKeep(readFileSync(journal, "utf8")) : undefined;
+    if (keep) out.lastKeep = keep;
+    try {
+      const hold = holdOf(await this.client.lua(HOLD_LUA));
+      if (hold) out.hold = hold;
+    } catch {
+      // The client may be restarting.
+    }
+    return out;
   }
 
   // -- The game's events -------------------------------------------------------------------------

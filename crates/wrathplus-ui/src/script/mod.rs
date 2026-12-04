@@ -132,6 +132,7 @@ mod input_verbs;
 mod inspect;
 mod inventory_verbs;
 mod item_arg;
+mod item_link;
 mod item_stats;
 mod item_text;
 pub mod keybind;
@@ -163,6 +164,7 @@ mod pointer;
 mod pvp;
 mod quest;
 mod quest_log;
+mod raise;
 pub(crate) mod region;
 mod region_map;
 mod reputation;
@@ -193,6 +195,7 @@ mod tooltip;
 mod tooltip_gather;
 mod tooltip_item;
 mod tooltip_links;
+mod tooltip_macro;
 mod tooltip_spell;
 mod tooltip_unit;
 pub mod tooltip_unit_looters;
@@ -223,6 +226,7 @@ mod wrath_equipment;
 mod wrath_frame_queries;
 mod wrath_input_sides;
 mod wrath_macro_api;
+mod wrath_macro_icon;
 mod wrath_modifiers;
 pub use wrath_input_sides::ModifierKeys;
 pub use wrath_macro_api::RunningMacro;
@@ -294,6 +298,7 @@ mod wrath_skills;
 mod wrath_spellbook;
 mod wrath_totems;
 mod wrath_vehicle;
+mod wrath_vehicle_power;
 pub use wrath_arena::{
     ArenaMemberView, ArenaTeamInfoView, ArenaTeamStatsView, ArenaTeamView, InspectArenaTeamView,
 };
@@ -402,6 +407,7 @@ pub use wrath_channel_roster::{
 
 pub(crate) use button::{set_label_font_justify_h_lua, LabelFont};
 pub use inspect::{InspectView, UnitReach};
+pub use item_link::{item_link, ItemLinkFields};
 pub use item_stats::{item_usable, ItemSetView, ItemTemplateView, PlayerReqState};
 pub use item_text::ItemTextState;
 pub use layout_cache::{FrameLayout, LayoutPoint};
@@ -435,7 +441,9 @@ pub use quest::{
     QuestState,
 };
 pub use quest_log::{QuestLogDetail, QuestLogEntryView, QuestLogObjectiveView, QuestLogState};
-pub(crate) use region::{apply_font_parts, implicit_creation_anchor_lua};
+pub(crate) use region::{
+    apply_font_parts, destroy_released, implicit_creation_anchor_lua, release_button_slot,
+};
 pub use reputation::{FactionEntry, ReputationSend, ReputationState};
 pub use session::SessionRequest;
 pub use shapeshift::ShapeshiftFormView;
@@ -447,7 +455,7 @@ pub use skills::{SkillEntry, SkillsState};
 pub use social::{FriendInfo, SocialRequest, SocialState, WhoInfo};
 pub use sound::{MusicRequest, SoundRequest};
 pub use spell_cooldown::{CooldownKey, CooldownLeg, SpellCooldownFacts};
-pub use spell_info::SpellInfoView;
+pub use spell_info::{SpellCasterValues, SpellInfoView};
 pub use spellbook::{
     resolve_spell_by_name, PetBookState, SpellBookState, SpellSlotView, SpellTabView,
 };
@@ -459,8 +467,8 @@ pub use tooltip_spell::SpellTooltipView;
 pub use trade::{TradeSideState, TradeSlotItem, TradeState, TRADE_SLOTS};
 pub use tradeskill::{TradeSkillDifficulty, TradeSkillReagent, TradeSkillRecipe, TradeSkillState};
 pub use trainer::{
-    TrainerAbilityReq, TrainerGroup, TrainerService, TrainerServiceCategory, TrainerSkillReq,
-    TrainerState, TrainerTooltip,
+    TrainerAbilityReq, TrainerGroup, TrainerIntent, TrainerService, TrainerServiceCategory,
+    TrainerSkillReq, TrainerState, TrainerTooltip,
 };
 pub use types::{
     BlendMode, EditAction, EditBoxAdvanceRequest, EditBoxTextUi, EditOutcome, EditUnit,
@@ -469,8 +477,9 @@ pub use types::{
 };
 pub(crate) use types::{FontExplicit, MeasuredText, RegionData};
 pub use unit::{
-    grey_band, level_reads_unknown, parse_unit_token, power_token, unit_is_grey, unknownobject,
-    PlayerRecord, SelectionRequest, UnitBase, UnitGuids, UnitPowerState, UnitState, UnitTokenParse,
+    grey_band, level_reads_unknown, parse_unit_token, parse_unit_token_in, power_token,
+    unit_is_grey, unknownobject, PlayerRecord, SelectionRequest, UnitBase, UnitGuids,
+    UnitPowerState, UnitState, UnitTokenParse,
 };
 pub use weapon_enchant::WeaponEnchant;
 pub use who_sort::{WhoSortChain, WhoSortKey};
@@ -696,6 +705,7 @@ impl UiScript {
                 move |_, _| budget.charge(),
             )?;
             stdlib::install_wrath_budget_guards(&lua, instruction_budget.clone())?;
+            raise::install(&lua, instruction_budget.clone())?;
         }
         lua.set_app_data(Model::new());
         // Before anything can fire a handler and while no app-data borrow is held, as the
@@ -812,6 +822,7 @@ impl UiScript {
             wrath_raid_units::install(&lua)?;
             wrath_arena::install(&lua)?;
             wrath_vehicle::install(&lua)?;
+            wrath_vehicle_power::install(&lua)?;
             wrath_pet_stable::install(&lua)?;
             tabard::install_wrath(&lua)?;
             battlefield_queue::install_wrath(&lua)?;
@@ -886,6 +897,7 @@ impl UiScript {
             wrath_char_state::install(&lua)?;
             wrath_game_queries::install(&lua)?;
         }
+        object::flatten_kind_tables(&lua)?;
 
         let s = UiScript {
             lua,
@@ -1057,17 +1069,26 @@ impl UiScript {
     /// [`UiScript::run`] over a file's bytes: the reference hands the file (`0x704bc0`) to
     /// `luaL_loadbuffer` (`0x6f5690`) unconverted, so a cp1252 file's literals keep their bytes.
     /// Its compiler's UTF-8 BOM strip and `#`-line skip apply here ([`crate::source::chunk`]).
+    /// The host's own chunk: a raise is returned, not heard by the error handler.
     pub fn run_chunk(&self, chunk: &[u8]) -> mlua::Result<()> {
-        self.run_chunk_named(chunk, "(chunk)")
+        self.lua
+            .load(crate::source::chunk(chunk))
+            .set_name("(chunk)")
+            .set_mode(mlua::ChunkMode::Text)
+            .exec()
     }
 
-    /// Run a chunk under the name the 1.12 client gives it ([`addon_chunk_name`] for addon files).
+    /// Run a file under the name the client gives it ([`addon_chunk_name`] for addon files), as
+    /// the file loader `0x818c40` does: a raise reaches the error handler at once (`0x818d6c`), a
+    /// compile failure is the caller's to report.
     pub fn run_chunk_named(&self, chunk: &[u8], name: &str) -> mlua::Result<()> {
-        self.lua
+        let f = self
+            .lua
             .load(crate::source::chunk(chunk))
             .set_name(name)
             .set_mode(mlua::ChunkMode::Text)
-            .exec()
+            .into_function()?;
+        raise::protected_call(&self.lua, &f, ())
     }
 
     /// Run an addon file with the selected client build's chunk arguments.
@@ -1080,7 +1101,7 @@ impl UiScript {
         chunk: &[u8],
         name: &str,
     ) -> mlua::Result<()> {
-        addon::run_addon_chunk(self.lua(), addon_name, chunk, name)
+        addon::run_addon_chunk(self.lua(), addon_name, chunk, name, true)
     }
 
     /// Load and evaluate a Lua chunk, returning its result: for tests and one-shot queries.
@@ -1480,9 +1501,10 @@ impl UiScript {
         std::mem::take(&mut self.model_mut().warnings)
     }
 
-    /// Report a script error the host caught outside the VM's dispatch (an addon file that failed
-    /// to compile or raised at file scope): it joins the handler-dispatch queue and the retained
-    /// log, not `errors`, since the caller has already logged it.
+    /// Report a script error the host caught outside the VM's dispatch (a FrameXML document's load
+    /// error; a `.lua` file's goes through [`Self::report_load_raise`]): it joins the
+    /// handler-dispatch queue and the retained log, not `errors`, since the caller has already
+    /// logged it. Labelled: the handler gets this host text, not the raise's own string.
     pub fn report_script_error(&self, msg: &str) {
         // A Load row, not an Error one: to the player a file scope that raised and a missing file
         // are the same fact, the addon is not running.
@@ -1497,7 +1519,10 @@ impl UiScript {
     /// through the `geterrorhandler` global; FrameXML installs `_ERRORMESSAGE`, the ScriptErrors
     /// dialog (`BasicControls.xml:16`). With none installed the error stays on the host channel,
     /// [`UiScript::errors`], alone; a handler that raises is recorded there only and stops the
-    /// batch, so the path cannot recurse.
+    /// batch, so the path cannot recurse. Labelled: 12340 runs the handler at the raise, as the
+    /// protected call's message handler, where `debugstack` sees the failing stack, a `*:` chunk
+    /// name becomes the failing frame's name (`0x817de0`) and a non-string error reads
+    /// `UNKNOWN ERROR`; this drain runs after the unwind with the raise's string as Lua formed it.
     pub fn dispatch_script_errors_to_handler(&mut self) {
         let pending = std::mem::take(&mut self.model_mut().pending_error_dispatch);
         if pending.is_empty() {
@@ -1507,7 +1532,7 @@ impl UiScript {
             return;
         };
         for msg in pending {
-            if let Err(e) = handler.call::<()>(msg) {
+            if let Err(e) = raise::call_handler(&self.lua, &handler, msg) {
                 self.model_mut()
                     .errors
                     .push(format!("error handler itself failed: {e}"));
@@ -1546,7 +1571,7 @@ impl UiScript {
     }
 
     fn push_error(&self, e: mlua::Error) {
-        self.model_mut().record_script_error(e.to_string());
+        self.model_mut().record_script_error(&e);
     }
 }
 

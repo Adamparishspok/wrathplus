@@ -66,10 +66,18 @@ function lineRange(rel: string, text: string, offset = 1, limit?: number): FileA
   return { ok: true, text: `${rel}, lines ${offset}-${last} of ${total}:\n${lines.slice(offset - 1, last).join("\n")}` };
 }
 
-/** The Lua chunk that reloads `module` if it is loaded, answering "reloaded" or "not loaded". */
+/** The Lua chunk that reloads `module` if it is loaded, answering "reloaded", "not loaded",
+ *  or ("reloaded_stop_error", error) when the previous instance's `stop()` threw. */
 export function reloadLua(module: string): string {
   const name = JSON.stringify(module);
-  return `if not (__wp_loaded and __wp_loaded[${name}] ~= nil) then return "not loaded" end AgentReload(${name}) return "reloaded"`;
+  return `if not (__wp_loaded and __wp_loaded[${name}] ~= nil) then return "not loaded" end local _, err = AgentReload(${name}) if err ~= nil then return "reloaded_stop_error", tostring(err) end return "reloaded"`;
+}
+
+/** The Lua chunk that stops and unloads `module` if it is loaded, answering "unloaded",
+ *  "not loaded", or ("stop_error", error). */
+export function unloadLua(module: string): string {
+  const name = JSON.stringify(module);
+  return `local unloaded, err = AgentUnload(${name}) if not unloaded then return "not loaded" end if err ~= nil then return "stop_error", tostring(err) end return "unloaded"`;
 }
 
 /** One queue per workspace (the port that reaches it): every mutation, from its read to its
@@ -167,7 +175,43 @@ export class LuaFiles {
       if (error instanceof AgentError && error.status === 404) return refused(await this.#missing(r.rel));
       throw error;
     }
-    return { ok: true, text: `deleted ${r.rel}` };
+    try {
+      const answer = (await this.port.lua(unloadLua(r.module))) as {
+        ok?: boolean;
+        values?: unknown[];
+        error?: string;
+      };
+      if (answer?.ok === false) {
+        return {
+          ok: true,
+          text: `deleted ${r.rel}, but unloading ${r.module} failed (${answer.error ?? "unknown error"}); if it was loaded, callbacks or frames it registered may still be running`,
+        };
+      }
+      const status = answer?.values?.[0];
+      if (status === "unloaded") {
+        return { ok: true, text: `deleted ${r.rel}; ${r.module} was stopped and unloaded` };
+      }
+      if (status === "stop_error") {
+        const reason = typeof answer?.values?.[1] === "string" ? answer.values[1] : "unknown error";
+        return {
+          ok: true,
+          text: `deleted ${r.rel}; ${r.module} was unloaded, but stop() failed (${reason}) — callbacks or frames it registered may still be running`,
+        };
+      }
+      if (status === "not loaded") {
+        return { ok: true, text: `deleted ${r.rel}` };
+      }
+      return {
+        ok: true,
+        text: `deleted ${r.rel}, but unload status for ${r.module} was unexpected (${JSON.stringify(status ?? null)}); if it was loaded, callbacks or frames it registered may still be running`,
+      };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return {
+        ok: true,
+        text: `deleted ${r.rel}, but could not unload ${r.module} (${reason}); if it was loaded, callbacks or frames it registered may still be running`,
+      };
+    }
   }
 
   /** The limits, the write, then the reload of a loaded module. */
@@ -189,6 +233,13 @@ export class LuaFiles {
     const answer = (await this.port.lua(reloadLua(r.module))) as { ok?: boolean; values?: unknown[]; error?: string };
     if (answer?.ok === false) {
       return refused(`${done}, but reloading ${r.module} failed, so it is not loaded now: ${answer.error ?? "unknown error"}`);
+    }
+    if (answer?.values?.[0] === "reloaded_stop_error") {
+      const reason = typeof answer.values[1] === "string" ? answer.values[1] : "unknown error";
+      return {
+        ok: true,
+        text: `${done}; ${r.module} was reloaded, but the previous instance's stop() failed (${reason}) — callbacks or frames it registered may still be running`,
+      };
     }
     return answer?.values?.[0] === "reloaded"
       ? { ok: true, text: `${done}; ${r.module} was loaded and is reloaded` }

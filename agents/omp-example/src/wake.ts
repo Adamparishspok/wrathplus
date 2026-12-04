@@ -2,6 +2,7 @@
 // stream for these names only; everything else (combat, loot, walks) is the Lua controller's
 // business, which the planner reads itself with the `read_events` tool when it wants to.
 
+import { OVERRIDES_HEAD } from "../../mcp/src/hygiene.ts";
 import type { Review } from "./rules.ts";
 
 export interface GameEvent {
@@ -33,6 +34,8 @@ export const WAKE_EVENTS = [
   "AGENT_GOAL_BLOCKED",
   "AGENT_GOAL_DONE",
   "AGENT_HOLD_EXPIRED",
+  // Revive's: a ghost kept from its corpse, every few minutes.
+  "AGENT_GHOST_STUCK",
   // What the character passes (wp.notice): notable, but batched (notice.ts), never one wake each.
   "AGENT_NOTICED",
   // Counted for the check-ins' evidence, never waking the planner by themselves:
@@ -54,7 +57,14 @@ const URGENT = new Set([
   "TRADE_SHOW",
   "DUEL_REQUESTED",
 ]);
-const NOTABLE = new Set(["PLAYER_LEVEL_UP", "AGENT_GOAL_BLOCKED", "AGENT_GOAL_DONE", "AGENT_HOLD_EXPIRED", "AGENT_NOTICED"]);
+const NOTABLE = new Set([
+  "PLAYER_LEVEL_UP",
+  "AGENT_GOAL_BLOCKED",
+  "AGENT_GOAL_DONE",
+  "AGENT_HOLD_EXPIRED",
+  "AGENT_NOTICED",
+  "AGENT_GHOST_STUCK",
+]);
 const NEARBY = new Set(["CHAT_MSG_SAY", "CHAT_MSG_YELL", "CHAT_MSG_EMOTE", "CHAT_MSG_TEXT_EMOTE"]);
 
 const str = (v: unknown): string => (v === undefined || v === null ? "" : String(v));
@@ -118,6 +128,8 @@ export function describe(e: GameEvent): string {
       return `Your hold "${str(a[0])}" ran out after ${str(a[1])} s: hold again or Goals.release().`;
     case "AGENT_NOTICED":
       return `Noticed ${str(a[0])} ${str(a[1])}${a[3] === null || a[3] === undefined ? "" : ` ${Math.round(Number(a[3]))} yd`}${a[6] ? ` (${str(a[6])})` : ""}.`;
+    case "AGENT_GHOST_STUCK":
+      return `Still a ghost after ${str(a[0])} min: ${clip(str(a[1]), 300)}. Hostiles: ${clip(str(a[2]), 200)}. Spirit healer ${a[3] ? "seen" : "not seen in this client"}. Revive tunings: reach, clear, safe, spirit_after.`;
     case "AGENT_ACTION_FAILED":
       return `Goal action ${str(a[1])} (goal ${str(a[0])}) failed: ${clip(str(a[2]), 200)}`;
     case "AGENT_COMBAT_DONE":
@@ -296,7 +308,7 @@ export function wakeMessage(
     start: "A new session starts. Read your notes and skills, check status and the scorecard, then get your controller playing.",
     restart: "The launcher restarted and this session resumes. Check status and your controller, then carry on.",
     events: "Something happened in the game.",
-    checkin: `Check-in (every ${minutesQuiet ?? "few"} minutes): your turn to improve the controller. Take the most costly recurring failure in the evidence below, or the scorecard's weakest objective or need. Study it: Goals.log and Goals.list(), Rotation.stats, the module or built-in involved (read_lua_doc), recent events. Then write or change a module for it (propose_file when it changes how you play), or write in notes/journal.md why you are not changing anything and what you would need to. "No changes" without that note is not an answer. See the improve-the-controller skill.`,
+    checkin: `Check-in (every ${minutesQuiet ?? "few"} minutes): review the evidence and scorecard below. If the character is progressing smoothly with no costly recurring failure or stall, say so briefly in notes/journal.md and let it play — do not invent churn. When something is actually failing or lagging, check first whether one of your own modules or overrides is the cause; prefer retiring or fixing an existing module, or tuning a built-in field, over stacking another module. Use propose_file for continuous play-tuning (rotations, pull rules, combat); edit directly for bug fixes, one-off travel/errand helpers, or retiring modules. See the improve-the-controller skill.`,
     reflect:
       "Reflection is due. Dispatch the `reflector` agent with the task tool (a fresh context with the same game tools) and wait for its report; then act on it: proposals it made are queued with the judge, notes it wrote are in notes/. Keep your own turn short.",
   };
@@ -306,9 +318,14 @@ export function wakeMessage(
     ? `\n\nEvidence since the last check-in:\n${evidence.length ? evidence.map((l) => `- ${l}`).join("\n") : "- (nothing failed, and no fights ended)"}`
     : "";
   const rules = reviewed && review.rules.length ? `\n\n${RULES_HEAD}\n${review.rules.map((l) => `- ${l}`).join("\n")}${review.note ? `\n${review.note}` : ""}` : "";
+  const overrides = reviewed && review.overrides?.length ? `\n\n${OVERRIDES_HEAD}\n${review.overrides.map((l) => `- ${l}`).join("\n")}` : "";
+  const inventory = reviewed && review.inventory ? `\n\n${review.inventory}` : "";
+  const gear = reviewed && review.gear ? `\n${review.gear}` : "";
+  const questLog = reviewed && review.questLog ? `\n\n${review.questLog}` : "";
   const decision = reviewed && review.decision ? `\n\n${review.decision}` : "";
-  const pass = reason === "reflect" && (rules || decision) ? "\n\nGive the reflector the rules and any stall above in its task." : "";
-  return `[launcher ${new Date().toISOString()}] ${head[reason]}\n${status}${body}${seen}${rules}${decision}${pass}`;
+  const pass =
+    reason === "reflect" && (rules || overrides || inventory || decision) ? "\n\nGive the reflector the rules, the overrides and any stall above in its task." : "";
+  return `[launcher ${new Date().toISOString()}] ${head[reason]}\n${status}${gear}${body}${seen}${rules}${overrides}${inventory}${questLog}${decision}${pass}`;
 }
 
 export const RULES_HEAD = "Rules you set yourself, and what has happened since each was set:";

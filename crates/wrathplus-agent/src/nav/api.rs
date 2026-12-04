@@ -34,7 +34,7 @@ pub(super) fn target(args: &MultiValue, snapshot: &world::Snapshot) -> Result<[f
 
 /// A route for Lua; `hide`: whether it is complete alone (contract mode: the corners are the
 /// navmesh's, and the contract does not serve them).
-pub(super) fn route_table(lua: &Lua, route: &Route, hide: bool) -> mlua::Result<Table> {
+pub(super) fn route_table(lua: &Lua, route: &Route, hide: bool, leg: bool) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     if hide {
         t.set("complete", route.complete)?;
@@ -53,6 +53,12 @@ pub(super) fn route_table(lua: &Lua, route: &Route, hide: bool) -> mlua::Result<
     t.set("points", points)?;
     t.set("complete", route.complete)?;
     t.set("length", (length * 10.0).round() / 10.0)?;
+    if leg {
+        t.set("leg", true)?;
+    }
+    if let Some(note) = super::path_note_for(route, leg) {
+        t.set("note", note)?;
+    }
     Ok(t)
 }
 
@@ -131,7 +137,7 @@ fn go(
     };
     click_to_move(lua);
     match plan {
-        Plan::Ready(route) => {
+        Plan::Ready(route, _) | Plan::Held(route, _, _) => {
             start(lua, nav, &route, to, then_interact, ticket);
             Ok((Some(route), to))
         }
@@ -143,6 +149,8 @@ fn go(
 }
 
 pub(crate) fn install(lua: &Lua, nav: &Handles, world: &world::Handles) -> mlua::Result<()> {
+    // The pump follows the player's map from here (one world per client: the first is kept).
+    let _ = nav.world.set(world.clone());
     let g = lua.globals();
     let (n, w) = (nav.clone(), world.clone());
     g.set(
@@ -159,9 +167,19 @@ pub(crate) fn install(lua: &Lua, nav: &Handles, world: &world::Handles) -> mlua:
                 route_to(&n, me, to, any_height, Purpose::Path).map(|plan| (plan, to))
             });
             match plan {
-                Ok((Plan::Ready(route), _)) => Ok((Some(route_table(lua, &route, false)?), None)),
-                // The realm was asked: AGENT_PATH_READY fires when it answers, and the next call
-                // for the same place returns the route.
+                Ok((Plan::Ready(route, leg), _)) => {
+                    Ok((Some(route_table(lua, &route, false, leg)?), None))
+                }
+                // The realm's answer from a few yards back (or a while ago), while a fresh one
+                // is asked for: marked, with where it starts.
+                Ok((Plan::Held(route, from, leg), _)) => {
+                    let t = route_table(lua, &route, false, leg)?;
+                    t.set("stale", true)?;
+                    t.set("from", vec![from[0], from[1], from[2]])?;
+                    Ok((Some(t), None))
+                }
+                // The realm was asked: AGENT_PATH_READY fires when it answers, and later calls
+                // for the same place return the route.
                 Ok((Plan::Asked, to)) => Ok((Some(pending_table(lua, to)?), None)),
                 Err(e) => Ok((None, Some(e))),
             }
@@ -181,7 +199,7 @@ pub(crate) fn install(lua: &Lua, nav: &Handles, world: &world::Handles) -> mlua:
             match went {
                 Ok((Some(route), _)) => {
                     let hide = n.contract().is_some();
-                    Ok((Some(route_table(lua, &route, hide)?), None))
+                    Ok((Some(route_table(lua, &route, hide, false)?), None))
                 }
                 Ok((None, to)) => Ok((Some(pending_table(lua, to)?), None)),
                 Err(e) => {
@@ -251,6 +269,11 @@ pub(crate) fn install(lua: &Lua, nav: &Handles, world: &world::Handles) -> mlua:
             }
             Ok(count)
         })?,
+    )?;
+    let n = nav.clone();
+    g.set(
+        "AgentNavSource",
+        lua.create_function(move |_, ()| Ok(status(&n)["source"].as_str().map(str::to_string)))?,
     )?;
     let n = nav.clone();
     g.set(
@@ -355,6 +378,10 @@ pub(crate) fn take_lines(
 /// name once known: lines are ours only when we whispered them, and nothing is sent before.
 pub(crate) fn pump(nav: &Handles, lines: Vec<(String, String)>, me: Option<&str>) -> Vec<String> {
     let now = nav.now();
+    let map = nav
+        .world
+        .get()
+        .and_then(|w| w.snapshot.lock().ok().and_then(|s| s.me.map(|m| m.map)));
     let Ok(mut mesh) = nav.mesh.lock() else {
         return Vec::new();
     };
@@ -362,8 +389,13 @@ pub(crate) fn pump(nav: &Handles, lines: Vec<(String, String)>, me: Option<&str>
     if mesh.contract.is_some() {
         return Vec::new();
     }
+    let was = mesh.remote.generation();
+    let mut outcomes = mesh.remote.world(me.is_some(), map, now);
+    // Another world (a map change, leaving or entering): what was held for `AgentPath` is gone.
+    if mesh.remote.generation() != was {
+        mesh.paths.clear();
+    }
     let remote = &mut mesh.remote;
-    let mut outcomes = remote.world(me.is_some(), now);
     for (line, sender) in lines {
         if me.is_some_and(|me| me.eq_ignore_ascii_case(&sender)) {
             outcomes.extend(remote.receive(&line, now));

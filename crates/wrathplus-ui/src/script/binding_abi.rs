@@ -30,10 +30,17 @@ pub(crate) fn number_arg(lua: &Lua, v: Value, usage: &'static str) -> mlua::Resu
     }
 }
 
-/// `0x5e7c00`'s number leg, an inventory verb's 0-based slot: [`ftol`] less one, wrapping; any
-/// other argument 0, the head (the slot-name leg, `0xad4350`, is not read).
+/// `0x5e7c00`, an inventory verb's 0-based slot: a number or numeric string is [`ftol`] less one,
+/// wrapping; another string matching a `PaperDollItemFrame.dbc` slot name (`0xad4350`, compared
+/// without case by `0x76e780`) is its row's slot id as stored, which is 1-based
+/// (`GetInventorySlotInfo` pushes it as is, `0x5e7df5`), so `"HeadSlot"` reads the neck; anything
+/// else is the caller's 0, the head.
 pub(crate) fn inventory_slot0(lua: &Lua, v: Value) -> mlua::Result<i32> {
-    Ok(lua.coerce_number(v)?.map_or(0, |n| ftol(n).wrapping_sub(1)))
+    if let Some(n) = lua.coerce_number(v.clone())? {
+        return Ok(ftol(n).wrapping_sub(1));
+    }
+    let Value::String(name) = v else { return Ok(0) };
+    Ok(super::char_stats::slot_id_by_name(&name.to_string_lossy()).map_or(0, |id| id as i32))
 }
 
 /// Build 12340's `__ftol2_sse` (`0x88b9c0`): with SSE2 present (`0x414e28`'s CPUID test) a
@@ -80,6 +87,12 @@ pub(crate) fn positive_number_flag(lua: &Lua, v: Value) -> mlua::Result<bool> {
 pub(crate) fn coerced_number(lua: &Lua, v: Option<Value>) -> f64 {
     v.and_then(|v| lua.coerce_number(v).ok().flatten())
         .unwrap_or(0.0)
+}
+
+/// An `lua_isnumber`-gated optional (`0x84df20` then `lua_tonumber`): a number or numeric string
+/// is read, anything else, absent included, is `None` for the caller's default; never a raise.
+pub(crate) fn optional_number(lua: &Lua, v: Option<&Value>) -> Option<f64> {
+    v.and_then(|v| lua.coerce_number(v.clone()).ok().flatten())
 }
 
 /// `lua_isnumber` (`0x84df20`) as a predicate: a number or a numeric string; absent is false.

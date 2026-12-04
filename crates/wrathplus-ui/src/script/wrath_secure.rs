@@ -41,7 +41,9 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     // token's unit; else the pet book's casts through the pet. Unknown ids cast nothing.
     g.set(
         "CastSpellByID",
-        lua.create_function(|lua, (id, target): (Value, Option<String>)| {
+        lua.create_function(|lua, (id, target): (Value, Value)| {
+            // The target is a bare `lua_tolstring` (`0x53e0c2`): a non-string is none.
+            let target = super::binding_abi::optional_string(lua, &target);
             let Some(id) = number(&id).and_then(|n| u32::try_from(n as i64).ok()) else {
                 return Err(mlua::Error::runtime(
                     "Usage: CastSpellByID(spellID[, target])",
@@ -323,8 +325,10 @@ mod tests {
         )
         .unwrap();
         s.fire_event("BAG_UPDATE", vec![]);
-        s.fire_event("UNREGISTERED_EVENT", vec![]);
-        let count = r#"return select(2, GetEventCPUUsage("UNREGISTERED_EVENT"))"#;
+        // A real 12340 event no frame here registered: the census of fired names
+        // (`every_event_we_fire_is_an_event_the_reference_has`) reads this call too.
+        s.fire_event("PLAYER_MONEY", vec![]);
+        let count = r#"return select(2, GetEventCPUUsage("PLAYER_MONEY"))"#;
         assert_eq!(s.eval::<i64>(count).unwrap(), 1);
         s.run("ResetCPUUsage()").unwrap();
         assert_eq!(

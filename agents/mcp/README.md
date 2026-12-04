@@ -21,7 +21,7 @@ wrath-mcp's tools, in served order:
 | `read_file(path, offset?, limit?)` | `GET /files/<module>` | the file's text, or lines `offset`.. under a header line |
 | `write_file(path, content)` | `PUT /files/<module>`, then `AgentReload` if loaded | `created`/`wrote <path> (N chars)` and whether the module was reloaded |
 | `edit_file(path, old, new, replaceAll?)` | `GET`, then as `write_file` | `edited <path> (N replacement(s)) (N chars)`, or a refusal |
-| `delete_file(path)` | `DELETE /files/<module>` | `deleted <path>`; a loaded module stays loaded |
+| `delete_file(path)` | `DELETE /files/<module>`, then `AgentUnload` if loaded | `deleted <path>` and whether a loaded module was stopped and unloaded (or any stop/unload error) |
 
 Ours:
 
@@ -30,13 +30,14 @@ Ours:
 | `list_files()` | `GET /files` | your `.lua` files, one path per line |
 | `read_scratchpad()` | (none) | the scratchpad as it is now |
 | `read_events(since?, names?, exclude?, wait_ms?, limit?)` | `GET /events` | `{events, next, missed}`; pass `next` as the next `since` |
-| `client_status()` | `GET /status` | `{state, in_world, ui_ready, cinematic, time, player, nav, contract}` (`nav`: where walking routes come from; `contract`: the contract the client keeps to) |
+| `client_status()` | `GET /status` | `{state, in_world, ui_ready, cinematic, time, player, world, nav, contract}` (`world`: map id, position, facing, area and zone ids; `nav`: where walking routes come from; `contract`: the contract the client keeps to) |
 | `take_screenshot(scale?)` | `GET /screenshot?scale=S` | PNG image content, scale 0.5 by default, and its frame as text (the `X-Agent-Frame` header): `{frame, width, height, camera, player}` |
 | `world_point(u, v, frame?)` | `GET /point?u=…&v=…&frame=N` | the world point at pixel (u, v) of that screenshot: `{x, y, z, hit, distance, range, bearing, turn, pitch, frame}`, or `{why, bearing, turn, pitch, frame}` when the ray meets nothing loaded |
 | `search_lua(query, kinds?, limit?)` | `GET /lua/search?q=…&kind=…&limit=…` | what exists to call, by kind: `builtin` helpers (signature, doc, file:line), your modules' matching lines (`own`), the stock API's functions with the note above each binding (`api`: what it returns, where it is bound), and lines of the stock UI's own Lua and XML from your install with the lines around them (`framexml`); all four by default, framexml hits last |
 | `read_lua_doc(name)` | `GET /lua/doc?name=…` | one built-in's signature, doc and source; a module's source; a stock API function's binding note, place and Rust source; or from the stock UI a function's source, a file's functions, or `File.lua:line` with the lines around it |
 | `character_scorecard(sample?)` | (the judge's samples) | current values, needs (gaps) and trends; see [Scorecard and judge](#scorecard-and-judge) |
 | `propose_file(path, content, claim)` | (the judge) | `{trial, version, ahead}`: a candidate, trialled before it is kept |
+| `end_trial(trial, keep, reason)` | (the judge) | ends a running trial early, keeping `candidate`, `champion` or `as_is` (the client's copy) as the champion, or withdraws a queued one; logged as "ended early by the agent: <reason>" |
 | `judge_ledger(module?, limit?)` | (the judge) | the running trial, the queue, and every trial with its windows and verdict |
 
 Lua runs in the UI's VM against the stock WoW 3.3.5a API. With the port open, the movement
@@ -129,40 +130,61 @@ to one needs number whose change per hour is an objective.
 when the rule was made, an optional `recorded:` when it was written), the cost since each was
 made from these samples (from its record, worded "since recorded", when no `set` is known), and
 stall detection over a harness's review windows.
-Both example harnesses use it; nothing in it enforces or removes a rule.
+Both example harnesses use it; nothing in it enforces or removes a rule. Beside it,
+`src/hygiene.ts` finds the modules that are rules in code (a built-in overridden or turned off, a
+built-in fact replaced, a stock function wrapped, a blacklist), for the reviews to list with their
+age.
 
 **The judge** (`src/judge.ts`) decides which module changes are kept. `propose_file` keeps the
 candidate as a version in the judge's folder and queues a trial. The champion is the module as
 the judge last kept it, or as the client holds it at the first trial (no file: the champion is the
 module's absence). With the character in the world the judge runs the two in alternating windows,
-pairs in ABBA order so drift cancels, loading one or the other between windows (`stop()` on a
-loaded module that has one, then the file and `AgentReload`). The first seconds of a window
+pairs in ABBA order so drift cancels, loading one or the other between windows (writing the file
+and calling `AgentReload`, or deleting the file and calling `AgentUnload` when the arm is the
+module's absence; both stop the previously loaded instance once, and a `stop()` error aborts the
+trial and pauses further trials until a UI reload or client restart restores VM isolation). The
+first seconds of a window
 settle and are not scored. Each window is scored on these objectives:
 
 | Objective | Better | Tolerance (larger of) |
 |---|---|---|
 | `xp_per_hour` | higher | 10% of the champion |
-| `gold_per_hour` | higher | 1000 copper/h, 15% |
 | `quests_per_hour` | higher | 1/h, 15% |
+| `gold_per_hour` | higher | 1000 copper/h, 15% |
 | `exploration_per_hour` (new zones and subzones) | higher | 2/h, 20% |
 | `skill_per_hour` (profession skill-ups) | higher | 2/h, 15% |
-| `deaths_per_hour` | lower | 1/h, and 2 deaths apart |
+| `deaths_per_hour` (reported, not deciding) | lower | 1/h, and 2 deaths apart |
 | `idle_share` | lower | 0.05 |
 | `needs_gap_per_hour` | lower | 0.05/h |
 
-The verdict is Pareto-style: the candidate is promoted if at least one objective improves and none
-regresses, each beyond its tolerance and with the mean pair difference at least one standard error
+The verdict is Pareto-style: the candidate is promoted if at least one deciding objective improves
+and none regresses, each beyond its tolerance and with the mean pair difference at least one standard error
 from zero (`min_t`); otherwise the champion is put back. With fewer valid pairs than
 `min_valid_pairs` the trial is inconclusive and the champion stays. The ledger keeps, per
 objective, both means, the mean difference, its share of the champion, the tolerance, `n`, `sd`,
 `t` and `d` (Cohen's d of the pair differences).
 
+The deciding objectives are xp/h, quests/h, gold/h, exploration/h, skill-ups/h, idle share and the
+needs gap: any of them improving can promote, and any of them regressing vetoes. xp/h and
+quests/h are listed first, which is presentation order only: the rule above weighs every deciding
+objective alike. Deaths/h is `report_only`: computed, kept in the ledger and named in the reasons
+("regressed (reported, not deciding)"), but it neither promotes nor vetoes. A death already costs
+every rate the time it takes, so a veto on deaths/h counted it twice and turned away bolder
+modules that level faster.
+
+`report_only` defaults to `true` for deaths/h even under a `judge.json` that customises its
+`abs`, `rel` or `better` and says nothing of `report_only` (overrides are laid over the default
+field by field). To keep the old veto, say so: `"deaths_per_hour": { "report_only": false }`.
+
 A window is void when the client restarts, the UI reloads, the samples stop for long, another
 character plays or a stock function is replaced: what can't be measured. A void pair is replaced
-by a spare (`extra_pairs`). A death does not void its window: its deaths count in deaths/h and the
+by a spare (`extra_pairs`). A death does not void its window: its deaths count in deaths/h (reported) and the
 time it cost (dying, the corpse run) in every rate. (`void_on_death: true` in `judge.json` voids
 such windows for the rates, still counting their deaths.) A module written by hand during a
-trial stops it, leaving the module as saved. If this server restarts mid-trial the trial is
+trial stops it, leaving the module as saved. The agent may also end a trial on purpose with
+`end_trial`, as at a stall, where progress outranks an unfinished measurement: what it keeps
+becomes the champion, and the ledger's `ended` entry (`ended_early`) carries its reason and the
+verdict the windows so far would give (`provisional`). If this server restarts mid-trial the trial is
 abandoned and the champion put back; queued proposals resume.
 
 Defaults (window 12 min, settle 30 s, 3 pairs, 2 spare, 2 needed, `min_t` 1, tolerances above)
@@ -172,8 +194,8 @@ are overridden by `<judge dir>/judge.json`, read at each trial's start and recor
 { "window_minutes": 15, "pairs": 4, "objectives": { "xp_per_hour": { "rel": 0.05 } } }
 ```
 
-The judge's folder is out of the agent's reach: no tool writes it but `propose_file`, which only
-appends, Lua has no file access, and the server refuses a folder inside the modules folder. Every
+The judge's folder is out of the agent's reach: no tool writes it but `propose_file` and `end_trial`,
+which only append, Lua has no file access, and the server refuses a folder inside the modules folder. Every
 proposal, window and verdict is a line in `<judge dir>/ledger.jsonl`, read with `judge_ledger`.
 
 ## Environment

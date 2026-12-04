@@ -36,9 +36,11 @@ impl RegionHandle {
 
 mod arena;
 mod handle_map;
+mod protection;
 
 use arena::Arena;
 pub(crate) use handle_map::HandleMap;
+pub use protection::{Guarded, Protection};
 
 // ── Widget kinds ─────────────────────────────────────────────────────────────────────────────
 
@@ -119,6 +121,8 @@ pub struct Frame {
     pub user_placed: bool,
     /// `SetDontSavePosition` (12340 `0x4a08c0`, `+0xb4 & 0x80000`): the layout cache skips it.
     pub dont_save_position: bool,
+    /// The protection word (`+0x60`), which only `IsProtected` reads here; nothing is refused.
+    pub protection: Protection,
     /// `SetToplevel` (`0x775440`): bit `0x1` of the flag word `[frame+0xb4]` (`movable` `0x100`,
     /// `resizable` `0x200`, all set by `0x76a3c0`). It raises nothing; `CSimpleTop::Raise`
     /// (`0x7650f0`) raises the nearest toplevel self-or-ancestor of a clicked or shown frame.
@@ -153,6 +157,8 @@ pub struct Region {
     /// `Region:SetParent(nil)`: unlinked and not drawn, but not destroyed (`0x77fd10` with a null
     /// parent). The owner's `regions` keeps it so `destroy` frees it; `SetParent(frame)` relinks.
     pub detached: bool,
+    /// The protection word: only implicit (an object anchored to it), as the loader never sets it.
+    pub protection: Protection,
 }
 
 // ── The arena ────────────────────────────────────────────────────────────────────────────────
@@ -179,6 +185,8 @@ pub struct WidgetArena {
     /// The live EditBoxes, kept the same way, for the resize re-seat (`reseat_resized`) and the
     /// tick's walk, which flushes every shown box.
     editbox_kinds: Vec<FrameHandle>,
+    /// Every object whose protection word was ever set ([`WidgetArena::guarded`]).
+    guarded: Vec<Guarded>,
 }
 
 impl Default for WidgetArena {
@@ -222,6 +230,7 @@ impl WidgetArena {
             tooltip_kinds: Vec::new(),
             minimap_kinds: Vec::new(),
             editbox_kinds: Vec::new(),
+            guarded: Vec::new(),
         }
     }
 
@@ -365,6 +374,7 @@ impl WidgetArena {
             max_resize: (0.0, 0.0),
             user_placed: false,
             dont_save_position: false,
+            protection: Protection::default(),
             toplevel: false,
             scale: 1.0,
             effective_scale: parent_scale,
@@ -530,6 +540,7 @@ impl WidgetArena {
             sub_level,
             decl_seq,
             detached: false,
+            protection: Protection::default(),
         });
         let handle = RegionHandle { index, generation };
         self.frame_mut(owner)

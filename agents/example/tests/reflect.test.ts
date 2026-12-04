@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EMPTY_QUEST_LOG, OVERRIDES_HEAD } from "../../mcp/src/hygiene.ts";
 import { ModuleVersions } from "../src/modules.ts";
 import { Notes, sharedRule } from "../src/notes.ts";
 import type { Decision, HoldDecision, TimeShares } from "../src/policy.ts";
@@ -237,6 +238,23 @@ test("resting a lot with meat and cloth in the bags and no profession is pointed
   expect(unusedTrade({ ...w, trade: undefined })).toBeNull();
 });
 
+test("broken gear is named in the review, with the money to repair it", () => {
+  const { clock, r } = setup({ settleMs: 0, minGapMs: 0 });
+  const worst = [
+    { slot: 3, name: "Shoulder", cur: 0, max: 40 },
+    { slot: 5, name: "Chest", cur: 0, max: 70 },
+  ];
+  r.sample({ level: 23, xp: 100, max: 20_000, gear: { broken: 7, low: 2, worst }, money: 47_600 });
+  clock.now = 10 * MIN;
+  r.trigger("asked");
+  expect(r.check()).toContain("Gear: 7 items broken (0 durability), 2 under 20% (Shoulder 0/40, Chest 0/70); you have 4g 76s.");
+  // Nothing worn down: no line.
+  r.sample({ level: 23, xp: 200, max: 20_000, gear: { broken: 0, low: 0, worst: {} }, money: 47_600 });
+  clock.now = 20 * MIN;
+  r.trigger("asked");
+  expect(r.check()).not.toContain("Gear:");
+});
+
 test("a sample out of the world (level 0) is not a sample: the next one in the world gains nothing", () => {
   const { clock, r } = setup();
   r.sample({ level: 14, xp: 65, max: 12_300 });
@@ -402,4 +420,29 @@ test("replay: a ban rewritten and kept every review for 30 h shows its whole his
   // The rule never kept is not in the history block.
   expect(decision).not.toContain('"no fishing"');
   rmSync(home, { recursive: true });
+});
+
+test("each review lists the modules that override built-ins or wrap stock functions; a stall with an empty quest log says so", () => {
+  const overrides = ["quests.gate: replaces global AcceptQuest; no rule line; unchanged for 3.0 d"];
+  const { clock, r } = setup({ overrides: () => overrides, stall: { xpWindows: 1 } });
+  const sampled = (quests: number, xp = 0) => {
+    const start = clock.now;
+    r.sample({ level: 14, xp: 65, max: 12_300, quests });
+    for (let m = 1; m <= 30; m++) {
+      clock.now = start + m * MIN;
+      r.sample({ level: 14, xp: 65 + (xp * m) / 30, max: 12_300, quests });
+    }
+    return r.reflect();
+  };
+  const moving = sampled(0, 600);
+  expect(moving).toContain(`${OVERRIDES_HEAD}\n- quests.gate: replaces global AcceptQuest`);
+  // Experience coming in: no stall, nothing said about the log.
+  expect(moving).not.toContain(EMPTY_QUEST_LOG);
+  const stuck = sampled(0);
+  expect(stuck).toContain("STALL:");
+  expect(stuck).toContain(EMPTY_QUEST_LOG);
+  // Quests in the log: the stall says nothing about it.
+  expect(sampled(3)).not.toContain(EMPTY_QUEST_LOG);
+  // No overrides: no list.
+  expect(setup().r.reflect()).not.toContain(OVERRIDES_HEAD);
 });

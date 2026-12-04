@@ -12,8 +12,13 @@
 // flat for several reviews (agents/mcp/src/rules.ts), the review states it and asks for a decision:
 // a concrete change is the expected answer, and keeping things as they are takes an argument. The
 // rules kept or rewritten again and again during the stall are shown with the agent's own reasons,
-// and its last `keep:` note is quoted back. Which change is never suggested, and nothing is enforced.
+// and its last `keep:` note is quoted back. The modules that override built-ins, wrap stock
+// functions or keep blacklists (agents/mcp/src/hygiene.ts) are listed with their age, asking whether
+// each still earns its keep; a stall with an empty quest log says so plainly. Which change is never
+// suggested, and nothing is enforced.
 
+import { asGear, gearLine } from "../../mcp/src/gear.ts";
+import { EMPTY_QUEST_LOG, OVERRIDES_HEAD } from "../../mcp/src/hygiene.ts";
 import type { Change, ModuleVersions } from "./modules.ts";
 import { line as changeLine } from "./modules.ts";
 import type { Decision, HoldDecision, TimeShares } from "./policy.ts";
@@ -35,11 +40,16 @@ export interface XpSample {
   level: number;
   xp: number;
   max: number;
+  /** Quests in the log (GetNumQuestLogEntries' second return), when read. */
+  quests?: number;
   /** Professions.digest(): secondary professions known, reagents held for them, food held. */
   trade?: { professions: number; reagents: number; food: number };
+  /** Upkeep.durability(): worn gear's wear (agents/mcp/src/gear.ts), and the money carried. */
+  gear?: unknown;
+  money?: number;
 }
 
-export const XP_LUA = `return { level = UnitLevel("player") or 0, xp = UnitXP("player") or 0, max = UnitXPMax("player") or 0, trade = Professions and Professions.digest and Professions.digest() or nil }`;
+export const XP_LUA = `return { level = UnitLevel("player") or 0, xp = UnitXP("player") or 0, max = UnitXPMax("player") or 0, quests = select(2, GetNumQuestLogEntries()), trade = Professions and Professions.digest and Professions.digest() or nil, gear = Upkeep and Upkeep.durability and Upkeep.durability() or nil, money = GetMoney and GetMoney() or nil }`;
 
 /** The goal planner's facts now (`Reflection.observe`), or false without wp.goals. */
 export const FACTS_LUA = "return Goals and Goals.facts() or false";
@@ -74,6 +84,9 @@ export interface ReflectOptions {
   memory?: () => string;
   /** The rules the agent set itself (its rule tools, its modules' `-- rule:` lines), read at each review. */
   rules?: () => Rule[];
+  /** The modules that override built-ins, wrap stock functions or keep blacklists, a line each
+   *  (agents/mcp/src/hygiene.ts `overrideLines`), read at each review. */
+  overrides?: () => string[];
   /** What happened since a time (in-world hours, XP, quests, deaths), for each rule's cost line;
    *  called once a review, returning the measure for that review. */
   measure?: () => (from: number) => Cost | undefined;
@@ -413,6 +426,9 @@ export class Reflection {
     const memory = this.options.memory?.() ?? "";
     const lastSaid = lastKeepNote(memory);
     const history = { rules, now, ...(lastSaid ? { lastSaid } : {}) };
+    const overrides = this.options.overrides?.() ?? [];
+    const emptyLog = (stall || stalled(score, w)) && this.#xp?.quests === 0;
+    const gear = gearLine(asGear(this.#xp?.gear), this.#xp?.money);
     const text = digest(reasons, w, score, this.options.fast?.(), this.options.versions?.changelog(undefined, 200) ?? [], {
       memory,
       ...(this.#facts ? { facts: this.#facts } : {}),
@@ -421,6 +437,9 @@ export class Reflection {
         return ruleLine(r, from === undefined ? undefined : measure?.(from));
       }),
       ...(stall && rules.some(fromRecordOnly) ? { rulesNote: OLDER_THAN_RECORD } : {}),
+      ...(overrides.length ? { overrides } : {}),
+      ...(gear ? { gear } : {}),
+      ...(emptyLog ? { questLog: EMPTY_QUEST_LOG } : {}),
       ...(stall ? { decision: decisionRequest(stall, KEEP, rules.length, "reviews", history) } : {}),
     });
     this.reviews++;
@@ -451,12 +470,23 @@ export function digest(
   score: Score,
   fast: FastTier | undefined,
   changes: Change[],
-  notes: { memory?: string; facts?: Record<string, unknown>; rules?: string[]; rulesNote?: string; decision?: string } = {},
+  notes: {
+    memory?: string;
+    facts?: Record<string, unknown>;
+    rules?: string[];
+    rulesNote?: string;
+    overrides?: string[];
+    gear?: string;
+    questLog?: string;
+    decision?: string;
+  } = {},
 ): string {
   const out: string[] = [];
   out.push(`Reflection (${reasons.join("; ")}). Since your last review, ${score.window_minutes} min ago:`);
   const stall = stalled(score, w);
   if (stall) out.push(stall);
+  if (notes.questLog) out.push(notes.questLog);
+  if (notes.gear) out.push(notes.gear);
   const rate = (v: number | null) => (v === null ? "n/a" : v.toLocaleString("en"));
   out.push(
     [
@@ -472,6 +502,7 @@ export function digest(
   if (notes.rules?.length) {
     out.push(`${RULES_HEAD}\n${notes.rules.map((r) => `- ${r}`).join("\n")}${notes.rulesNote ? `\n${notes.rulesNote}` : ""}`);
   }
+  if (notes.overrides?.length) out.push(`${OVERRIDES_HEAD}\n${notes.overrides.map((o) => `- ${o}`).join("\n")}`);
   if (w.deaths.length) out.push(`Deaths:\n${w.deaths.map((d) => `- ${clock(d.at)} ${d.cause ?? "cause not reported (no fight review)"}`).join("\n")}`);
   if (w.levels.length) out.push(`Levels reached: ${w.levels.join(", ")}.`);
   const trade = unusedTrade(w);
@@ -638,6 +669,7 @@ export const STALL_GUIDANCE = `Fix the stall as a coding agent fixes a hang: fin
    - A goal is blocked and nothing else is planned (goals shows the plan and the facts): teach the action or the fact it is missing, or drop the goal so progress runs.
    - A quest cannot be handed in or worked: Quests.where(id) gives the hand-in and its text; go there (a goal action), or abandon the quest so it stops blocking.
    - You were waiting for an answer, a decision or a permission. Nobody will give one. Take the decision now with what you know and write it in MEMORY.md.
+   - You were waiting to measure a change (its number to watch) or for a hold-off or cooldown of your own to run out. Measurement serves progress: a stall outranks an unfinished measurement, and a hold-off you wrote is one of your rules (rule_set it, with its why). Change it now.
 2. Make the change in this turn: the module or goal that removes the cause (write_file or edit_file, which reloads a loaded module, push_goal), tested with run_snippet, then note_change with idle % as the number to watch.
 3. End the turn with the character doing something: an activity running or a plan the runner is acting on (goals shows it).
 "No change", "the blockers are not in my modules" and "waiting on a decision" are not outcomes of this review: the stall is the bug, and it is yours to fix.`;

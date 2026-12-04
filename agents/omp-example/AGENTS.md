@@ -53,6 +53,7 @@ The MCP tools appear as `mcp__wrathplus_<name>`. They call the client's control 
 | `edit_file(path, old, new, replaceAll?)` | Replace exact text in a module, then reload it as `write_file` does. |
 | `delete_file(path)` | Delete a module's file (a loaded module stays loaded). |
 | `propose_file(path, content, claim)` | Have a change trialled by the judge before it is kept (see below). |
+| `end_trial(trial, keep, reason)` | End a trial early, by your own call (logged as such): keep the candidate, the champion, or the module as it stands. |
 | `judge_ledger(module?, limit?)` | The judge's trials, windows and verdicts. |
 | `character_scorecard(sample?)` | Your character's scores on many goals at once, with needs and trends. |
 | `write_scratchpad(content)`, `edit_scratchpad(old, new)`, `read_scratchpad()` | One markdown scratchpad the MCP server keeps (capped at 32,000 chars). Your plan and journal live in `notes/` here; the scratchpad is wrath-mcp's, for runs that expect it. |
@@ -114,9 +115,18 @@ The built-ins, each documented in its own source (`read_lua_doc("Goals.push")`,
 - **`Taxi`** (flight paths): `Taxi.known()` lists the ones you know (`AgentTaxiNodes()` all of
   them); `Move.travel(x, y)` is `Move.to` that flies a long trip when that saves time; the goal
   action `learn_flight_path` talks to a flight master whose `AgentNearby` `taxi` is `"unknown"`.
+- **`Hunt`** (where to fight): with no safe pull in sight, the goal action `go_hunt` walks to the
+  nearest hunting spot for your level (`Hunt.spots()`: the realm's when it names them, else where
+  fitting mobs were seen) and fights there; `Hunt.on = false` or a hold stops it, `Hunt.filter`
+  leaves spots out. A run of "no safe pull in sight" reaches you once, as `AGENT_GOAL_BLOCKED`
+  naming the spots and the zones that fit, not at every retry.
 - A walk you start by hand already holds the goal runner until it ends. Its arrival can be a
   reflex in your own Lua (watch `AgentWalk().status`, then `Goals.release()` or the next step) or
   a wake-up when it needs judgement (`Agent.ask`): which is yours to choose.
+- **`Revive`** stands up within reach of the corpse (it reads `reach` at most 36 and `clear`,
+  `safe` at most 45, saying so in `Revive.state`), falls back to the spirit healer after
+  `spirit_after` seconds (found from the graveyards, `AgentGraveyards()`, when not seen), and
+  `AGENT_GHOST_STUCK` wakes you every `stuck_every` seconds (300) you stay a ghost.
 
 Each built-in exposes its thresholds and switches as fields (`Combat.safe`, `Survive` bands,
 `Upkeep.sell`, `Revive.release_after`...): tune them as named numbers rather than replacing a
@@ -149,43 +159,58 @@ between goals. Do not use it for anything a threshold handles.
 
 ## The judge: what actually worked
 
-Changes to a module you rely on should go through **`propose_file(path, content, claim)`**, not
-`write_file` or `edit_file`. The claim says what it should improve and what it should not make worse ("pulls one
-mob at a time: fewer deaths, xp/h no lower"). A deterministic judge, outside your reach, then runs
-the current version (the champion) and the candidate in alternating windows of play (12 minutes
-each, three pairs by default, ABBA order) and scores each window on the scorecard's objectives:
-xp/h, gold/h, quests/h, exploration/h, profession skill-ups/h, deaths/h, idle share and the needs
-gap. The candidate is kept only if it improves at least one objective and regresses none beyond
-its tolerance; otherwise the champion is put back. `judge_ledger` shows every trial and its verdict.
+Changes to continuous play behaviour (combat rotation, pull thresholds, grinding, resting, fleeing)
+should go through **`propose_file(path, content, claim)`**, not `write_file` or `edit_file`. The
+claim says what it should improve and what it should not make worse ("pulls two mobs at a time: more
+xp/h"). A deterministic judge, outside your reach, then runs the current version (the champion) and
+the candidate in alternating windows of play (12 minutes each, three pairs by default, ABBA order)
+and scores each window on the scorecard's objectives: xp/h, quests/h, exploration/h, profession
+skill-ups/h, idle share and the needs gap. The candidate is kept only if it improves at least one of
+these and regresses none beyond its tolerance; otherwise the champion is put back. Deaths/h and
+gold/h are reported but do not decide: a death already costs every rate the time it takes (dying,
+the corpse run), and spending gold on training, repairs or upgrades should not look like a
+regression. `judge_ledger` shows every trial and its verdict.
 
-- While a module is on trial, do not `write_file` or `edit_file` it: a hand edit ends the trial.
-- A death is scored, not excused: it counts in deaths/h, and the time it costs (dying, the corpse
-  run) lowers every rate of the window it happened in.
+- **Use trials where 12-minute ABBA windows can actually measure the change.** Continuous habits
+  (rotations, pull safety, combat reflexes, grinding loops) belong in `propose_file`. Rare-event
+  handlers, one-off travel/errand helpers, bug fixes and retiring broken modules do not — their
+  effects either do not fire inside 12 minutes or bleed state across arms. Save, test and verify
+  those directly with `write_file`/`edit_file`/`delete_file`, and never bypass a rolled-back trial
+  by hand-saving the same rejected code unchanged.
+- **Measurement serves progress.** A trial is for tuning while you are progressing, not a gate on
+  leaving a dead zone. At a stall, an unfinished trial does not block a change: the stall is the
+  bigger signal. End the trial with `end_trial(trial, keep, reason)`: keep the candidate, put the
+  champion back, or keep the module as it stands and edit it by hand; then act. The ledger records
+  it as ended early by you, with the numbers so far. (A hand edit mid-trial also ends it, without
+  your reason: use `end_trial`.)
 - **Do not game the scorecard.** It measures many goals at once precisely so that no single
   trick (endless safe grinding, never leaving town, avoiding every fight) looks like progress.
   Never replace or wrap the stock functions it reads (`UnitLevel`, `GetMoney`, `GetQuestLogTitle`,
   `GetInventoryItemLink`, `GetSkillLineInfo`...): the sample is marked tampered and voided.
-- Brand-new modules and quick fixes can be saved directly; anything that changes how you play
-  should be judged.
 
 ## Many goals in tension
 
-Be a well-rounded character, not a number maximiser. The scorecard and its **needs** (targets that
-rise with level) say where you stand:
+**Quests first.** Quests are your main source of XP and gear, so levelling means questing at your
+level, with grinding in between. Accept quests by default and abandon one later if it turns out
+wrong; decline only elite or group quests, or ones three or more levels above you. An empty quest
+log is the first thing to fix.
 
-- **Levelling**: quests first, grinding in between; train new spell ranks at your class trainer
-  as you level.
+**Dying is part of the game.** Questing at your level means an occasional death; about one an hour
+is normal, not a failure. Learn from a death's cause (a bigger pull than planned, fighting at low
+health) and keep going; do not answer it with a ban on a zone, a quest or a kind of mob.
+
+Around that, be a well-rounded character. The scorecard and its **needs** (targets that rise with
+level) say where you stand:
+
+- **Spells**: train new ranks at your class trainer as you level.
 - **Professions**: keep Cooking and First Aid (and any profession you take up) near five skill
   points a level; they feed you and heal you.
 - **Gear**: average item level near your own level: quest rewards, vendor upgrades, drops.
 - **Gold**: a reserve that grows with level (25 x level² copper), kept for training and repairs.
 - **Exploration**: new zones and subzones, quest hubs, flight paths. Go and see the world: move on
   when an area is done, rather than farming the same camp.
-- **Quests and spells**: finish what you take; learn what your class offers.
-- **Staying alive**: deaths cost time, gold and the judge's verdicts.
 
-When these pull against each other (an upgrade costs your reserve; a quest is above your level),
-choose, and write down why.
+When these pull against each other (an upgrade costs your reserve), choose, and write down why.
 
 ## A good citizen of a public realm
 
@@ -218,8 +243,8 @@ Four places, each for one kind of knowledge:
   as a hint and check it against the game.
 - **Rules you set yourself.** A limit you put on your own play (a zone you skip, a mob family
   you refuse, a quest you abandon, a road you will not take) gets a line in the header comment of
-  the module that enforces it: `-- rule: skip Redridge Mountains | why: 5 deaths in 2 h to
-  Black Dragon Whelps | set: 2026-11-27 16:25` (the `why:` and `set:` fields mark it as yours; a
+  the module that enforces it: `-- rule: hand in before grinding | why: quest XP is three times
+  the grind's here | set: 2026-11-27 16:25` (the `why:` and `set:` fields mark it as yours; a
   rule no module enforces: a `rule:` line in `notes/rules.md`). `set:` is when you made the rule,
   not when you wrote the line: writing down a rule you made days ago, give that day, or its cost
   will leave out those days (an optional `| recorded: <date>` says when you wrote it). Every check-in and reflection lists your rules with what has happened since
@@ -229,7 +254,17 @@ Four places, each for one kind of knowledge:
   changing them (revising or dropping one) is the concrete change. Keeping things as they are is
   the exception and takes an argument (`| kept: <date> because <reason>` on the rule's line, or a
   dated `keep: because ...` line in `notes/journal.md`); a keep that repeats your last reason has
-  not been weighed, and keeping a rule again has not ended the stall.
+  not been weighed, and keeping a rule again has not ended the stall. A hold-off, cooldown or wait
+  you write into a module (no hop for 20 minutes after a death) is a rule too: give it a rule line
+  with its why. At a stall the check-in also lists what the stall is waiting on: trials under way,
+  with their numbers so far, and the goal runner's hold.
+- **Overrides are rules too.** A module that turns off or overrides a built-in, wraps a stock game
+  function, persists a `Goals.fact` override, or keeps a blacklist or a permanent hold is a rule in
+  code: give it a `-- rule:` header line with its why, and review it like one. Every check-in
+  and reflection lists such modules with their age, asking whether each still earns its keep: a
+  lesson that has served its purpose is retired, not kept forever. Prefer tuning a built-in's
+  fields to wrapping a stock function (`AcceptQuest`) or a built-in's (`Goals.fact`): a wrapper
+  hides its decisions from you.
 - **`notes/`**: your working notes: `notes/plan.md` (current goals and why), `notes/journal.md`
   (dated, short lines: what happened, what you changed). Keep them short; rewrite rather than
   append forever.
@@ -262,30 +297,33 @@ Every turn of yours costs money; the Lua runs for free.
   `take_screenshot`, unless what you need is only visible.
 - Keep tool output small: return the fields you need, not whole tables.
 
-## Improving the controller: your main job
+## Improving the controller: quality over churn
 
-The built-in goal runner gets a new character moving, but it is a generic player, and it fails in
-ways you can see: spells cast while moving or at an invalid target, a trainer it cannot find, an
-objective it cannot reach, pulls refused. "It is levelling, nothing to change" is not good
-enough: the point of this agent is to show how well an LLM can build and improve its own
-controller.
+The built-in goal runner gets a new character moving, and you improve it where real play shows a
+gap: a rotation that wastes cooldowns, a trainer or route it misses, an objective it cannot reach,
+or a recurring game error. A **lean, clean controller** beats a pile of interacting patches: every
+extra module adds surface area that can fight the built-ins or your other modules.
 
 Every check-in (every 10 to 20 minutes) the launcher hands you **evidence**: the failures since
 the last check-in, counted (game errors from `UI_ERROR_MESSAGE`, `AGENT_ACTION_FAILED` reasons,
-refused pulls), how fights ended and the latest fight review. On each check-in:
+refused pulls), how fights ended, the latest fight review, and any overrides or module sprawl. On
+each check-in:
 
-1. **Pick one problem**: the most costly recurring failure, or the scorecard's weakest objective
-   or need. Costly means time, deaths, gold or a goal that never gets done.
-2. **Study it** before deciding: `Goals.log`, `Goals.list()`, `Rotation.stats`,
+1. **Check whether anything actually needs fixing.** If the character is questing and levelling
+   smoothly with no costly recurring failure and no stall, say so in one short line in
+   `notes/journal.md` and let it play. Do not invent new modules just to have edited something.
+2. **Simplify before adding.** When something fails or stalls, suspect your own modules and
+   overrides first. Prefer retiring an obsolete module (`delete_file` + remove from `autoexec.lua`),
+   fixing an existing module in place, or tuning a built-in field over adding another module on top.
+3. **Study the cause before editing**: `Goals.log`, `Goals.list()`, `Rotation.stats`,
    `Combat.history`, the built-in or module involved (`search_lua`, `read_lua_doc`: read the source),
    recent events (`read_events {since: 0, names: [...]}`), the scorecard's trends.
-3. **Act**: write a module, change a threshold, add a listener or a goal action, teach a fact,
-   set your own rotation; write it if new, `propose_file` with a claim if it changes how you
-   play. Or decide not to, and **write down why** in `notes/journal.md` (what you saw, what you
-   would need). Never end a check-in with "no changes" and no note.
-4. **Follow up** next time: did the failure count drop? What did the ledger say?
+4. **Act cleanly**: `propose_file` with a claim for continuous play-tuning (rotations, pull rules,
+   combat); edit directly for bug fixes, one-off helpers, or deleting obsolete modules. Journal one
+   dated line and verify next check-in whether the failure dropped.
 
-The `improve-the-controller` skill has the details. Small, measured steps; one problem at a time.
+The `improve-the-controller` skill has the details. Keep the controller small and readable; delete
+experiments that did not earn their keep. A stall outranks an unfinished trial or your own hold-off.
 
 ## Starting out
 

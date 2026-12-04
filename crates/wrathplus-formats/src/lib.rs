@@ -132,10 +132,10 @@ mod page_text_material;
 pub use page_text_material::{load_page_text_material_catalog, PageTextMaterialCatalog};
 mod packages;
 pub use packages::{load_packages, PackageRow};
+mod mail_template;
+pub use mail_template::{load_mail_templates, MailTemplate, MailTemplateCatalog};
 mod stationery;
-pub use stationery::{
-    load_stationery_catalog, StationeryCatalog, StationeryRow, STATIONERY_DEFAULT,
-};
+pub use stationery::{load_stationery_catalog, StationeryCatalog, StationeryRow};
 mod lock;
 pub use lock::{
     load_lock_catalog, LockCatalog, LockSlot, GO_STATE_ACTIVE, GO_STATE_ACTIVE_ALTERNATIVE,
@@ -339,7 +339,7 @@ pub use wrathplus_wdt::{
 // The minimap tile hash catalog and the world-map DBCs.
 mod minimap_translate;
 pub use minimap_translate::{load_minimap_translate, MinimapTranslate};
-mod world_map_area;
+pub mod world_map_area;
 pub use world_map_area::{load_world_map_area_catalog, WorldMapArea, WorldMapAreaCatalog};
 mod world_map_overlay;
 pub use world_map_overlay::{
@@ -389,7 +389,7 @@ pub use elevators::{
 
 // The flight-master catalogs, nodes and direct-hop fares; `taxi` above holds the waypoints.
 mod taxi_nodes;
-pub use taxi_nodes::{load_taxi_nodes, TaxiNode, TaxiNodes};
+pub use taxi_nodes::{load_taxi_nodes, load_world_safe_locs, TaxiNode, TaxiNodes, WorldSafeLoc};
 mod taxi_path;
 pub use taxi_path::{load_taxi_paths, TaxiPath, TaxiPaths};
 

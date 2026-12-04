@@ -206,13 +206,15 @@ Local HTTP on `127.0.0.1` only, bearer token on every request, open only when th
 
 | Route | |
 |---|---|
-| `GET /status` | `{state, in_world, ui_ready, cinematic, time, player, nav, contract}`; `nav` says where walking routes come from, `contract` which contract the run keeps to |
+| `GET /status` | `{state, in_world, ui_ready, cinematic, time, player, world, nav, contract}`; `world` is the player's `{map, x, y, z, facing, area_id, zone_id}` (null out of the world), `nav` says where walking routes come from, `contract` which contract the run keeps to |
 | `POST /lua[?budget=N]` | run the body in the UI's Lua: `{ok, values, output}` or `{ok:false, error, output}` |
 | `GET /screenshot[?scale=0.5][&format=jpeg[&quality=85]]` | the next rendered frame, PNG or JPEG; the `X-Agent-Frame` header carries its frame number, camera and player |
 | `GET /point?u=…&v=…[&frame=N]` | the world point at pixel (u, v) of a screenshot, or the bearing when the ray meets nothing loaded |
 | `GET /events[?since=N][&names=…][&exclude=…][&wait_ms=M][&limit=K]` | UI events after cursor `N` (from now without one), filtered by name, long-polling: `{events, next, missed}` |
 | `GET /files`, `GET` / `PUT` / `DELETE /files/<module>` | the agent's own Lua modules, kept across restarts; `autoexec` runs on entering the world |
 | `GET /view?token=…` | a read-only page for people: the live frame, the character, events and the agent's Lua |
+| `GET /nearby[?yards=N]` | read-only, for the agent console: the objects the client knows within `N` yards (100 by default, at most 1,000), nearest first and at most 300, each with `AgentNearby`'s fields: `{me, yards, total, truncated, cinematic, objects}` |
+| `GET /quests` | read-only, for the agent console: the whole quest log, quests under a collapsed header included, read without selecting or folding anything: `{count, quests: [{id, title, level, tag, group, daily, header, complete, failed, objectives: [{text, type, done}]}]}` |
 
 Lua is the stock addon API plus a few agent functions (`AgentNearby`, `AgentFindNpc`,
 `AgentPosition`, `AgentTarget`, `AgentInteract`, `AgentQuestPOI`, `AgentZones`, `AgentPath`,
@@ -234,8 +236,17 @@ realm's `mod-agent-nav`; no extra port, no extra credentials).
   walk ends `failed` and `AgentWalk().note` says why.
 - Given as `x, y` alone, the target's floor is looked for on other levels too (a quest area in a
   town on several levels), by the realm as by a local search.
-- `AgentPath(x, y[, z])` also returns `{pending = true}` the first time. `AGENT_PATH_READY`
-  fires when the answer is in, and the next call for the same place returns the route.
+- `AgentPath(x, y[, z])` also returns `{pending = true}` the first time. `AGENT_PATH_READY(ok,
+  complete or why, x, y[, z])` fires when the answer is in, naming the target asked for, and
+  later calls for the same place return the route. The answer is kept per target: once you have
+  moved on (5 yards, or 30 seconds) it comes back with `stale = true` and `from` (where it
+  starts) while a fresh one is asked for, until you are 100 yards from its start (the realm's
+  start limit). A request that never reaches the realm (more than four targets waiting, or not
+  sent within 8 seconds) fires `AGENT_PATH_READY(false, why, x, y[, z])` too, as does every
+  request still out when the map changes or you leave the world; the answers held are forgotten
+  then. A target is its `x, y`, whether `z` was given, and `z` within 2.5 yards: two floors of
+  one spot are two targets.
+  `AgentNavSource()` says where routes come from (`local`, `realm` or `none`).
 - The realm limits each character: 5 requests a second and 240 a minute, 1500 yards a request
   (the client walks farther goals a leg at a time), 256 corners, 64 circles to avoid. The client
   keeps within them by itself; a refusal names the limit.
@@ -304,11 +315,12 @@ in Lua returns `"wrathbench"` or `nil`. Walking needs local mmaps under the cont
 | A walk's corners and end (`AgentMoveTo`'s `points` and `length`, `AgentWalk().route`; `AgentWalk().goal` is the point asked for, not the route's end) | hidden; `complete` stays | The same: the route is pathing detail, "the module's, not the agent's"; `complete = false` is the contract's `path_incomplete` |
 | `AgentMoveTo`, `AgentInteract` from afar, `AgentAvoid` | allowed | A move to a position is in the action set, walked over the mmaps; avoid circles only shape the agent's own request and answer nothing about the mesh |
 | `AgentTaxiNodes` (and `Taxi`) | allowed: the known nodes only | Node positions from `TaxiNodes.dbc` "are contract-clean too: they are the client's own cache", and "the window carries the mask's nodes only, as a flight map draws what the character has discovered". Known nodes come from `SMSG_SHOWTAXINODES` and `SMSG_TAXINODE_STATUS`, never the route table |
+| `AgentGraveyards` | allowed | `WorldSafeLocs.dbc` rows, where a released ghost appears: the client's own cache, as the taxi nodes are. `Revive` walks to them when it lost sight of the spirit healer |
 | `AgentZones` | allowed | `AreaTable.dbc` and `WorldMapArea.dbc` rows: client-cache knowledge, as the contract names maps from `Map.dbc` |
 | `AgentQuestPOI` | allowed | `SMSG_QUEST_POI_QUERY_RESPONSE` is served by name: "a packet the client receives" |
 | `AgentPoint`, the `world_point` and `take_screenshot` tools | allowed | The client's own mouse pick, through a pixel of a frame the agent was shown, against the terrain and models the client loaded from its own files ("the geometry a client has", as the contract's mover judges a line). It answers only what is on screen |
 | `AgentNearby`, `AgentFindNpc`, `AgentPosition`, `AgentCorpse`, `AgentTarget` | allowed | The objects the server sent this client, read through the client's own reaction, quest-marker and NPC-flag reading: "creatures, players, game objects … within update range, with the fields a client receives" |
-| The MCP server's `character_scorecard`, `propose_file`, `judge_ledger` | allowed | Harness-side: the scorecard samples through the stock API; nothing in it is game knowledge past the client |
+| The MCP server's `character_scorecard`, `propose_file`, `end_trial`, `judge_ledger` | allowed | Harness-side: the scorecard samples through the stock API; nothing in it is game knowledge past the client |
 
 The built-in modules play on under the contract. `Services` is refused once a zone and `Notice`
 once a zone or every 300 seconds, each saying why (`Services.why`, `Notice.portals_why`). The
@@ -325,7 +337,7 @@ as files (`list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`), 
 `client_status`,
 `take_screenshot`, `world_point`, `search_lua` and `read_lua_doc`, for Claude Code or any MCP
 client, plus a scorecard and a judge of the agent's own module changes (`character_scorecard`,
-`propose_file`, `judge_ledger`; see its README). It needs
+`propose_file`, `end_trial`, `judge_ledger`; see its README). It needs
 [Bun](https://bun.sh): `cd agents/mcp && bun install`.
 
 A project `.mcp.json` for Claude Code; the token is expanded from your environment, so it is not

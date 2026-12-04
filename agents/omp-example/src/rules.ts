@@ -17,7 +17,10 @@ import {
   rulesInNotes,
   StallWatch,
   type StallOptions,
+  waitingLines,
 } from "../../mcp/src/rules.ts";
+import { EMPTY_QUEST_LOG } from "../../mcp/src/hygiene.ts";
+import type { OpenTrial } from "../../mcp/src/judge.ts";
 import type { Sample } from "../../mcp/src/scorecard.ts";
 
 export const NOTES_RULES = "notes/rules.md";
@@ -43,9 +46,49 @@ export function readRules(modulesFolder: string | undefined, workDir: string): R
   ];
 }
 
+/** The journal's last `keep: because ...` line (its date and words), or undefined. */
+export function lastKeep(journal: string): string | undefined {
+  const line = journal.split("\n").findLast((l) => /\bkeep:\s*because\b/i.test(l));
+  return line?.replace(/^\s*[-*]\s+/, "").trim() || undefined;
+}
+
+/** The goal runner's hold, if any: Goals.holding() → reason, seconds waited, seconds left. */
+export const HOLD_LUA =
+  "if not (Goals and Goals.holding) then return nil end local r, w, left = Goals.holding() if not r then return nil end return { reason = r, waited = w, remaining = left }";
+
+/** The hold from HOLD_LUA's answer, or undefined. */
+export function holdOf(answer: unknown): Seen["hold"] {
+  const a = answer as { ok?: boolean; values?: unknown[] } | undefined;
+  const h = (a?.ok ? a.values?.[0] : undefined) as { reason?: unknown; waited?: unknown; remaining?: unknown } | undefined;
+  if (!h || typeof h.reason !== "string" || !h.reason) return undefined;
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+  const waited = n(h.waited);
+  const remaining = n(h.remaining);
+  return { reason: h.reason, ...(waited === undefined ? {} : { waited }), ...(remaining === undefined ? {} : { remaining }) };
+}
+
+/** What else the harness can see at a review: the judge's trials under way, the goal runner's hold,
+ *  the journal's last reasoned keep, and the modules that override built-ins or wrap stock
+ *  functions (agents/mcp/src/hygiene.ts `overrideLines`). */
+export interface Seen {
+  trials?: OpenTrial[];
+  overrides?: string[];
+  inventory?: string;
+  hold?: { reason: string; waited?: number; remaining?: number };
+  lastKeep?: string;
+}
+
 /** What a check-in or reflection message adds: each rule with its cost, and a stall's decision. */
 export interface Review {
   rules: string[];
+  /** The modules that override built-ins, wrap stock functions or keep blacklists, with their age. */
+  overrides?: string[];
+  /** One-line module sprawl / unused-file summary when the scripts folder is growing large. */
+  inventory?: string;
+  /** Worn gear's wear when anything is broken or under 20% (agents/mcp/src/gear.ts). */
+  gear?: string;
+  /** At a stall with an empty quest log: says so plainly. */
+  questLog?: string;
   /** Under the rules at a stall: a rule whose cost counts only from its record. */
   note?: string;
   decision?: string;
@@ -67,8 +110,8 @@ export class Reviewer {
   }
 
   /** The review for a window ending `now`, from the samples (all of them; empty without the
-   *  scorecard) and the rules. */
-  review(samples: Sample[], rules: Rule[], now: number): Review {
+   *  scorecard), the rules, and at a stall what it is waiting on (`seen`). */
+  review(samples: Sample[], rules: Rule[], now: number, seen: Seen = {}): Review {
     const window = costFromSamples(samples, this.#since, this.maxGapMs);
     const wallMinutes = (now - this.#since) / 60_000;
     this.#since = now;
@@ -85,10 +128,24 @@ export class Reviewer {
       const from = costStart(r);
       return ruleLine(r, from === undefined ? undefined : costFromSamples(samples, from, this.maxGapMs));
     });
-    if (!stall) return { rules: lines };
-    const decision = decisionRequest(stall, KEEP, rules.length, "check-ins");
+    const overrides = seen.overrides?.length ? { overrides: seen.overrides } : {};
+    const inventory = seen.inventory ? { inventory: seen.inventory } : {};
+    if (!stall) return { rules: lines, ...overrides, ...inventory };
+    const last = samples.at(-1);
+    const empty = last && Object.keys(last.quests ?? {}).length === 0 ? { questLog: EMPTY_QUEST_LOG } : {};
+    // Only the last keep of each rule is kept (its `kept:` field): one during the stall counts.
+    const decision = decisionRequest(stall, KEEP, rules.length, "check-ins", {
+      rules,
+      now,
+      keptAgain: 1,
+      waiting: waitingLines(seen.trials ?? [], now, seen.hold),
+      ...(seen.lastKeep ? { lastSaid: seen.lastKeep } : {}),
+    });
     return {
       rules: lines,
+      ...overrides,
+      ...inventory,
+      ...empty,
       ...(rules.some(fromRecordOnly) ? { note: OLDER_THAN_RECORD } : {}),
       decision: rules.length ? decision : `${decision} ${NO_RULES}`,
     };

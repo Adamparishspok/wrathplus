@@ -1,12 +1,12 @@
 //! Frame methods: visibility, hierarchy, strata, level, scale, alpha, backdrop and input flags.
 
-use mlua::{Lua, Table, Value};
+use mlua::{Lua, MultiValue, Table, Value};
 
 use crate::script::region_map::{set_shared, Side};
 
 #[path = "frame_strata.rs"]
 mod frame_strata;
-use crate::script::{event, Backdrop, Insets, Model};
+use crate::script::{binding_abi::bool_or_default, event, Backdrop, Insets, Model};
 use crate::widget::FrameKind;
 use frame_strata::strata_name;
 
@@ -251,9 +251,8 @@ pub(super) fn install(lua: &Lua, m: &Table) -> mlua::Result<()> {
         lua.create_function(|lua, this: Table| Ok(regions_of(lua, &this)?.len()))?,
     )?;
     // `SetParent` (`0x7a1550`): a frame, a name (`0x76c760`) or an explicit nil; an absent argument
-    // raises like an unknown name (`0x6f3400` gives -1), and so does a cycle (`0x87cb14`). As in
-    // the reference, hide fires before show, between `reparent_begin` and `reparent_finish`,
-    // since `fire_visibility_changes` reads each frame's live state for the direction.
+    // raises like an unknown name (`0x6f3400` gives -1), and so does a cycle (`0x87cb14`). The hide
+    // walk runs under the old parent, then the relink, then the show walk (12340 `0x4911b0`).
     set_shared(
         lua,
         m,
@@ -334,26 +333,27 @@ pub(super) fn install(lua: &Lua, m: &Table) -> mlua::Result<()> {
                     )));
                 }
             }
-            let hidden = {
-                let mut model = lua.app_data_mut::<Model>().expect("model");
-                model.arena.reparent_begin(h, new_parent)
+            // The same parent is a total no-op (`0x4911c2`), not even a layout touch.
+            let allowed = {
+                let model = lua.app_data_ref::<Model>().expect("model");
+                model.arena.reparent_allowed(h, new_parent)
             };
-            // None: the same parent, a total no-op (`0x76ab20`), not even a layout touch.
-            let Some(hidden) = hidden else { return Ok(()) };
-            // 3.3.5 always re-evaluates the show half, so a shown frame moved from a hidden
-            // parent under a visible one appears: `QuestLogDetailFrame_AttachToQuestLog` moves the
-            // shown detail pane under the open log and relies on it.
-            event::fire_visibility_changes(lua, hidden);
-            let shown = {
+            if !allowed {
+                return Ok(());
+            }
+            event::hide_walk(lua, h);
+            {
                 let mut model = lua.app_data_mut::<Model>().expect("model");
-                let shown = model.arena.reparent_finish(h, new_parent, true);
+                model.relink_parent(h, new_parent);
                 // A reparent moves the subtree's effective scale, a layout input and part of every
                 // descendant FontString's measure key.
                 model.touch_layout_reparent(h);
                 model.touch_measure_all();
-                shown
-            };
-            event::fire_visibility_changes(lua, shown);
+            }
+            // The show half runs for any shown frame under a visible parent (`0x491318`), so a
+            // shown frame moved from a hidden parent under a visible one appears:
+            // `QuestLogDetailFrame_AttachToQuestLog` relies on it.
+            event::show_walk(lua, h);
             Ok(())
         },
     )?;
@@ -576,15 +576,15 @@ pub(super) fn install(lua: &Lua, m: &Table) -> mlua::Result<()> {
             }
         })?,
     )?;
-    // Mouse interaction: `EnableMouse` gates hit-testing.
+    // EnableMouse gates hit-testing; it and the flag setters below read `0x815500`, default true.
     m.set(
         "EnableMouse",
-        lua.create_function(|lua, (this, enable): (Table, bool)| {
+        lua.create_function(|lua, (this, args): (Table, MultiValue)| {
             let h = frame_handle_of(lua, &this)?;
             lua.app_data_mut::<Model>()
                 .expect("model")
                 .arena
-                .set_mouse_enabled(h, enable);
+                .set_mouse_enabled(h, bool_or_default(args.front(), true));
             Ok(())
         })?,
     )?;
@@ -602,12 +602,12 @@ pub(super) fn install(lua: &Lua, m: &Table) -> mlua::Result<()> {
     // (`script::keyboard`), separate from having a handler (`0x76af00`).
     m.set(
         "EnableKeyboard",
-        lua.create_function(|lua, (this, enable): (Table, bool)| {
+        lua.create_function(|lua, (this, args): (Table, MultiValue)| {
             let h = frame_handle_of(lua, &this)?;
             lua.app_data_mut::<Model>()
                 .expect("model")
                 .arena
-                .set_keyboard_enabled(h, enable);
+                .set_keyboard_enabled(h, bool_or_default(args.front(), true));
             Ok(())
         })?,
     )?;
@@ -651,12 +651,12 @@ pub(super) fn install(lua: &Lua, m: &Table) -> mlua::Result<()> {
     // in the reference, and the one the wheel hit test gates on.
     m.set(
         "EnableMouseWheel",
-        lua.create_function(|lua, (this, enable): (Table, bool)| {
+        lua.create_function(|lua, (this, args): (Table, MultiValue)| {
             let h = frame_handle_of(lua, &this)?;
             lua.app_data_mut::<Model>()
                 .expect("model")
                 .arena
-                .set_mouse_wheel_enabled(h, enable);
+                .set_mouse_wheel_enabled(h, bool_or_default(args.front(), true));
             Ok(())
         })?,
     )?;
@@ -670,11 +670,11 @@ pub(super) fn install(lua: &Lua, m: &Table) -> mlua::Result<()> {
             ))
         })?,
     )?;
-    // Clamp-to-screen (`0x776c00`/`0x776cb0`, geometry flags bit 4): the layout resolve keeps the
-    // frame's rect inside the window, size preserved.
+    // SetClampedToScreen (`0x4a0d70`): the layout resolve keeps the rect inside the window.
     m.set(
         "SetClampedToScreen",
-        lua.create_function(|lua, (this, clamp): (Table, bool)| {
+        lua.create_function(|lua, (this, args): (Table, MultiValue)| {
+            let clamp = bool_or_default(args.front(), true);
             let h = frame_handle_of(lua, &this)?;
             let mut model = lua.app_data_mut::<Model>().expect("model");
             let changed = model.arena.is_clamped_to_screen(h) != clamp;
@@ -764,12 +764,7 @@ fn backdrop_from_table(t: &Table) -> mlua::Result<Backdrop> {
 }
 
 fn set_shown(lua: &Lua, this: &Table, shown: bool) -> mlua::Result<()> {
-    let h = frame_handle_of(lua, this)?;
-    let changed = {
-        let mut model = lua.app_data_mut::<Model>().expect("model");
-        model.arena.set_shown(h, shown)
-    };
-    event::fire_visibility_changes(lua, changed);
+    event::set_shown(lua, frame_handle_of(lua, this)?, shown);
     Ok(())
 }
 

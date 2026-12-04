@@ -7,15 +7,18 @@
 //! | `GET /status` | client state (login, character select, in world), `cinematic`, in world the player, where routes come from (`nav`) and the contract kept to (`contract`) |
 //! | `POST /lua[?budget=N]` | run the body in the UI's Lua; values, `print` output or the error |
 //! | `GET /screenshot[?scale=0.5][&format=jpeg[&quality=85]]` | the next rendered frame, PNG or JPEG; its camera and player in the `X-Agent-Frame` header (`look`) |
+//! | `GET /stream[?fps=30][&scale=1][&quality=75]` | `307` to the stream's own loopback port (same token and contract), which sends a headless client's frames live as MJPEG (`multipart/x-mixed-replace`), read back only while watched (`stream`, `stream_port`) |
 //! | `GET /point?u=…&v=…[&frame=N]` | what is at pixel (u, v) of a screenshot: a world point, or the bearing (`point`) |
 //! | `GET /events[?since=N][&wait_ms=M][&limit=K][&names=A,B_][&exclude=C*]` | UI events after cursor `N`, long-polling, filtered by name |
 //! | `GET /view?token=…` | a read-only page for people: the live frame, the character, events and the agent's Lua |
 //! | `GET /files`, `GET|PUT|DELETE /files/<module>` | the agent's own Lua modules (see `env`) |
 //! | `GET /lua/search?q=…[&kind=builtin,own,api][&limit=N]`, `GET /lua/doc?name=…` | what exists to call: built-ins, own modules, the VM's globals (`search`) |
+//! | `GET /nearby[?yards=N]`, `GET /quests` | read-only, for the agent console: what the client knows nearby, the quest log (`console`) |
 //!
-//! `/status` is `{state, in_world, ui_ready, cinematic, time, player, nav, contract}`. `player`
-//! is `null` out of the world, and in it until the player's own record has arrived (about a second after entering,
-//! while the level reads 0): an agent waits for `in_world` with a `player`. `cinematic` is true
+//! `/status` is `{state, in_world, ui_ready, cinematic, time, player, world, nav, contract}`.
+//! `world` is `{map, x, y, z, facing, area_id, zone_id}` in the world, else `null` (`console`).
+//! `player` is `null` out of the world, and in it until the player's own record has arrived (about
+//! a second after entering, while the level reads 0): an agent waits for `in_world` with a `player`. `cinematic` is true
 //! while a cinematic holds the client (a new character's intro, from the server's trigger until
 //! the world is back around the character): `AgentNearby` then lists what the server's camera
 //! sees and walking is refused, each saying so, until it ends or `StopCinematic()` skips it. The
@@ -29,7 +32,8 @@
 //!
 //! In Lua, besides the stock API: `AgentNearby([yards])`, `AgentFindNpc(service [, yards])`,
 //! `AgentPosition()`, `AgentTarget(guid)`, `AgentInteract(guid)`, `AgentCinematic()` (`world`),
-//! `AgentQuestPOI(quest)` (`quest_poi`), `AgentZones()` (`zones`), `AgentTaxiNodes()` (`taxi`), `AgentPath`, `AgentMoveTo`,
+//! `AgentQuestPOI(quest)` (`quest_poi`), `AgentZones()` (`zones`), `AgentTaxiNodes()` (`taxi`),
+//! `AgentGraveyards([x, y[, limit]])` (`graveyards`), `AgentPath`, `AgentMoveTo`,
 //! `AgentStop`, `AgentWalk`, `AgentServices` (`nav`, over local mmaps from `WOW_NAV_MMAPS`, else
 //! routes asked of the realm; services always from the realm), `AgentPoint(u, v [, frame])`
 //! (`point`), `AgentContract()` (`contract`), and the module functions (`env`).
@@ -49,10 +53,12 @@
 //! A request carrying `X-Agent-Contract: <name>` (the MCP server under `WOW_AGENT_CONTRACT`) is
 //! refused with 409 unless this client keeps that contract; `GET /status` always answers.
 
+mod console;
 mod contract;
 mod env;
 mod events;
 mod framexml;
+mod graveyards;
 mod look;
 mod lua;
 mod nav;
@@ -64,6 +70,8 @@ mod server;
 mod stock_api;
 #[cfg(test)]
 mod stock_extract;
+mod stream;
+mod stream_port;
 mod taxi;
 mod world;
 mod zones;
@@ -121,6 +129,8 @@ impl Plugin for AgentPlugin {
         };
         let (jobs, queue) = crossbeam_channel::unbounded();
         let events = Arc::new(EventLog::new());
+        let (world, world_link) = world::link();
+        let stream = wrathplus_world::headless::active().then(|| Arc::new(stream::Hub::default()));
         match server::start(
             port,
             Port {
@@ -129,6 +139,8 @@ impl Plugin for AgentPlugin {
                 events: events.clone(),
                 scripts: env::scripts_dir(),
                 contract: plan.agent_contract,
+                world: world.snapshot.clone(),
+                stream: stream.clone(),
             },
         ) {
             Ok(address) => info!("agent port: listening on http://{address}"),
@@ -137,19 +149,24 @@ impl Plugin for AgentPlugin {
                 return;
             }
         }
-        let (world, world_link) = world::link();
         let started = Instant::now();
+        if let Some(hub) = stream {
+            app.insert_resource(stream::Feed::new(hub, started))
+                .add_systems(Update, stream::drive);
+        }
         let (nav, nav_link) = nav::link(events.clone(), started, world.orders.clone());
         nav.set_contract(plan.agent_contract);
         let (pois, poi_link) = quest_poi::link();
         let (zones, zone_link) = zones::link();
         let (taxi, taxi_link) = taxi::link();
+        let (graveyards, graveyard_link) = graveyards::link();
         app.insert_resource(Link {
             world,
             nav,
             pois,
             zones,
             taxi,
+            graveyards,
             contract: plan.agent_contract,
             queue,
             events,
@@ -164,6 +181,7 @@ impl Plugin for AgentPlugin {
         .insert_resource(poi_link)
         .insert_resource(zone_link)
         .insert_resource(taxi_link)
+        .insert_resource(graveyard_link)
         .add_systems(Update, (pump_events, serve_jobs).chain())
         .add_systems(
             Update,
@@ -175,6 +193,7 @@ impl Plugin for AgentPlugin {
                 zones::load,
                 taxi::load,
                 taxi::mirror,
+                graveyards::load,
             ),
         );
         look::add_stamp(app);
@@ -202,6 +221,8 @@ struct Link {
     zones: zones::Handles,
     /// The flight paths and those known (`taxi`).
     taxi: taxi::Handles,
+    /// Where a released ghost appears (`graveyards`).
+    graveyards: graveyards::Handles,
     /// The observation contract kept to (`contract`); none: every assist on.
     contract: Option<contract::AgentContract>,
     /// The screenshots sent, to point into (`look`, `point`).
@@ -240,6 +261,9 @@ fn pump_events(
         }
         if let Err(e) = taxi::install(script.lua(), &link.taxi, &link.world, link.contract) {
             error!("agent port: flight paths: {e}");
+        }
+        if let Err(e) = graveyards::install(script.lua(), &link.graveyards, &link.world) {
+            error!("agent port: graveyards: {e}");
         }
         if let Err(e) = nav::install(script.lua(), &link.nav, &link.world) {
             error!("agent port: navigation functions: {e}");
@@ -297,6 +321,7 @@ fn serve_jobs(
     cinematic: Option<Res<wrathplus_app_world::cinematic::Cinematic>>,
     mut capture: Local<look::Capture>,
     ground: point::LiveGround,
+    areas: Option<Res<wrathplus_app_core::area::AreaTableRes>>,
 ) {
     for job in link.queue.try_iter() {
         match job {
@@ -355,6 +380,11 @@ fn serve_jobs(
                     Some(_) => true,
                     None => false,
                 };
+                // Where the player is, for the console to place a marker without Lua.
+                let here = in_world
+                    .then(|| link.world.snapshot.lock().ok().and_then(|s| s.me))
+                    .flatten();
+                let world = console::world(here, ground.area(), areas.as_deref().map(|a| &a.0));
                 let _ = reply.send(json!({
                     "state": state.map(|s| format!("{s:?}")),
                     "in_world": in_world,
@@ -362,9 +392,21 @@ fn serve_jobs(
                     "cinematic": cinematic.as_ref().is_some_and(|c| c.is_active()),
                     "time": link.started.elapsed().as_secs_f64(),
                     "player": player,
+                    "world": world,
                     "nav": nav::status(&link.nav),
                     "contract": contract::status(link.contract),
                 }));
+            }
+            // The console's quest log: stock bindings by index, outside the agent's port calls
+            // and not logged as its Lua (`console`).
+            Job::Quests { reply } => {
+                let answer = match &script {
+                    Some(script) => {
+                        console::quests_of(lua::read(script, console::QUESTS_LUA, DEFAULT_BUDGET))
+                    }
+                    None => json!({"ok": false, "error": "the UI is loading; try again"}),
+                };
+                let _ = reply.send(answer);
             }
             Job::Screenshot {
                 scale,

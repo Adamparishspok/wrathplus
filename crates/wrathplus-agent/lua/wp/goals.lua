@@ -14,10 +14,12 @@
 --       plan. A standing goal never finishes.
 --   Goals.drop(name)   Goals.list() → { { name, why, priority, standing, status, plan, note }, ... }
 --       highest first; status is "active", "blocked" (no plan reaches it now: AGENT_GOAL_BLOCKED
---       (name, why) once as it blocks), "done" or "failed".
+--       (name, why) once as it blocks, not while its own action fights; wp.hunt says a run of
+--       "no safe pull in sight" once instead, naming where to hunt), "done" or "failed".
 --   `progress` is always there, at the lowest priority: hand in, pick up, work objectives, train,
 --       sell and repair, rest, else walk to a known quest hub, else travel on from a zone we have
---       outlevelled, else grind, else look further afield or travel to a better zone.
+--       outlevelled, else grind, else go to a hunting spot for our level (wp.hunt's go_hunt), else
+--       look further afield or travel to a better zone.
 -- Facts, the planner's world state, read fresh each pass (Goals.facts(); Goals.fact(name, fn) adds
 --   one): quest_ready, objectives_open, quest_giver_near, quest_hub_known (a hub to walk to:
 --   below), hand_in_near, bags_full (fewer free
@@ -40,7 +42,8 @@
 --       so a failure backs off that one, not the whole action; `stop` undoes what an action that
 --       ended badly left going (its fight, its walk). Built in: hand_in_quests,
 --       pick_up_quests, visit_quest_hub, work_objective, train, sell_and_repair, buy_food, rest,
---       grind, seek_mobs, travel_to_zone (and wp.professions' learn_professions, craft).
+--       grind, seek_mobs, travel_to_zone (and wp.professions' learn_professions, craft; wp.taxi's
+--       learn_flight_path; wp.hunt's go_hunt).
 --       visit_quest_hub walks to the nearest quest hub (Goals.places' questgiver-hub, from the
 --       realm, and questgiver, the givers seen with a quest for us) further than Quests.reach, on
 --       this continent, in a zone that suits our level (Goals.zones(); none in a zone below or
@@ -155,7 +158,7 @@ local G = {
   -- A quest hub a visit found nothing at (and every hub this many yards from it: the town) is
   -- not walked to again for `hub_wait` seconds.
   hub_radius = 100, hub_wait = 900,
-  failures = {}, current = nil, held = nil, after = nil,
+  failures = {}, noops = {}, current = nil, held = nil, after = nil,
 }
 
 local facts_fns, fact_order, fact_errors = {}, {}, {}
@@ -171,6 +174,22 @@ local function now() return GetTime() end
 local function note(text)
   G.log[#G.log + 1] = string.format("%.1f %s", now(), text)
   if #G.log > 20 then table.remove(G.log, 1) end
+end
+G.note = note
+
+-- What other built-ins hook into (wp.hunt), each a table of functions by the module's name:
+--   ended[name](goal, action, ok, why)  after an action ends well or fails (not an interruption);
+--   quiet[name](goal, why) -> true      keeps a goal's AGENT_GOAL_BLOCKED unsaid for now (it is
+--                                       still noted, and said once the hook lets it).
+G.hooks = { ended = {}, quiet = {} }
+
+local function hook(kind, ...)
+  local said = false
+  for _, fn in pairs(G.hooks[kind]) do
+    local ok, value = pcall(fn, ...)
+    said = said or (ok and value == true)
+  end
+  return said
 end
 
 local function signal(name, ...)
@@ -231,17 +250,20 @@ function G.safe(u, list)
   return true
 end
 
--- Where mobs that fit were seen (one spot per 20 yards), for seek_mobs to walk back to.
+-- Where mobs that fit were seen (one spot per 20 yards), for seek_mobs to walk back to, and
+-- wp.hunt's go_hunt (Goals.sightings: { x, y, map, at }).
 local sightings = {}
+G.sightings = sightings
 
 function G.sighted(u)
+  local pos = me()
   for _, s in ipairs(sightings) do
-    if far(s, u) < 20 then
+    if far(s, u) < 20 and s.map == (pos and pos.map) then
       s.at = now()
       return
     end
   end
-  sightings[#sightings + 1] = { x = u.x, y = u.y, at = now() }
+  sightings[#sightings + 1] = { x = u.x, y = u.y, map = pos and pos.map, at = now() }
   if #sightings > 20 then table.remove(sightings, 1) end
 end
 
@@ -877,6 +899,10 @@ local function offer(facts, usable)
   end
 end
 
+local function fighting()
+  return UnitAffectingCombat("player") or (Combat ~= nil and Combat.active) and true or false
+end
+
 -- Check every goal's `done`, plan each one still open, and signal what changed.
 local function replan()
   dirty, planned_at = false, now()
@@ -909,9 +935,16 @@ local function replan()
           local why = "no plan reaches " .. goal_text(goal) .. " now"
           if goal.status ~= "blocked" then
             note("goal " .. goal.name .. " blocked: " .. why)
-            signal("GOAL_BLOCKED", goal.name, why)
+            goal.said = false
           end
           goal.status, goal.note = "blocked", why
+          -- Said once as it blocks; not while its own action fights on (hurt mid-fight, nothing
+          -- plans until it is over: no news), nor while a hook has more to say (wp.hunt).
+          local own_fight = fighting() and G.current ~= nil and G.current.goal == goal.name
+          if not goal.said and not own_fight and not hook("quiet", goal.name, why) then
+            goal.said = true
+            signal("GOAL_BLOCKED", goal.name, why)
+          end
         end
       end
     end
@@ -945,15 +978,56 @@ local function interrupted(why)
   return false
 end
 
+local function own_modules()
+  local out = {}
+  for name in pairs(__wp_loaded or {}) do
+    if not tostring(name):find("^wp%.") then out[#out + 1] = tostring(name) end
+  end
+  table.sort(out)
+  return table.concat(out, ", ")
+end
+
+-- Declared real-fact effects (skipping virtual goals like `progressed` absent from `facts`) that
+-- stayed unsatisfied when an action reported success; nil if any real effect matched or none exist.
+local function unmet_real_effects(action, facts)
+  local missed = {}
+  for k, want in pairs(action.effects or {}) do
+    if facts[k] ~= nil then
+      if facts[k] == want then return nil end
+      missed[#missed + 1] = k .. " = " .. tostring(want)
+    end
+  end
+  if #missed == 0 then return nil end
+  table.sort(missed)
+  return table.concat(missed, ", ")
+end
+
 local function ended(ok, why)
   local c = G.current
   G.current, dirty = nil, true
   local key = c.action.name .. (c.args.subject and (":" .. tostring(c.args.subject)) or "")
   if ok then
+    local elapsed = now() - c.since
+    local missed = c.action.done ~= nil and elapsed < G.quick_fail and unmet_real_effects(c.action, G.facts()) or nil
+    if missed then
+      local n = (G.noops[key] or 0) + 1
+      G.noops[key] = n
+      if n >= 2 then
+        G.noops[key] = nil
+        ok = false
+        why = string.format("ended in %.1fs without achieving %s (no-op)", elapsed, missed)
+        signal("NOOP", "goal:" .. c.action.name, why, own_modules())
+      end
+    else
+      G.noops[key] = nil
+    end
+  end
+  if ok then
     G.failures[key], G.failures[c.action.name] = nil, nil
     note("did " .. c.action.name .. " for " .. c.goal)
     -- Not for an instant action, which would then run every frame while its plan stands.
     kick = c.action.done ~= nil
+    hook("ended", c.goal, c.action.name, true)
     return
   end
   -- Whatever it left going (a fight, a walk) ends with it.
@@ -973,6 +1047,7 @@ local function ended(ok, why)
     G.failures[key] = f
     note(c.action.name .. " failed: " .. tostring(why))
     signal("ACTION_FAILED", c.goal, c.action.name, tostring(why or "failed"))
+    hook("ended", c.goal, c.action.name, false, tostring(why or "failed"))
   end
 end
 

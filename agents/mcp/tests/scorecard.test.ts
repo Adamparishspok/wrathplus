@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gaps, NEEDS } from "../src/needs.ts";
-import { characterKey, needGap, type SamplePort, SampleStore, Sampler, score, scorecard, WATCHED, xpGained } from "../src/scorecard.ts";
+import { characterKey, needGap, QUEST_ROWS_LUA, SAMPLE_LUA, type SamplePort, SampleStore, Sampler, score, scorecard, WATCHED, xpGained } from "../src/scorecard.ts";
 import { sample, scratch } from "./fixtures.ts";
 
 const MIN = 60_000;
@@ -146,6 +146,19 @@ describe("score", () => {
     const s = score([sample(0, { deaths: 3 }), sample(MIN / 2, { deaths: 1 }), sample(MIN, { deaths: 0 })], [], opts);
     expect(s.deaths).toBe(1);
   });
+
+  test("levelling up during a window does not register as a needs_gap_per_hour regression", () => {
+    const profs = { "First Aid": { rank: 75, max: 150 } };
+    const start = sample(0, { level: 21, xp: 9900, money: 10_000, gear: { average: 14, items: 10, empty: 7, uncached: 0 }, professions: profs });
+    const end = sample(MIN, { level: 22, xp: 200, money: 10_000, gear: { average: 14, items: 10, empty: 7, uncached: 0 }, professions: profs });
+    const s = score([start, end], [], opts);
+    expect(s.levels).toBe(1);
+    expect(s.needs_end!).toBeGreaterThan(s.needs_start!);
+    expect(s.rates.needs_gap_per_hour).toBe(0);
+    // Genuine gear improvement still lowers needs_gap_per_hour even across a level-up.
+    const upgraded = sample(MIN, { level: 22, xp: 200, money: 10_000, gear: { average: 18, items: 10, empty: 7, uncached: 0 }, professions: profs });
+    expect(score([start, upgraded], [], opts).rates.needs_gap_per_hour!).toBeLessThan(0);
+  });
 });
 
 describe("needs", () => {
@@ -183,4 +196,12 @@ describe("scorecard", () => {
     expect(card.trends.last_15m!.new_subzones).toBe(1);
     expect(card.needs.map((n) => n.need)).toEqual(["gear", "gold"]);
   });
+});
+
+test("the sample reads the whole quest log, folded headers included (quest_rows.lua, run by crates/wrathplus-agent)", () => {
+  expect(SAMPLE_LUA).toContain(QUEST_ROWS_LUA);
+  expect(SAMPLE_LUA).toContain("out.quests = quest_states()");
+  expect(QUEST_ROWS_LUA).toContain("local function quest_rows()");
+  // The visible rows alone (GetNumQuestLogEntries' first return) miss the quests under a collapsed header.
+  expect(SAMPLE_LUA).not.toMatch(/for i = 1, \(GetNumQuestLogEntries\(\) or 0\) do/);
 });

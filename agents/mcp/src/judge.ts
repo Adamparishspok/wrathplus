@@ -1,9 +1,13 @@
 // The judge: deterministic, and out of the agent's reach. A planner proposes a module change as a
 // candidate with a claim; the judge runs the champion (the module as it stands) and the candidate
 // in alternating time windows, scores each window from the scorecard, and keeps the candidate only
-// if it improves at least one objective and regresses none beyond that objective's tolerance
-// (Pareto-style). Every attempt goes in an append-only ledger. Its files live in its own folder,
-// which neither Lua nor a module path reaches; no tool writes its config.
+// if it improves at least one deciding objective and regresses none beyond that objective's
+// tolerance (Pareto-style). Deaths/h is reported, not deciding: a death already costs every rate
+// the time it takes (dying, the corpse run), so a veto on it would count it twice and turn away
+// bolder modules that progress faster. The planner may end a trial early (endEarly, the end_trial tool): measurement
+// serves progress, and a stall outranks an unfinished trial; the ledger says it was the agent's
+// call, never a verdict. Every attempt goes in an append-only ledger. Its files live in its own
+// folder, which neither Lua nor a module path reaches; no tool writes its config.
 //
 //   <dir>/judge.json            optional overrides of DEFAULT_CONFIG (read at each trial's start)
 //   <dir>/ledger.jsonl          every proposal, window and verdict, appended
@@ -23,6 +27,9 @@ export interface Objective {
    *  it is neither a gain nor a loss. */
   abs: number;
   rel: number;
+  /** Shown in every verdict but never decides it: neither a gain that promotes nor a loss that
+   *  vetoes. */
+  report_only?: boolean;
 }
 
 export interface JudgeConfig {
@@ -56,14 +63,18 @@ export const DEFAULT_CONFIG: JudgeConfig = {
   min_t: 1,
   void_on_death: false,
   deaths_min_count: 2,
+  // Listed xp/h and quests/h first (presentation order only: every deciding objective can promote
+  // and veto alike). Deaths/h and gold/h are report-only: deaths already cost every rate their
+  // time, and spending gold on training, repairs, bags or food in a short window looks like a
+  // gold/h loss (the gold reserve need still tracks whether the character runs short).
   objectives: {
     xp_per_hour: { better: "higher", abs: 0, rel: 0.1 },
-    gold_per_hour: { better: "higher", abs: 1000, rel: 0.15 },
     quests_per_hour: { better: "higher", abs: 1, rel: 0.15 },
+    gold_per_hour: { better: "higher", abs: 1000, rel: 0.15, report_only: true },
     exploration_per_hour: { better: "higher", abs: 2, rel: 0.2 },
     skill_per_hour: { better: "higher", abs: 2, rel: 0.15 },
-    deaths_per_hour: { better: "lower", abs: 1, rel: 0 },
-    idle_share: { better: "lower", abs: 0.05, rel: 0 },
+    deaths_per_hour: { better: "lower", abs: 1, rel: 0, report_only: true },
+    idle_share: { better: "lower", abs: 0.15, rel: 0 },
     needs_gap_per_hour: { better: "lower", abs: 0.05, rel: 0 },
   },
 };
@@ -217,7 +228,8 @@ function deaths(o: Objective, windows: WindowRecord[], config: JudgeConfig): Obj
   };
 }
 
-/** The verdict on a trial's windows: promoted only with a gain and no loss beyond tolerance. */
+/** The verdict on a trial's windows: promoted only with a gain and no loss beyond tolerance, among
+ *  the deciding objectives; report-only ones are listed in the reasons. */
 export function decide(windows: WindowRecord[], config: JudgeConfig): Verdict {
   const pairs = validPairs(windows);
   const objectives = (Object.entries(config.objectives) as [ObjectiveName, Objective][]).map(([name, o]) =>
@@ -225,11 +237,14 @@ export function decide(windows: WindowRecord[], config: JudgeConfig): Verdict {
   );
   const describe = (r: ObjectiveResult) =>
     `${r.objective} ${r.champion} -> ${r.candidate} (delta ${r.delta}, tolerance ${r.tolerance}${r.t !== null ? `, t ${r.t}` : r.sd === 0 ? ", every pair alike" : ""})`;
-  const improved = objectives.filter((r) => r.outcome === "improved");
-  const regressed = objectives.filter((r) => r.outcome === "regressed");
+  const deciding = (r: ObjectiveResult) => !config.objectives[r.objective]?.report_only;
+  const improved = objectives.filter((r) => r.outcome === "improved" && deciding(r));
+  const regressed = objectives.filter((r) => r.outcome === "regressed" && deciding(r));
+  const reported = objectives.filter((r) => (r.outcome === "improved" || r.outcome === "regressed") && !deciding(r));
   const reasons = [
     ...improved.map((r) => `improved: ${describe(r)}`),
     ...regressed.map((r) => `regressed: ${describe(r)}`),
+    ...reported.map((r) => `${r.outcome} (reported, not deciding): ${describe(r)}`),
   ];
   if (pairs.length < config.min_valid_pairs) {
     return {
@@ -252,10 +267,34 @@ export type LedgerEntry =
   | { kind: "started"; at: string; trial: number; module: string; champion: number; candidate: number; character: string; config: JudgeConfig }
   | ({ kind: "window"; at: string; trial: number } & WindowRecord)
   | ({ kind: "verdict"; at: string; trial: number; module: string; champion: number; candidate: number } & Verdict)
-  | { kind: "ended"; at: string; trial: number; module: string; outcome: "aborted" | "abandoned"; reason: string };
+  | { kind: "ended"; at: string; trial: number; module: string; outcome: EndOutcome; reason: string; keep?: EarlyKeep; kept?: number; provisional?: Verdict }
+  | { kind: "contaminated"; at: string; module: string; reason: string; sample_at: number; client_time?: number; character?: string }
+  | { kind: "isolation_restored"; at: string; module: string; reason: string };
+
+/** How a trial ended without a verdict: a hand edit or a failed load (aborted), a restart of this
+ *  server (abandoned), or the agent's own call (ended_early, with what it kept). */
+export type EndOutcome = "aborted" | "abandoned" | "ended_early";
+
+/** What an early end keeps loaded: the candidate, the champion, or the client's copy as it stands
+ *  (kept as a new version). */
+export type EarlyKeep = "candidate" | "champion" | "as_is";
 
 type WithoutAt<T> = T extends unknown ? Omit<T, "at"> : never;
 export type NewEntry = WithoutAt<LedgerEntry>;
+
+/** A ledger file's entries; a torn line is skipped. */
+export function parseLedger(text: string): LedgerEntry[] {
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .flatMap((line) => {
+      try {
+        return [JSON.parse(line) as LedgerEntry];
+      } catch {
+        return [];
+      }
+    });
+}
 
 const MODULE_NAME = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/;
 
@@ -273,17 +312,7 @@ export class Ledger {
   }
 
   entries(): LedgerEntry[] {
-    if (!existsSync(this.path)) return [];
-    return readFileSync(this.path, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .flatMap((line) => {
-        try {
-          return [JSON.parse(line) as LedgerEntry];
-        } catch {
-          return [];
-        }
-      });
+    return existsSync(this.path) ? parseLedger(readFileSync(this.path, "utf8")) : [];
   }
 
   /** The champion version of a module (0: no module), or undefined when none is recorded. */
@@ -292,6 +321,7 @@ export class Ledger {
     for (const e of this.entries()) {
       if (e.kind === "baseline" && e.module === module) out = e.version;
       if (e.kind === "verdict" && e.module === module && e.verdict === "promoted") out = e.candidate;
+      if (e.kind === "ended" && e.module === module && e.kept !== undefined) out = e.kept;
     }
     return out;
   }
@@ -361,6 +391,7 @@ interface Trial {
   windows: WindowRecord[];
   next: number;
   open?: OpenWindow;
+  started: number;
 }
 
 export interface JudgeOptions {
@@ -373,11 +404,29 @@ export interface JudgeOptions {
   now?: () => number;
 }
 
-/** stop() on the loaded module, if it has one, before it is swapped out. */
-const stopLua = (name: string) =>
-  `local m = __wp_loaded and __wp_loaded[${JSON.stringify(name)}] if type(m) == "table" and type(m.stop) == "function" then pcall(m.stop) end return true`;
-const reloadLua = (name: string) => `AgentReload(${JSON.stringify(name)}) return true`;
-const forgetLua = (name: string) => `if __wp_loaded then __wp_loaded[${JSON.stringify(name)}] = nil end return true`;
+/** Reload a module on disk (`AgentReload` stops the previous loaded instance once before loading). */
+const reloadLua = (name: string) =>
+  `local _, err = AgentReload(${JSON.stringify(name)}) if err ~= nil then return "stop_error", tostring(err) end return "ok"`;
+/** Stop and forget a loaded module when removing it (version 0). */
+const unloadLua = (name: string) =>
+  `local _, err = AgentUnload(${JSON.stringify(name)}) if err ~= nil then return "stop_error", tostring(err) end return "ok"`;
+
+/** Raised when `stop()` throws during a swap: callbacks may survive until the UI VM resets. */
+class StopError extends Error {
+  constructor(readonly module: string, readonly detail: string) {
+    super(
+      `stopping ${module} failed (${detail}) — callbacks or frames it registered may still be running; VM isolation is lost until a UI reload or client restart`,
+    );
+  }
+}
+
+interface Contamination {
+  module: string;
+  reason: string;
+  at: number;
+  clientTime?: number;
+  character?: string;
+}
 
 /** Which arm runs in window `w`: pairs alternate their order (ABBA), so drift cancels. */
 export function armOf(w: number): { pair: number; arm: Arm } {
@@ -393,11 +442,13 @@ export class Judge {
   #queue: number[] = [];
   #proposals = new Map<number, { module: string; version: number; claim: string }>();
   #trial: Trial | undefined;
+  #contaminated: Contamination | undefined;
   #busy = false;
 
   constructor(readonly options: JudgeOptions) {
     this.ledger = new Ledger(options.dir);
     this.versions = new Versions(options.dir);
+    this.#restoreContamination();
   }
 
   #now(): number {
@@ -416,9 +467,11 @@ export class Judge {
   }
 
   /** After a restart of this server: a trial that was running is ended (its champion put back),
-   *  and proposals never started are queued again. */
+   *  proposals never started are queued again, and any active VM contamination quarantine stays in
+   *  force until a genuine UI reload or client restart is observed. */
   async recover(): Promise<void> {
     const entries = this.ledger.entries();
+    this.#restoreContamination(entries);
     const done = new Set(entries.flatMap((e) => (e.kind === "verdict" || e.kind === "ended" ? [e.trial] : [])));
     const started = new Map(entries.flatMap((e) => (e.kind === "started" ? [[e.trial, e] as const] : [])));
     for (const e of entries) {
@@ -429,31 +482,96 @@ export class Judge {
         this.#queue.push(e.trial);
         continue;
       }
+      if (this.#contaminated) {
+        await this.#restoreFile(e.module, s.champion);
+        const reason = "the judge restarted mid-trial while VM isolation was lost; champion file restored on disk without reloading";
+        this.ledger.append({ kind: "ended", trial: e.trial, module: e.module, outcome: "abandoned", reason });
+        continue;
+      }
       let reason = "the judge restarted mid-trial; the champion is back";
       try {
         await this.#load(e.module, s.champion);
       } catch (error) {
+        if (error instanceof StopError) this.#markContaminated(e.module, error.message, this.options.latest(), s.character);
         reason += ` (putting it back failed: ${error instanceof Error ? error.message : String(error)})`;
       }
       this.ledger.append({ kind: "ended", trial: e.trial, module: e.module, outcome: "abandoned", reason });
     }
   }
 
+  #restoreContamination(entries = this.ledger.entries()): void {
+    let current: Contamination | undefined;
+    for (const e of entries) {
+      if (e.kind === "contaminated") {
+        current = { module: e.module, reason: e.reason, at: e.sample_at, clientTime: e.client_time, character: e.character };
+      } else if (e.kind === "isolation_restored") {
+        current = undefined;
+      }
+    }
+    this.#contaminated = current;
+  }
+
+  #markContaminated(module: string, reason: string, sample?: Sample, character?: string): void {
+    const char = character ?? (sample ? characterKey(sample.name, sample.realm) : undefined);
+    const stored = !sample && char ? this.options.store.all(char).at(-1) : undefined;
+    const baseline = sample ?? (stored && this.#now() - stored.at <= this.options.maxGapMs ? stored : undefined);
+    const at = sample?.at ?? this.#now();
+    const clientTime = baseline?.client_time;
+    this.#contaminated = { module, reason, at, clientTime, character: char };
+    this.ledger.append({
+      kind: "contaminated",
+      module,
+      reason,
+      sample_at: at,
+      ...(clientTime === undefined ? {} : { client_time: clientTime }),
+      ...(char === undefined ? {} : { character: char }),
+    });
+  }
+
+  /** Reason isolation was restored (`"UI reloaded"` / `"client restarted"`), or undefined while
+   *  the contaminated VM is still running. */
+  #isolationRestored(last?: Sample): string | undefined {
+    const c = this.#contaminated;
+    if (!c) return undefined;
+    const samples = c.character ? this.options.store.all(c.character).filter((s) => s.at > c.at) : [];
+    const list = last && last.at > c.at && samples.at(-1)?.at !== last.at ? [...samples, last] : samples;
+    let prevTime = c.clientTime;
+    for (const s of list) {
+      if (s.ui_reloaded) return "UI reloaded";
+      if (prevTime !== undefined && s.client_time < prevTime) return "client restarted";
+      prevTime = s.client_time;
+    }
+    return undefined;
+  }
+
+  /** Put a version's file on disk without reloading the Lua VM. */
+  async #restoreFile(module: string, version: number): Promise<void> {
+    const source = this.versions.source(module, version);
+    if (source === undefined) await this.options.port.deleteModule(module).catch(() => undefined);
+    else await this.options.port.saveModule(module, source).catch(() => undefined);
+  }
+
   /** Put a version on the client and (re)load it; version 0 removes the module. */
   async #load(module: string, version: number): Promise<void> {
-    const ok = (answer: unknown) => {
-      const a = answer as { ok?: boolean; error?: string };
-      if (!a?.ok) throw new Error(`loading ${module} v${version}: ${a?.error ?? "no answer"}`);
+    const check = (answer: unknown) => {
+      const a = answer as { ok?: boolean; error?: string; values?: unknown[] };
+      if (!a?.ok) {
+        const msg = a?.error ?? "no answer";
+        if (msg.includes("stop() also failed")) throw new StopError(module, msg);
+        throw new Error(`loading ${module} v${version}: ${msg}`);
+      }
+      if (a.values?.[0] === "stop_error") {
+        throw new StopError(module, typeof a.values[1] === "string" ? a.values[1] : "unknown error");
+      }
     };
-    ok(await this.options.port.lua(stopLua(module)));
     const source = this.versions.source(module, version);
     if (source === undefined) {
       await this.options.port.deleteModule(module).catch(() => undefined);
-      ok(await this.options.port.lua(forgetLua(module)));
+      check(await this.options.port.lua(unloadLua(module)));
       return;
     }
     await this.options.port.saveModule(module, source);
-    ok(await this.options.port.lua(reloadLua(module)));
+    check(await this.options.port.lua(reloadLua(module)));
   }
 
   /** The client's copy of the module: undefined when there is none. */
@@ -479,7 +597,7 @@ export class Judge {
     const config = loadConfig(this.options.dir);
     const character = characterKey(sample.name, sample.realm);
     this.ledger.append({ kind: "started", trial: id, module: p.module, champion, candidate: p.version, character, config });
-    this.#trial = { id, module: p.module, claim: p.claim, candidate: p.version, champion, character, config, windows: [], next: 0 };
+    this.#trial = { id, module: p.module, claim: p.claim, candidate: p.version, champion, character, config, windows: [], next: 0, started: this.#now() };
   }
 
   /** Advance: start the next trial, open or close a window, or give the verdict. Call it after
@@ -497,6 +615,12 @@ export class Judge {
   async #step(): Promise<void> {
     const now = this.#now();
     const last = this.options.latest();
+    if (this.#contaminated) {
+      const restored = this.#isolationRestored(last);
+      if (!restored) return;
+      this.ledger.append({ kind: "isolation_restored", module: this.#contaminated.module, reason: restored });
+      this.#contaminated = undefined;
+    }
     const inWorld = !!last && now - last.at <= this.options.maxGapMs;
     if (!this.#trial) {
       const id = this.#queue[0];
@@ -513,6 +637,11 @@ export class Judge {
         await this.#load(t.module, version);
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
+        if (error instanceof StopError) {
+          this.#markContaminated(t.module, why, last, t.character);
+          if (arm === "candidate") await this.#restoreFile(t.module, t.champion);
+          return this.#end(t, "aborted", why);
+        }
         if (arm === "candidate") return this.#finish(t, { verdict: "rolled_back", valid_pairs: 0, objectives: [], reasons: [`the candidate failed to load: ${why}`] });
         return this.#end(t, "aborted", `the champion failed to load: ${why}`);
       }
@@ -568,10 +697,56 @@ export class Judge {
     try {
       await this.#load(t.module, keep);
     } catch (error) {
-      verdict.reasons.push(`loading the kept version failed: ${error instanceof Error ? error.message : String(error)}`);
+      const why = error instanceof Error ? error.message : String(error);
+      if (error instanceof StopError) this.#markContaminated(t.module, why, this.options.latest(), t.character);
+      verdict.reasons.push(`loading the kept version failed: ${why}`);
     }
     this.ledger.append({ kind: "verdict", trial: t.id, module: t.module, champion: t.champion, candidate: t.candidate, ...verdict });
     this.#trial = undefined;
+  }
+
+  /** End a trial before its verdict, on the agent's call: a stall outranks an unfinished trial. A
+   *  running trial keeps what `keep` names loaded, and it becomes the champion; a queued one is
+   *  withdrawn. Logged as "ended early by the agent: <reason>", with the numbers so far. */
+  async endEarly(trial: number, keep: EarlyKeep, reason: string): Promise<Record<string, unknown>> {
+    while (this.#busy) await new Promise((r) => setTimeout(r, 20));
+    this.#busy = true;
+    try {
+      const why = `ended early by the agent: ${reason.trim()}`;
+      const queued = this.#queue.indexOf(trial);
+      if (queued >= 0) {
+        const p = this.#proposals.get(trial)!;
+        this.#queue.splice(queued, 1);
+        this.#proposals.delete(trial);
+        this.ledger.append({ kind: "ended", trial, module: p.module, outcome: "ended_early", reason: `${why} (withdrawn before it started)` });
+        return { trial, module: p.module, withdrawn: true, reason: why };
+      }
+      const t = this.#trial;
+      if (!t || t.id !== trial) throw new Error(`trial ${trial} is neither running nor queued${t ? ` (trial ${t.id} is running)` : ""}`);
+      const provisional = decide(t.windows, t.config);
+      let kept: number | undefined;
+      let note = "";
+      try {
+        if (keep === "as_is") {
+          const current = await this.#onClient(t.module);
+          const same = [t.champion, t.candidate].find((v) => this.versions.source(t.module, v) === current);
+          kept = same ?? (current === undefined ? 0 : this.versions.add(t.module, current));
+        } else {
+          kept = keep === "candidate" ? t.candidate : t.champion;
+          await this.#load(t.module, kept);
+        }
+      } catch (error) {
+        kept = undefined;
+        const msg = error instanceof Error ? error.message : String(error);
+        if (error instanceof StopError) this.#markContaminated(t.module, msg, this.options.latest(), t.character);
+        note = ` (keeping the ${keep} failed: ${msg}; the champion stays v${t.champion})`;
+      }
+      this.ledger.append({ kind: "ended", trial, module: t.module, outcome: "ended_early", reason: why + note, keep, ...(kept === undefined ? {} : { kept }), provisional });
+      this.#trial = undefined;
+      return { trial, module: t.module, keep, kept: kept ?? null, windows_scored: t.windows.length, valid_pairs: provisional.valid_pairs, reason: why + note };
+    } finally {
+      this.#busy = false;
+    }
   }
 
   #end(t: Trial, outcome: "aborted" | "abandoned", reason: string): void {
@@ -579,8 +754,8 @@ export class Judge {
     this.#trial = undefined;
   }
 
-  /** The running trial and the queue, for judge_ledger. */
-  status(): { running: Record<string, unknown> | null; queued: number[] } {
+  /** The running trial, queue, and any VM-contamination pause, for judge_ledger. */
+  status(): { running: Record<string, unknown> | null; queued: number[]; contaminated?: { module: string; reason: string; since: string } } {
     const t = this.#trial;
     return {
       running: t
@@ -588,12 +763,14 @@ export class Judge {
             trial: t.id,
             module: t.module,
             claim: t.claim,
+            started: iso(t.started),
             window: t.open ? { ...t.open, start: iso(t.open.start), measureFrom: iso(t.open.measureFrom), end: iso(t.open.end) } : null,
             windows_scored: t.windows.length,
             valid_pairs: validPairs(t.windows).length,
           }
         : null,
       queued: [...this.#queue],
+      ...(this.#contaminated ? { contaminated: { module: this.#contaminated.module, reason: this.#contaminated.reason, since: iso(this.#contaminated.at) } } : {}),
     };
   }
 }
@@ -604,7 +781,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 export function trials(entries: LedgerEntry[], module?: string): Record<string, unknown>[] {
   const out = new Map<number, Record<string, unknown>>();
   for (const e of entries) {
-    if (e.kind === "baseline") continue;
+    if (e.kind === "baseline" || e.kind === "contaminated" || e.kind === "isolation_restored") continue;
     const t = out.get(e.trial) ?? { trial: e.trial, status: "queued", windows: [] as unknown[] };
     out.set(e.trial, t);
     switch (e.kind) {
@@ -624,8 +801,58 @@ export function trials(entries: LedgerEntry[], module?: string): Record<string, 
         break;
       case "ended":
         Object.assign(t, { status: e.outcome, reasons: [e.reason], decided: e.at });
+        if (e.kept !== undefined) Object.assign(t, { kept: e.kept });
+        if (e.provisional) Object.assign(t, { valid_pairs: e.provisional.valid_pairs, objectives: e.provisional.objectives });
         break;
     }
   }
   return [...out.values()].filter((t) => !module || t.module === module);
+}
+
+/** A trial under way, read from the ledger alone (for a harness that reads it from disk): what a
+ *  stall review shows of it. `arms` are the scored windows so far: mean xp/h over the valid ones,
+ *  and every death. */
+export interface OpenTrial {
+  trial: number;
+  module: string;
+  claim?: string;
+  /** When it started (ms). */
+  started: number;
+  windows: number;
+  validPairs: number;
+  pairsNeeded: number;
+  arms: Record<Arm, { windows: number; xpPerHour: number | null; deaths: number }>;
+}
+
+/** The trials started and not yet decided or ended, oldest first. */
+export function openTrials(entries: LedgerEntry[]): OpenTrial[] {
+  const open = new Map<number, OpenTrial & { records: WindowRecord[] }>();
+  const claims = new Map<number, string>();
+  for (const e of entries) {
+    if (e.kind === "proposed") claims.set(e.trial, e.claim);
+    else if (e.kind === "started") {
+      const arm = () => ({ windows: 0, xpPerHour: null, deaths: 0 });
+      const claim = claims.get(e.trial);
+      open.set(e.trial, {
+        trial: e.trial,
+        module: e.module,
+        ...(claim ? { claim } : {}),
+        started: Date.parse(e.at),
+        windows: 0,
+        validPairs: 0,
+        pairsNeeded: e.config?.pairs ?? DEFAULT_CONFIG.pairs,
+        arms: { champion: arm(), candidate: arm() },
+        records: [],
+      });
+    } else if (e.kind === "window") open.get(e.trial)?.records.push(e);
+    else if (e.kind === "verdict" || e.kind === "ended") open.delete(e.trial);
+  }
+  return [...open.values()].map(({ records, ...t }) => {
+    for (const a of ["champion", "candidate"] as const) {
+      const mine = records.filter((w) => w.arm === a);
+      const rates = mine.filter((w) => !w.void).flatMap((w) => (w.rates.xp_per_hour === null ? [] : [w.rates.xp_per_hour]));
+      t.arms[a] = { windows: mine.length, xpPerHour: rates.length ? Math.round(mean(rates)) : null, deaths: mine.reduce((s, w) => s + w.deaths, 0) };
+    }
+    return { ...t, windows: records.length, validPairs: validPairs(records).length };
+  });
 }

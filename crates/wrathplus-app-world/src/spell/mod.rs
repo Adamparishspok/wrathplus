@@ -31,9 +31,11 @@ pub(crate) mod net;
 pub use net::LastItemCast;
 mod range_units;
 pub mod reagents;
+pub mod resolve;
 pub mod secure_toggle;
 pub mod targeting;
 pub(crate) mod unit_cast;
+pub use unit_cast::CastEdges;
 pub mod usable;
 pub(crate) mod validator;
 

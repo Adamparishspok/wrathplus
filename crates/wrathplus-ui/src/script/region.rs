@@ -13,7 +13,7 @@ use super::{
     REG_TEXTURE_META, REG_TEXTURE_METHODS, REG_TITLE_META, REG_TITLE_METHODS, REG_WRAPPERS, SCREEN,
 };
 use crate::layout::Anchor;
-use crate::widget::{RegionHandle, RegionKind};
+use crate::widget::{Guarded, RegionHandle, RegionKind};
 
 /// Resolve `self` (a region wrapper) to its live [`RegionHandle`].
 pub(super) fn region_handle_of(lua: &Lua, this: &Table) -> mlua::Result<RegionHandle> {
@@ -463,6 +463,51 @@ pub(crate) fn free_region(model: &mut Model, rh: RegionHandle) {
     // A removed node takes its edges with it: the touch above, made while it could still read them.
 }
 
+/// A Button's XML loop meeting a texture slot already filled, its template's: 12340 builds the new
+/// region first (`0x815f40`, at the region list's tail) and the slot's setter destroys the old
+/// (`0x96f920`, `0x96f3c0`, CheckButton's `0x962559`). This empties the slot holding `old`, so the
+/// setter makes a fresh region; [`destroy_released`] frees `old` once it exists.
+pub(crate) fn release_button_slot(
+    lua: &Lua,
+    button: &Table,
+    old: &Table,
+) -> mlua::Result<RegionHandle> {
+    use crate::widget::{ButtonVisualState as S, KindState};
+    let rh = region_handle_of(lua, old)?;
+    let h = super::object::frame_handle_of(lua, button)?;
+    let mut model = lua.app_data_mut::<Model>().expect("model app_data");
+    if let Some(KindState::Button(bs)) = model.arena.frame_mut(h).map(|f| &mut f.kind_state) {
+        for (slot, state) in [
+            (bs.normal, S::Normal),
+            (bs.pushed, S::Pushed),
+            (bs.disabled, S::Disabled),
+        ] {
+            if slot == Some(rh) {
+                bs.set_state_slot(state, None);
+            }
+        }
+        for slot in [
+            &mut bs.highlight,
+            &mut bs.checked_tex,
+            &mut bs.disabled_checked,
+        ] {
+            if *slot == Some(rh) {
+                *slot = None;
+            }
+        }
+    }
+    model.touch_layout_slot(None);
+    Ok(rh)
+}
+
+/// Free a region [`release_button_slot`] took out of its slot.
+pub(crate) fn destroy_released(lua: &Lua, rh: RegionHandle) {
+    free_region(
+        &mut lua.app_data_mut::<Model>().expect("model app_data"),
+        rh,
+    );
+}
+
 pub(super) fn region_owner_id(model: &mut Model, rh: RegionHandle) -> u32 {
     match model.arena.region(rh).map(|r| r.owner) {
         Some(owner) => model.frame_id(owner),
@@ -603,6 +648,7 @@ pub(super) fn region_set_point(lua: &Lua, this: &Table, args: &MultiValue) -> ml
                     .iter()
                     .map(|a| a.relative_to)
                     .collect();
+                model.retarget_protection(Guarded::Region(rh), &old, &new_targets);
                 model.touch_layout_retarget_region(rh, &old, &new_targets);
             }
         }

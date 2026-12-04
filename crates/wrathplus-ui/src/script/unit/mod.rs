@@ -321,7 +321,12 @@ impl super::UiScript {
                             rec.sex = s.sex;
                         }
                     }
-                    model.units_by_lower.insert(token.to_ascii_lowercase(), s);
+                    let level = s.level;
+                    let old = model.units_by_lower.insert(token.to_ascii_lowercase(), s);
+                    if token.eq_ignore_ascii_case("player") && old.is_none_or(|o| o.level != level)
+                    {
+                        model.stamp_item_links();
+                    }
                 }
                 None => {
                     model.units_by_lower.remove(&token.to_ascii_lowercase());
@@ -527,7 +532,7 @@ pub(crate) mod token;
 pub(crate) mod wrath_queries;
 pub(crate) mod wrath_verbs;
 
-pub use resolve::{parse_unit_token, UnitBase, UnitGuids, UnitTokenParse};
+pub use resolve::{parse_unit_token, parse_unit_token_in, UnitBase, UnitGuids, UnitTokenParse};
 
 pub(in crate::script) use bindings::feign_masked;
 pub(super) use bindings::{class_pair, install};

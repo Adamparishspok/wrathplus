@@ -60,7 +60,7 @@ end
 function doing() local a = Agent.activity() return a and a.name or "idle" end
 "##;
 
-pub(super) fn goals() -> UiScript {
+pub(crate) fn goals() -> UiScript {
     let dir = std::env::temp_dir().join(format!("wp-agent-goals-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -432,3 +432,7 @@ mod goals_missing_tests;
 #[cfg(test)]
 #[path = "quest_hub_tests.rs"]
 mod quest_hub_tests;
+
+#[cfg(test)]
+#[path = "goals_hunt_tests.rs"]
+mod goals_hunt_tests;

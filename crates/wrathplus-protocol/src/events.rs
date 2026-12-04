@@ -292,6 +292,8 @@ pub enum SessionEvent {
         zone: u32,
         delay_ms: u32,
     },
+    /// `SMSG_SUMMON_CANCEL`, an empty body (build 12340's reader `0x6cbcf0` reads nothing).
+    SummonCancel,
     /// `MSG_TALENT_WIPE_CONFIRM`, `cost` in copper; accepting echoes it, declining sends nothing.
     TalentWipeConfirm {
         trainer: u64,
@@ -363,6 +365,11 @@ pub enum SessionEvent {
         unspent: u32,
         active: u8,
         groups: Vec<TalentGroup>,
+    },
+    /// `SMSG_TALENTS_INVOLUNTARILY_RESET`: one byte, the pet's talents when non-zero (12340's
+    /// reader `0x526eb0` pushes it as a boolean).
+    TalentsInvoluntarilyReset {
+        pet: bool,
     },
     LootOwners {
         guid: u64,
@@ -1328,6 +1335,8 @@ pub enum SessionEvent {
     IgnoreList {
         guids: Vec<u64>,
     },
+    /// A `SMSG_CONTACT_LIST` whose header names the mute list (flag 4); the rows stay unread.
+    MuteList,
     /// A friend/ignore result (`SMSG_FRIEND_STATUS`): an add/remove ack or a friend's login or
     /// logout broadcast; the [`friend_result`](crate::types::friend_result) code says which.
     FriendStatus(FriendStatusUpdate),

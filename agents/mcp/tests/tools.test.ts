@@ -381,13 +381,31 @@ describe("configFromEnv", () => {
 });
 
 /** A control port holding modules in memory, `loaded` being those the Lua VM has required. */
-function modulesPort(files: Map<string, string>, loaded = new Set<string>(), failReload = false) {
+function modulesPort(
+  files: Map<string, string>,
+  loaded = new Set<string>(),
+  failReload = false,
+  opts: { stopErrors?: Map<string, string>; luaError?: string; luaStatus?: number } = {},
+) {
   return (req: Seen): Response => {
     if (req.path === "/files") return Response.json({ modules: [...files.keys()].sort(), folder: "/home/wp/Agent/scripts" });
     if (req.path === "/lua") {
+      if (opts.luaStatus) return Response.json({ error: "vm unavailable" }, { status: opts.luaStatus });
+      if (opts.luaError) return Response.json({ ok: false, error: opts.luaError, output: [] });
+      const unloadName = /AgentUnload\("([^"]+)"\)/.exec(req.body)?.[1];
+      if (unloadName) {
+        if (!loaded.has(unloadName)) return Response.json({ ok: true, values: ["not loaded"], output: [] });
+        loaded.delete(unloadName);
+        const stopErr = opts.stopErrors?.get(unloadName);
+        if (stopErr) return Response.json({ ok: true, values: ["stop_error", stopErr], output: [] });
+        return Response.json({ ok: true, values: ["unloaded"], output: [] });
+      }
       const name = /__wp_loaded\["([^"]+)"\]/.exec(req.body)?.[1] ?? "";
       if (!loaded.has(name)) return Response.json({ ok: true, values: ["not loaded"], output: [] });
-      return Response.json(failReload ? { ok: false, error: `[string "@agent/${name}.lua"]:1: unexpected symbol`, output: [] } : { ok: true, values: ["reloaded"], output: [] });
+      if (failReload) return Response.json({ ok: false, error: `[string "@agent/${name}.lua"]:1: unexpected symbol`, output: [] });
+      const reloadStopErr = opts.stopErrors?.get(name);
+      if (reloadStopErr) return Response.json({ ok: true, values: ["reloaded_stop_error", reloadStopErr], output: [] });
+      return Response.json({ ok: true, values: ["reloaded"], output: [] });
     }
     const name = decodeURIComponent(req.path.slice("/files/".length));
     if (req.method === "PUT") {
@@ -490,6 +508,11 @@ describe("file tools over Lua modules", () => {
     expect(edited.isError).toBe(true);
     expect(textOf(edited)).toStartWith("edited autoexec.lua (1 replacement) (10 chars), but reloading autoexec failed, so it is not loaded now: ");
     expect(files.get("autoexec")).toBe("print(3()\n");
+    reply = modulesPort(files, new Set(["autoexec"]), false, { stopErrors: new Map([["autoexec", "stop boom"]]) });
+    const leakyReload = await call("write_file", { path: "autoexec.lua", content: "print(4)\n" }, client);
+    expect(leakyReload.isError).toBeFalsy();
+    expect(textOf(leakyReload)).toContain("autoexec was reloaded, but the previous instance's stop() failed (stop boom)");
+    expect(textOf(leakyReload)).toContain("callbacks or frames it registered may still be running");
   });
 
   test("read_file returns a line range under a header", async () => {
@@ -559,16 +582,57 @@ describe("file tools over Lua modules", () => {
     expect(files.has("a")).toBe(false);
   });
 
-  test("delete_file removes the module, and a missing one is refused", async () => {
-    const files = new Map([["grind.loop", "return {}"]]);
-    reply = modulesPort(files);
+  test("delete_file removes the module, stops and unloads it if loaded, and refuses a missing one", async () => {
+    const files = new Map([
+      ["grind.loop", "return {}"],
+      ["grind.active", "return { stop = function() end }"],
+    ]);
+    const loaded = new Set(["grind.active"]);
+    reply = modulesPort(files, loaded);
     const client = await connect();
     expect(textOf(await call("delete_file", { path: "grind/loop.lua" }, client))).toBe("deleted grind/loop.lua");
+    expect(textOf(await call("delete_file", { path: "grind/active.lua" }, client))).toBe(
+      "deleted grind/active.lua; grind.active was stopped and unloaded",
+    );
     expect(files.size).toBe(0);
+    expect(loaded.size).toBe(0);
     const again = await call("delete_file", { path: "grind/loop.lua" }, client);
     expect(again.isError).toBe(true);
     expect(textOf(again)).toBe("no such file: grind/loop.lua. You have no files yet.");
-    expect(seen.some((s) => s.path === "/lua")).toBe(false);
+  });
+
+  test("delete_file reports partial success when stop() throws, Lua errors, or unload transport fails", async () => {
+    // 1) stop() throws during AgentUnload: file deleted and unloaded, error and surviving-callback warning disclosed.
+    const files1 = new Map([["grind.leaky", 'return { stop = function() error("stop boom") end }']]);
+    const loaded1 = new Set(["grind.leaky"]);
+    reply = modulesPort(files1, loaded1, false, { stopErrors: new Map([["grind.leaky", "stop boom"]]) });
+    const client = await connect();
+    const leaky = await call("delete_file", { path: "grind/leaky.lua" }, client);
+    expect(leaky.isError).toBeFalsy();
+    expect(textOf(leaky)).toContain("deleted grind/leaky.lua");
+    expect(textOf(leaky)).toContain("stop() failed (stop boom)");
+    expect(textOf(leaky)).toContain("callbacks or frames it registered may still be running");
+    expect(files1.size).toBe(0);
+    expect(loaded1.size).toBe(0);
+
+    // 2) Lua execution error ({ ok: false, error }) during unload.
+    const files2 = new Map([["grind.luaerr", "return {}"]]);
+    reply = modulesPort(files2, new Set(["grind.luaerr"]), false, { luaError: "VM budget exceeded" });
+    const luaErr = await call("delete_file", { path: "grind/luaerr.lua" }, client);
+    expect(luaErr.isError).toBeFalsy();
+    expect(textOf(luaErr)).toContain("deleted grind/luaerr.lua, but unloading grind.luaerr failed (VM budget exceeded)");
+    expect(textOf(luaErr)).toContain("may still be running");
+    expect(files2.size).toBe(0);
+
+    // 3) Transport / HTTP failure when reaching /lua during unload.
+    const files3 = new Map([["grind.neterr", "return {}"]]);
+    reply = modulesPort(files3, new Set(["grind.neterr"]), false, { luaStatus: 503 });
+    const netErr = await call("delete_file", { path: "grind/neterr.lua" }, client);
+    expect(netErr.isError).toBeFalsy();
+    expect(textOf(netErr)).toContain("deleted grind/neterr.lua, but could not unload grind.neterr");
+    expect(textOf(netErr)).toContain("503");
+    expect(textOf(netErr)).toContain("may still be running");
+    expect(files3.size).toBe(0);
   });
 });
 
@@ -635,7 +699,7 @@ describe("file mutations on one workspace run one at a time", () => {
       call("delete_file", { path: "a.lua" }, client),
     ]);
     expect(textOf(edited)).toStartWith("edited a.lua (1 replacement)");
-    expect(textOf(deleted)).toBe("deleted a.lua");
+    expect(textOf(deleted)).toBe("deleted a.lua; a was stopped and unloaded");
     expect(files.size).toBe(0);
   });
 });
@@ -719,12 +783,13 @@ describe("state_summary", () => {
           ? Response.json({ events: [], next: 42, missed: 0 })
           : Response.json({
               ok: true,
-              values: [{ xp: { value: 10, nextLevel: 400 }, money: 123, questLog: [{ slot: 1, questId: 7, title: "Q" }], recent: ["1.0 CHAT_MSG_SAY hi"], move: {} }],
+              values: [{ xp: { value: 10, nextLevel: 400 }, money: 47_623, gear: { broken: 1, low: 0, worst: [{ slot: 16, name: "Main Hand", cur: 0, max: 50 }] }, questLog: [{ slot: 1, questId: 7, title: "Q" }], recent: ["1.0 CHAT_MSG_SAY hi"], move: {} }],
               output: [],
             });
     const summary = JSON.parse(textOf(await call("state_summary")));
-    expect(Object.keys(summary)).toEqual(["sessionLive", "self", "xp", "money", "questLog", "eventCount", "lastSeq", "observation", "move"]);
-    expect(summary).toMatchObject({ sessionLive: true, self: player, money: 123, lastSeq: 41, eventCount: 41, observation: { connected: true, recent: ["1.0 CHAT_MSG_SAY hi"] } });
+    expect(Object.keys(summary)).toEqual(["sessionLive", "self", "xp", "money", "gear", "questLog", "eventCount", "lastSeq", "observation", "move"]);
+    expect(summary).toMatchObject({ sessionLive: true, self: player, money: 47_623, lastSeq: 41, eventCount: 41, observation: { connected: true, recent: ["1.0 CHAT_MSG_SAY hi"] } });
+    expect(summary.gear).toEqual({ broken: 1, low: 0, worst: [{ slot: 16, name: "Main Hand", cur: 0, max: 50 }], line: "Gear: 1 item broken (0 durability) (Main Hand 0/50); you have 4g 76s 23c." });
     expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual(["GET /status", "GET /events", "POST /lua"]);
     expect(seen[1]?.query).toEqual({ limit: "1" });
   });
@@ -732,7 +797,7 @@ describe("state_summary", () => {
   test("out of the world it reads no Lua", async () => {
     reply = (req) => (req.path === "/status" ? Response.json({ state: "CharSelect", in_world: false, player: null }) : Response.json({ events: [], next: 1, missed: 0 }));
     const summary = JSON.parse(textOf(await call("state_summary")));
-    expect(summary).toMatchObject({ sessionLive: false, self: null, xp: null, money: null, questLog: [], move: null });
+    expect(summary).toMatchObject({ sessionLive: false, self: null, xp: null, money: null, gear: null, questLog: [], move: null });
     expect(seen.some((s) => s.path === "/lua")).toBe(false);
   });
 });
@@ -810,10 +875,10 @@ describe("judging tools", () => {
     return { judge, store, sampler, maxGapMs: 90_000 };
   }
 
-  test("adds character_scorecard, propose_file and judge_ledger, each opening with a short sentence", async () => {
+  test("adds character_scorecard, propose_file, end_trial and judge_ledger, each opening with a short sentence", async () => {
     const { tools } = await (await judged(judging)).listTools();
-    expect(tools.map((t) => t.name).slice(-3)).toEqual(["character_scorecard", "propose_file", "judge_ledger"]);
-    expect(tools).toHaveLength(19);
+    expect(tools.map((t) => t.name).slice(-4)).toEqual(["character_scorecard", "propose_file", "end_trial", "judge_ledger"]);
+    expect(tools).toHaveLength(20);
     for (const tool of tools) {
       const opening = (tool.description ?? "").split(/(?<=\.)\s/)[0] ?? "";
       expect(opening.length, `${tool.name}: ${opening}`).toBeLessThanOrEqual(100);

@@ -5,7 +5,8 @@
 //! through `luaL_error` (`0x84f280`): `luaL_where(L, 1)` (`0x84f210`, `lua_getinfo "Sl"`) then the
 //! message, so the text carries `src:line: ` when a Lua function called the verb and nothing when
 //! C did (`pcall(Verb)`). The guards turn that userdata back into the reference's string wherever
-//! Lua can catch it; the host's own error text is left as mlua writes it.
+//! Lua can catch it, the error handler included; the host's own error text is left as mlua writes
+//! it.
 
 use mlua::{Lua, MultiValue, Value};
 
@@ -94,18 +95,55 @@ const BARE_RAISES: [&str; 3] = [
     "Usage: PlaySoundFile(",
 ];
 
+impl crate::script::Model {
+    /// Records a caught script error: mlua's text for the host and the retained log, the raise's
+    /// own string for the Lua error handler. A raise in the handler goes to `errors` alone.
+    pub(crate) fn record_script_error(&mut self, e: &mlua::Error) {
+        self.record_script_error_as(e.to_string(), e);
+    }
+
+    /// [`Self::record_script_error`] under the host's own wording of the error.
+    pub(crate) fn record_script_error_as(&mut self, host: String, e: &mlua::Error) {
+        use crate::script::diagnostics::DiagnosticKind;
+        self.diagnostics.record(DiagnosticKind::Error, &host);
+        if !crate::script::raise::is_dispatched(e) {
+            self.pending_error_dispatch.push(stock_message(e));
+        }
+        self.errors.push(host);
+    }
+}
+
+/// An addon `.lua` file that failed to compile or raised at file scope: the host's text on the
+/// `Load` row, and for the error handler the string 12340's file loader (`0x818c40`) hands its
+/// message handler `0x819730`, the compile message (`0x818d05`) or the raise (`0x818d6c`), whose
+/// `"@%s"` chunk name (`0x818c55`) reads `Interface\AddOns\<Name>\<file>:<line>: `.
+pub(crate) fn record_load_raise(lua: &Lua, host: &str, e: &mlua::Error) {
+    crate::script::diagnostics::record_load_failure(lua, host);
+    if !crate::script::raise::is_dispatched(e) {
+        let mut model = lua.app_data_mut::<crate::script::Model>().expect("model");
+        model.pending_error_dispatch.push(stock_message(e));
+    }
+}
+
+impl crate::script::UiScript {
+    /// [`record_load_raise`] for the app's addon walk, which has already logged `host`.
+    pub fn report_load_raise(&self, host: &str, e: &mlua::Error) {
+        record_load_raise(self.lua(), host, e);
+    }
+}
+
 /// An mlua error as the string the reference's raise would have left: the root cause's bare
 /// message, positioned at the verb's caller as `luaL_where(L, 1)` would.
-fn stock_message(e: &mlua::Error) -> String {
+pub(in crate::script) fn stock_message(e: &mlua::Error) -> String {
     // Nested callback errors: a verb's raise under a Lua call another verb made. The innermost
     // traceback is the raising verb's own.
-    let (mut root, mut traceback) = (e, "");
+    let (mut root, mut traceback) = (crate::script::raise::untagged(e), "");
     while let mlua::Error::CallbackError {
         cause,
         traceback: t,
     } = root
     {
-        root = cause;
+        root = crate::script::raise::untagged(cause);
         traceback = t;
     }
     match root {

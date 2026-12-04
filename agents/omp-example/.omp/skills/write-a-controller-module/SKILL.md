@@ -8,14 +8,19 @@ description: Write, load, test and keep a Lua controller module in the WrathPlus
 1. **Search first.** `search_lua` the behaviour you want (e.g. "drink", "rotation", "flee",
    "vendor"). If a built-in does it, tune its fields instead of writing your own. Read what you
    will call with `read_lua_doc` (signature and source), never guess an argument order.
-2. **Shape.** One module, one job. It returns a table with `start()` and `stop()`; `stop()` must
-   undo everything `start()` did (unregister events, `SetScript("OnUpdate", nil)`, stop walks or
-   fights it began), so the judge can swap it and a write can reload it.
+2. **Shape.** One module, one job — and keep the total number of custom modules small (prefer
+   updating an existing module over adding a new file). It returns a table with `start()` and
+   `stop()`; `stop()` must undo **everything** `start()` did (unregister events,
+   `SetScript("OnUpdate", nil)`, restore any built-in field or wrapped function it touched, stop
+   walks or fights it began). `write_file`, `edit_file`, `delete_file`, `AgentReload`, and the judge
+   all call `stop()` before reloading or removing a loaded module — if `stop()` is incomplete, state
+   leaks across reloads and confounds judge trials. Avoid irreversible side effects at module top
+   level; put setup in `start()` and teardown in `stop()`.
 
    ```lua
    -- mage.drink: drink to <threshold> mana out of combat before the next pull.
    -- When: always on while levelling a mana user. Thresholds: M.below (0.35), M.upto (0.9).
-   -- Measured: (fill in from the ledger: trial N, idle share -0.03, deaths/h unchanged).
+   -- Measured: (fill in from the ledger: trial N, idle share -0.03, xp/h +8%).
    local M = { below = 0.35, upto = 0.9 }
    local frame = CreateFrame("Frame")
    local next_check = 0
@@ -30,7 +35,14 @@ description: Write, load, test and keep a Lua controller module in the WrathPlus
    M.start()
    return M
    ```
-3. **Thresholds are named numbers** on the module table, documented in the header. No hidden
+3. **Thresholds are named numbers** on the module table, documented in the header. A hold-off or
+   cooldown you set yourself (no hop for N seconds after a death) is a rule: a
+   `-- rule: <what> | why: <reason> | set: <date>` line in the header, so its cost is shown and a
+   stall review weighs it. The same goes for a module that overrides or turns off a built-in
+   (`Survive.fits = function`, `Revive.on = false`), replaces a built-in fact, wraps a stock game
+   function (`AcceptQuest = function`) or keeps a blacklist: it is a rule in code and needs a
+   `-- rule:` line with its why. Prefer tuning a built-in's fields; a wrapper hides its decisions
+   from you, and every review lists it until you retire it. No hidden
    judgment: when a moment needs judgment (someone talking, an odd mechanic), call
    `Agent.ask(question, context, on, {timeout = 60, default = ...})` and let the planner answer.
 4. **Load and test.** `write_file` (`mage/drink.lua` is module `mage.drink`), then
@@ -40,8 +52,11 @@ description: Write, load, test and keep a Lua controller module in the WrathPlus
    A Lua error in a frame script shows up when you call into the module; check with a small
    `run_snippet` read.
 5. **Wire it in.** Add `require("mage.drink")` to `autoexec.lua` so it comes back after a reconnect.
-6. **Keep or judge.** A new module or a bug fix: keep it. A change in how you play (pull rules,
-   rest bands, routes, rotation order): `propose_file(path, content, claim)` with a claim the
-   scorecard can bear out, then leave the module alone until `judge_ledger` shows the verdict.
+6. **Keep or judge.** Use `propose_file(path, content, claim)` for continuous play-tuning (rotations,
+   pull thresholds, rest bands, combat/grinding habits) that 12-minute ABBA windows can measure
+   cleanly. Save directly with `write_file`/`edit_file` for bug fixes, one-off travel/errand tools,
+   or retiring modules (and never bypass a rolled-back trial by hand-saving the same rejected code
+   unchanged). If you stall, end a blocking trial (`end_trial`) and act: measurement serves progress,
+   not the other way round.
 7. **Write it down.** Update the header's "Measured" line from the ledger and add a line to
    `notes/journal.md`.

@@ -10,7 +10,7 @@ import { z } from "zod";
 import { AgentError, type AgentClient } from "./client.ts";
 import { type Contract, contractNote } from "./contract.ts";
 import { LuaFiles, resolveLuaPath, type FileAnswer, FILE_MAX_CHARS, WORKSPACE_MAX_BYTES } from "./files.ts";
-import { type Judge, trials } from "./judge.ts";
+import { type EarlyKeep, type Judge, trials } from "./judge.ts";
 import { stateDir } from "./monitor.ts";
 import { characterKey, type SampleStore, type Sampler, scorecard } from "./scorecard.ts";
 import { EDIT_REFUSALS, overCapText, Scratchpad } from "./scratchpad.ts";
@@ -32,7 +32,7 @@ export const HELPERS = `Helpers (guids: "0x..." strings). Walks and fights retur
 
 /** run_snippet's words for the assists contract mode turns off (`contract.ts`): where services
  *  are, from the realm, and the route preview. */
-const REALM_ASSISTS = `AgentServices([kinds[, radius]]) (where services are on your map, from the realm: {pending = true} first, then after AGENT_SERVICES_READY the places with their distance, nearest first, a game-event spawn marked event = true with event_active saying whether its event has it out, an auctioneer with house = "alliance", "horde" or "neutral", mailboxes too (kinds "auctioneer", "mailbox"), and portals (kind "portal": area triggers that teleport, such as the Deeprun Tram and instance doors, never in AgentNearby; name the destination, radius or box, to_map/to_x/to_y/to_z, level, needs; walk in with AgentMoveTo(x, y, z) to use one); 2000 yd and 20 places by default; the answer is reused for 120 s within 100 yd), AgentPath (a route preview; {pending = true} first when the realm routes, then the route after AGENT_PATH_READY), `;
+const REALM_ASSISTS = `AgentServices([kinds[, radius]]) (where services are on your map, from the realm: {pending = true} first, then after AGENT_SERVICES_READY the places with their distance, nearest first, a game-event spawn marked event = true with event_active saying whether its event has it out, an auctioneer with house = "alliance", "horde" or "neutral", mailboxes too (kinds "auctioneer", "mailbox"), and portals (kind "portal": area triggers that teleport, such as the Deeprun Tram and instance doors, never in AgentNearby; name the destination, radius or box, to_map/to_x/to_y/to_z, level, needs; walk in with AgentMoveTo(x, y, z) to use one); 2000 yd and 20 places by default; the answer is reused for 120 s within 100 yd), AgentPath (a route preview; {pending = true} first when the realm routes, then the route after AGENT_PATH_READY(ok, complete or why, x, y[, z]), which names the target asked for; once you have moved on the answer comes back with stale = true and from while a fresh one is asked; AgentNavSource() says "local", "realm" or "none"), `;
 
 const RUN_SNIPPET_DESCRIPTION = `Run Lua in the WrathPlus game client's UI VM (the WoW 3.3.5a addon API) to read game state and act.
 language is "lua", the only one for now. It is the stock World of Warcraft 3.3.5a (build 12340) API as an addon sees it: read (UnitName("player"), UnitHealth("target"), GetQuestLogTitle(i), GetContainerItemInfo(bag, slot), ...) and act (CastSpellByName, UseContainerItem, SendChatMessage, ...). Movement verbs work from here (MoveForwardStart/MoveForwardStop, TurnLeftStart/TurnLeftStop, JumpOrAscendStart, ...): start one, stop it in a later call.
@@ -99,7 +99,7 @@ const EDIT_FILE_DESCRIPTION =
   "An empty `new` deletes the text. Held to write_file's limits, and it reloads a loaded module as write_file does.";
 
 const DELETE_FILE_DESCRIPTION =
-  "Delete one of your Lua files; one that does not exist is refused. A module that is loaded stays loaded.";
+  "Delete one of your Lua files; one that does not exist is refused. If the module is loaded, its stop() is called and it is unloaded.";
 
 const WRITE_SCRATCHPAD_DESCRIPTION =
   "Replace the entire scratchpad with new markdown. Keep it current: plan, progress, durable facts. It survives restarts; conversation history does not.";
@@ -119,7 +119,7 @@ export interface ToolOptions {
   /** Offer read_events' wait_ms long-poll (default true). A host that wakes its agent on events
    *  itself turns it off, so the agent ends its turn instead of sleeping inside one. */
   longPoll?: boolean;
-  /** The scorecard and the judge: with them, character_scorecard, propose_file and judge_ledger. */
+  /** The scorecard and the judge: with them, character_scorecard, propose_file, end_trial and judge_ledger. */
   judging?: () => Judging | string;
   /** The server's state folder (the scratchpad): WRATHPLUS_MCP_STATE_DIR, else `mcp` beside the
    *  client's modules folder. */
@@ -142,8 +142,11 @@ needs: targets that rise with level, each a gap (0 = met): every known professio
 trends: the last 15, 60 and 240 minutes and all of it, as counts and rates per hour: xp, gold, quests, exploration (new zones and subzones), profession skill-ups, deaths, idle share (sampled: alive, out of combat, still, not casting and full), needs gap per hour; breaks lists restarts and gaps.`;
 
 const PROPOSE_DESCRIPTION = `Propose a change to one of your Lua files, to be judged before it is kept.
-Give the file's path and whole new content, as write_file takes them, and the claim it should bear out ("pulls one mob at a time: fewer deaths, same xp/h"). The candidate is kept as a new version but not loaded. A deterministic judge then trials it against the module as it stands (the champion) in alternating windows of play (by default 12 minutes each, 3 pairs), loading one or the other between windows, and scores each window on the scorecard's objectives. The candidate is promoted only if it improves at least one objective and regresses none beyond that objective's tolerance; otherwise the champion is put back. Read the outcome with judge_ledger.
-Meanwhile do not write_file or edit_file the same file: a change mid-trial stops it. A loaded module that returns a table with a stop() function has it called before each swap; make the module safe to reload.`;
+Give the file's path and whole new content, as write_file takes them, and the claim it should bear out ("pulls two mobs at a time: more xp/h"). The candidate is kept as a new version but not loaded. A deterministic judge then trials it against the module as it stands (the champion) in alternating windows of play (by default 12 minutes each, 3 pairs), loading one or the other between windows, and scores each window on the scorecard's objectives. The candidate is promoted only if it improves at least one objective and regresses none beyond that objective's tolerance; otherwise the champion is put back. Deaths/h is reported but does not decide, since a death already costs every rate the time it takes. Read the outcome with judge_ledger.
+A hand write_file or edit_file of the same file mid-trial stops the trial; to stop one on purpose (a stall outranks an unfinished trial), use end_trial. A loaded module that returns a table with a stop() function has it called before each swap; make the module safe to reload.`;
+
+const END_TRIAL_DESCRIPTION = `End a judge's trial early, by your own call, and say why.
+Measurement serves progress: when the character is stalled, waiting out a trial is a choice, not a duty. A running trial keeps what you name loaded, and that becomes the champion: keep "candidate" (the change under trial), "champion" (the version before it), or "as_is" (the client's copy as it stands, e.g. after your own edit). A queued trial is withdrawn. The ledger records it as "ended early by the agent: <reason>", with the numbers so far.`;
 
 const LEDGER_DESCRIPTION = `The judge's ledger: every module change proposed, how its trial went and the verdict.
 For each: the claim, the trial windows (arm, start, end, void and why, rates), and the verdict with each objective's champion and candidate values, the mean difference, the tolerance and the effect size (t, d), and the reasons. Also the trial running now and the queue.`;
@@ -523,7 +526,7 @@ export function buildTools(client: AgentClient, options: ToolOptions = {}): Tool
 }
 
 /** The scorecard and the judge's tools. Nothing here writes the judge's config or ledger but a
- *  proposal, which only appends. */
+ *  proposal or an early end, which only append. */
 function judgingTools(ready: () => Judging | string): ToolSpec[] {
   // The judge is set up once the client has said where its modules live; until then, why not.
   const withJudging = (run: (j: Judging) => Promise<CallToolResult>) =>
@@ -562,6 +565,18 @@ function judgingTools(ready: () => Judging | string): ToolSpec[] {
           const r = resolveLuaPath(path);
           return r.ok ? json(judge.propose(r.module, content, claim)) : textResult(r.error, true);
         }),
+    },
+    {
+      name: "end_trial",
+      title: "End a trial early",
+      description: END_TRIAL_DESCRIPTION,
+      ...declared({
+        trial: z.number().int().min(1).describe("The trial's number, from judge_ledger."),
+        keep: z.enum(["candidate", "champion", "as_is"]).describe("What stays loaded and becomes the champion (ignored for a queued trial)."),
+        reason: z.string().min(1).describe("Why you end it now, in a sentence."),
+      }),
+      run: ({ trial, keep, reason }: { trial: number; keep: EarlyKeep; reason: string }) =>
+        withJudging(async ({ judge }) => json(await judge.endEarly(trial, keep, reason))),
     },
     {
       name: "judge_ledger",

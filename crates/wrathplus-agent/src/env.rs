@@ -5,10 +5,11 @@
 //! door: `require(name)` reads `<scripts>/<name with dots as slashes>.lua`, or a built-in module,
 //! and nothing else. Built-ins preloaded as globals (each described in `BUILT_IN`): `Agent`,
 //! `Revive`, `Upkeep`, `Survive`, `Rotation`, `Combat`, `Move`, `Quests`, `Avoid`, `Goals`,
-//! `Notice`, `Services`, `Taxi`, `Professions`, `Character`; `wp.engine` and `wp.values` load on
+//! `Notice`, `Services`, `Taxi`, `Hunt`, `Professions`, `Character`; `wp.engine` and `wp.values` load on
 //! `require`.
-//! `AgentReload(name)` loads a module again; `AgentModules()` lists the agent's files; an
-//! `autoexec.lua` runs in every new in-game VM.
+//! `AgentReload(name)` stops (calling `m.stop()` if present) and loads a module again;
+//! `AgentUnload(name)` stops and unloads a loaded module; `AgentModules()` lists the agent's files;
+//! an `autoexec.lua` runs in every new in-game VM.
 
 use mlua::{Lua, Value};
 use std::path::{Path, PathBuf};
@@ -55,6 +56,9 @@ const BUILT_IN: &[(&str, Option<&str>, &str)] = &[
     wp!("services", "Services"),
     // Flight paths: the ones known, learning new ones, and flying where it beats the walk.
     wp!("taxi", "Taxi"),
+    // Hunting spots for our level, walked to when nothing in sight is a safe pull (go_hunt), and
+    // a run of "no safe pull in sight" told to the planner once.
+    wp!("hunt", "Hunt"),
     // Cooking and First Aid learnt, made and used; it teaches `Goals` facts and actions.
     wp!("professions", "Professions"),
     // Character select by name: the races and classes with their ids, creating a character
@@ -128,8 +132,36 @@ pub(crate) fn list(dir: &Path) -> Vec<String> {
     out
 }
 
-/// Install `require`, `AgentReload` and `AgentModules` into this VM. Returns whether an
-/// `autoexec` module exists (the caller runs it once the VM is in game).
+/// Stop a loaded module (calling its `stop()` function if it returned a table with one) and remove
+/// it from `__wp_loaded`. Returns `(was_loaded, stop_error)`: a throwing `stop()` still clears
+/// `__wp_loaded` so it never blocks reloading or unloading, while callers like `AgentUnload` can
+/// surface the error.
+fn stop_loaded(lua: &Lua, name: &str) -> mlua::Result<(bool, Option<String>)> {
+    if !valid_module(name) {
+        return Err(mlua::Error::runtime(format!(
+            "unload: bad module name {name:?}"
+        )));
+    }
+    let loaded: mlua::Table = lua.globals().get("__wp_loaded")?;
+    let cached: Value = loaded.get(name)?;
+    if cached.is_nil() {
+        return Ok((false, None));
+    }
+    let stop_err = if let Value::Table(table) = cached {
+        if let Ok(Value::Function(stop)) = table.get::<Value>("stop") {
+            stop.call::<()>(()).err().map(|e| e.to_string())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    loaded.set(name, Value::Nil)?;
+    Ok((true, stop_err))
+}
+
+/// Install `require`, `AgentReload`, `AgentUnload` and `AgentModules` into this VM. Returns
+/// whether an `autoexec` module exists (the caller runs it once the VM is in game).
 pub(crate) fn install(script: &UiScript, dir: PathBuf) -> mlua::Result<bool> {
     let lua = script.lua();
     let loaded = lua.create_table()?;
@@ -140,11 +172,20 @@ pub(crate) fn install(script: &UiScript, dir: PathBuf) -> mlua::Result<bool> {
     lua.globals().set("require", require_fn)?;
     let reload_dir = dir.clone();
     let reload = lua.create_function(move |lua, name: String| {
-        let loaded: mlua::Table = lua.globals().get("__wp_loaded")?;
-        loaded.set(name.as_str(), Value::Nil)?;
-        load_module(lua, &reload_dir, &name)
+        let (_, stop_err) = stop_loaded(lua, &name)?;
+        match load_module(lua, &reload_dir, &name) {
+            Ok(value) => Ok((value, stop_err)),
+            Err(load_err) => match stop_err {
+                Some(se) => Err(mlua::Error::runtime(format!(
+                    "{load_err} (previous instance's stop() also failed: {se})"
+                ))),
+                None => Err(load_err),
+            },
+        }
     })?;
     lua.globals().set("AgentReload", reload)?;
+    let unload = lua.create_function(|lua, name: String| stop_loaded(lua, &name))?;
+    lua.globals().set("AgentUnload", unload)?;
     let list_dir = dir.clone();
     let modules = lua.create_function(move |_, ()| Ok(list(&list_dir)))?;
     lua.globals().set("AgentModules", modules)?;
@@ -210,7 +251,7 @@ mod goals_runner_tests;
 mod goals_safety_tests;
 #[cfg(test)]
 #[path = "goals_tests.rs"]
-mod goals_tests;
+pub(crate) mod goals_tests;
 #[cfg(test)]
 #[path = "hand_in_tests.rs"]
 mod hand_in_tests;
@@ -241,6 +282,9 @@ mod revive_tests;
 #[cfg(test)]
 #[path = "rotation_tests.rs"]
 mod rotation_tests;
+#[cfg(test)]
+#[path = "scorecard_quests_tests.rs"]
+mod scorecard_quests_tests;
 #[cfg(test)]
 #[path = "services_tests.rs"]
 mod services_tests;

@@ -81,13 +81,14 @@ pub struct Stationery(pub wrathplus_formats::StationeryCatalog);
 #[derive(Resource)]
 pub struct Packages(pub Vec<wrathplus_formats::PackageRow>);
 
-/// A `SEND` result queued for [`feed_mail`]. `MAIL_FAILED` fires on every one, success included:
-/// the reference uses it as "the send resolved" (`0x4ad15f`), and the stock handler only
-/// re-enables the button.
+/// One `SMSG_SEND_MAIL_RESULT`, of any action, queued for [`feed_mail`]: 12340's handler
+/// (`0x5717b0`) shows its line, then fires `MAIL_SUCCESS` or `MAIL_FAILED` (`0x571997`).
 pub struct MailSendAck {
     pub ok: bool,
-    /// The message key of a failure other than an equip error.
-    pub refusal: Option<&'static str>,
+    /// A sent mail, owed the compose reset and its events (`0x571856` → `0x56d4d0(1)`).
+    pub sent: bool,
+    /// The message key the result shows.
+    pub line: Option<&'static str>,
 }
 
 /// The open mailbox session: the guid, the inbox rows as the wire sent them, the letter-body cache
@@ -108,7 +109,7 @@ pub struct MailOpen {
     pub send_acks: Vec<MailSendAck>,
     /// 1-based rows a take emptied and purged, each owed a `CLOSE_INBOX_ITEM`.
     pub close_inbox: Vec<u32>,
-    /// Take, return and delete refusals, as message keys.
+    /// `SendMail`'s own refusals, as message keys.
     pub errors: Vec<&'static str>,
 }
 
@@ -514,6 +515,8 @@ pub struct SocialState {
     /// Set when the friend list changed, so the feed fires its list event.
     pub friends_dirty: bool,
     pub ignores_dirty: bool,
+    /// A contact list named the mute list, whose event follows the other two (`0x6b8247`).
+    pub mutes_dirty: bool,
     pub who_dirty: bool,
 }
 

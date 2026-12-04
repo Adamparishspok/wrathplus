@@ -34,7 +34,8 @@ fn the_flag_readers_read_their_descriptor_bits() {
              and IsXPUserDisabled() == true and UnitIsTappedByAllThreatList('target') == 1 \
              and UnitIsTappedByAllThreatList('player') == nil \
              and IsReferAFriendLinked('target') == nil and UnitIsSameServer('player', 'target') == 1 \
-             and UnitIsPossessed('target') == 1 and UnitIsPossessed('player') == nil"
+             and UnitIsPossessed('target') == 1 and UnitIsPossessed('player') == nil \
+             and GetAllowLowLevelRaid() == nil and GetTaxiBenchmarkMode() == nil"
         )
         .unwrap());
     assert!(s
@@ -43,6 +44,20 @@ fn the_flag_readers_read_their_descriptor_bits() {
         )
         .unwrap());
     assert!(s.run("UnitIsAFK()").is_err());
+    s.set_unit(
+        "player",
+        Some(UnitState {
+            exists: true,
+            has_object: true,
+            is_player: true,
+            player_flags: 0x1_0000,
+            guid: 1,
+            ..Default::default()
+        }),
+    );
+    assert!(s
+        .eval::<bool>("return GetAllowLowLevelRaid() == 1 and GetTaxiBenchmarkMode() == nil")
+        .unwrap());
     // An attackable AFK player reads nil (`0x60cccd`); DND has no such gate.
     let enemy = UnitState {
         exists: true,
@@ -74,6 +89,21 @@ fn the_flag_readers_read_their_descriptor_bits() {
              and UnitIsRaidOfficer(true) == nil and UnitPlayerControlled({}) == nil"
         )
         .unwrap());
+    // A bare `lua_tolstring` token (`0x60c35f`, `0x60c1c0`): a non-string names no unit.
+    assert!(s
+        .eval::<bool>(
+            "return UnitIsVisible(true) == nil and UnitIsPlayer({}) == nil \
+             and UnitIsCorpse(false) == nil and UnitIsCharmed(true) == nil \
+             and UnitIsPossessed({}) == nil and UnitClassification(true) == 'normal' \
+             and IsReferAFriendLinked(true) == nil and GetReadyCheckStatus() == nil \
+             and select('#', UnitGroupRolesAssigned(false)) == 3 \
+             and select('#', GetTrackingInfo(nil)) == 0"
+        )
+        .unwrap());
+    s.run(
+        "CanSummonFriend(true) TargetUnit(true) CombatTextSetActiveUnit({}) CastSpellByID(1, true)",
+    )
+    .unwrap();
     // `0x519df0` over `threatWarning`: 0 off, 1 a party or raid instance, 2 grouped (in a raid
     // here), else on.
     let warn = |s: &UiScript, mode: &str| {
@@ -100,11 +130,21 @@ fn focus_unit_asks_for_the_named_units_guid_and_clear_focus_for_none() {
             ..Default::default()
         }),
     );
-    s.run("FocusUnit('mouseover') FocusUnit()").unwrap();
+    s.run("FocusUnit('mouseover')").unwrap();
     assert_eq!(
         s.take_focus_request(),
         None,
         "a token naming no unit asks nothing"
+    );
+    // A non-string reads NULL, which `0x60abf0` under flag 1 (`0x522489`) takes as the target.
+    s.run("FocusUnit(true)").unwrap();
+    assert_eq!(s.take_focus_request(), Some(0x42));
+    // So do `AssistUnit` and `StartDuel` through `0x520190` (`0x5201d8`).
+    s.run("AssistUnit() StartDuel(false)").unwrap();
+    assert!(format!("{:?}", s.take_script_calls()).contains(r#"Assist("target")"#));
+    assert_eq!(
+        format!("{:?}", s.take_duel_requests()),
+        r#"[StartByUnit("target")]"#
     );
     s.run("FocusUnit('target')").unwrap();
     assert_eq!(s.take_focus_request(), Some(0x42));

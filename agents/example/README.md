@@ -121,6 +121,10 @@ On the public beta realm, see [Play on the WrathPlus open beta](../../docs/BETA.
   planner is asked for the strongest case for dropping it before it decides; its last MEMORY.md
   `keep:` line is quoted back. It never suggests which change, and nothing removes, expires or
   refuses a rule or a keep: the planner decides.
+- **Overrides** (`agents/mcp/src/hygiene.ts`): every reflection also lists the modules that
+  override or turn off a built-in, replace a built-in fact, wrap a stock function or keep a
+  blacklist, with how long each has stood, and asks whether each still earns its keep. A stall
+  with an empty quest log says so plainly.
 
 ## Run it
 
@@ -131,13 +135,15 @@ port, shared with the Manager's **Agents** page. The managed realm must be runni
 cd agents/mcp && bun install && cd ../example && bun install
 cp ../.env.example ../.env          # optional: your own keys (see above); it may stay empty
 
-bun run agent add Scout             # a realm account (AGENTSCOUT), control port and token
+bun run agent add Scout             # a realm account (AGENTSCOUT), port and token, via wrathplus-manager agents add
 bun run agent run Scout --character Scoutly "Reach level 5 in Northshire."
 bun run agent list                  # every agent, its client and whether a planner drives it
 bun run agent note Scout "text"     # an outside note for a running agent
-bun run agent dashboard             # http://127.0.0.1:17900: every running agent on one page
+bun run agent dashboard             # http://127.0.0.1:17900: the agent console (agents/console)
 ```
 
+- **`add`** runs the launcher's `wrathplus-manager agents add` (build it once: `cargo build --release -p
+  wrathplus-manager`, or set `WRATHPLUS_MANAGER`), which makes the account and keeps its secrets.
 - **`run`** starts the agent's headless client (logged in, `--character` entered; without it the
   planner picks or creates one at character select), waits for it, runs the planner and Jev, and
   stops the client when you stop the agent (Ctrl-C). A client already started from the Manager is
@@ -152,8 +158,11 @@ bun run agent dashboard             # http://127.0.0.1:17900: every running agen
   never be read. Use it when the agent's stdin is not yours to type into (started by the Manager,
   a detached pane).
 - **Several at once:** one `run` per terminal; each agent has its own account and port.
-- **Watching:** each client serves a live view (`run` prints its address); the dashboard shows
-  all of them side by side, with what each planner last said and did.
+- **Watching:** `bun run agent dashboard` serves the agent console (`agents/console`): every agent
+  with its state, place and health, as cards or a sortable, groupable table, and each one's live
+  view and what its planner last said. Its server holds the control-port tokens; the page never
+  sees one. The first run needs `bun install` in `agents/console`; it rebuilds the app when its
+  sources change. Each client also still serves its own live view (`run` prints its address).
 - **The planner model:** `--model haiku` (Claude Haiku 5.5, the default) or `--model sonnet` or
   any model id. It runs on this machine's Claude Code login (yours: a Claude subscription) and ignores an
   `ANTHROPIC_API_KEY` in the shell; put `WRATHPLUS_ANTHROPIC_API_KEY` in `agents/.env` to bill an

@@ -14,6 +14,9 @@ use super::{
 use crate::layout::Rect;
 use crate::widget::FrameHandle;
 
+#[path = "protection.rs"]
+mod protection;
+
 fn one(on: bool) -> Option<i64> {
     on.then_some(1)
 }
@@ -112,6 +115,15 @@ fn union_bounds(model: &Model, h: FrameHandle, acc: &mut Rect) {
     }
 }
 
+/// `IsProtected` (`0x49cad0`): protected (`0x489bb0`, explicit or implicit), then explicitly
+/// protected (`+0x60 & 0x10000`), each 1 or nil. A region is only ever implicit.
+fn is_protected(lua: &Lua, this: Table) -> mlua::Result<(Option<i64>, Option<i64>)> {
+    let id = decode_id(&this)?;
+    let mut model = lua.app_data_mut::<Model>().expect("model");
+    let (any, explicit) = (model.guarded_of(id)).map_or((false, false), |o| model.protection_of(o));
+    Ok((one(any), one(explicit)))
+}
+
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     let table = |key: &str| lua.named_registry_value::<Table>(key);
     let (frames, textures, strings, title) = (
@@ -127,6 +139,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     // `0x49d6f0`, `0x49d7a0`, `0x49e350`, `0x49e260`, `0x49e070`).
     let mouse_over = lua.create_function(is_mouse_over)?;
     frames.set("IsMouseOver", mouse_over.clone())?;
+    frames.set("IsProtected", lua.create_function(is_protected)?)?;
     for leaf in [&textures, &strings, &title] {
         for name in ["IsProtected", "CanChangeProtectedState"] {
             leaf.set(name, frames.get::<Value>(name)?)?;
