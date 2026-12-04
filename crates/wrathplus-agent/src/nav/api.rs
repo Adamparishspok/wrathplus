@@ -127,11 +127,14 @@ fn go(
         // No navmesh at all (no local mmaps, a realm without mod-agent-nav): a walk takes the
         // straight line, as stock click-to-move does; `AgentInteract` keeps its own right-click.
         Err(e) if then_interact.is_none() && e.starts_with(realm::NO_NAVMESH) => {
-            Plan::Ready(Route {
-                points: vec![me.pos, to],
-                complete: true,
-                steep: false,
-            })
+            Plan::Ready(
+                Route {
+                    points: vec![me.pos, to],
+                    complete: true,
+                    steep: false,
+                },
+                false,
+            )
         }
         plan => plan?,
     };
