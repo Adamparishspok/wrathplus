@@ -545,6 +545,19 @@ pub(super) fn install_wrath(lua: &Lua) -> mlua::Result<()> {
     )
 }
 
+/// Swap the held spell, bar action, macro or pet action's icon for `path`; false when the cursor
+/// holds none of them (an item's icon is already ours through ItemDisplayInfo).
+pub(super) fn set_cursor_icon(model: &mut Model, path: &str) -> bool {
+    let tex = match &mut model.cursor {
+        Some(CursorPayload::Spell(s)) => &mut s.texture,
+        Some(CursorPayload::Action(a)) => &mut a.texture,
+        Some(CursorPayload::PetAction(p)) => &mut p.texture,
+        _ => return false,
+    };
+    *tex = Some(path.to_string());
+    true
+}
+
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
 
@@ -578,6 +591,16 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, ()| {
             let model = lua.app_data_ref::<Model>().expect("model app_data");
             Ok(matches!(model.cursor, Some(CursorPayload::Spell(_))))
+        })?,
+    )?;
+    // `SetCursorIcon(path)`: lab extension. The slot paints our own glyph (Lab.GlyphFor); the held
+    // payload's own texture is the stock Spell.dbc icon, so the hardware drag cursor would show
+    // the stock art. The pickup caller hands over the path the slot used.
+    g.set(
+        "SetCursorIcon",
+        lua.create_function(|lua, path: String| {
+            let mut model = lua.app_data_mut::<Model>().expect("model app_data");
+            Ok(set_cursor_icon(&mut model, &path))
         })?,
     )?;
     g.set(
@@ -733,6 +756,31 @@ mod tests {
         }));
         assert!(!s.eval::<bool>("return CursorHasItem()").unwrap());
         assert!(!s.eval::<bool>("return CursorHasSpell()").unwrap());
+    }
+
+    #[test]
+    fn set_cursor_icon_replaces_the_held_spell_or_action_texture() {
+        let mut s = UiScript::new().unwrap();
+        assert!(!s.eval::<bool>("return SetCursorIcon('Interface\\\\LabUI\\\\Icon_x')").unwrap());
+        s.set_cursor_for_test(CursorPayload::Spell(CursorSpell {
+            passive: false,
+            book_slot: 3,
+            book_type: "spell".into(),
+            spell_id: 133,
+            texture: Some("Interface\\Icons\\Stock".into()),
+        }));
+        assert!(s.eval::<bool>("return SetCursorIcon('Interface\\\\LabUI\\\\Icon_x')").unwrap());
+        let Some(CursorPayload::Spell(c)) = s.cursor_payload() else { panic!() };
+        assert_eq!(c.texture.as_deref(), Some("Interface\\LabUI\\Icon_x"));
+        s.set_cursor_for_test(CursorPayload::Action(CursorAction {
+            src_slot: 12,
+            kind: 0,
+            action: 133,
+            texture: None,
+        }));
+        assert!(s.eval::<bool>("return SetCursorIcon('A')").unwrap());
+        let Some(CursorPayload::Action(c)) = s.cursor_payload() else { panic!() };
+        assert_eq!(c.texture.as_deref(), Some("A"));
     }
 
     #[test]
