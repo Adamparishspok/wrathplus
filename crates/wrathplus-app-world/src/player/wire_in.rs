@@ -68,6 +68,20 @@ fn yield_own_body(net_cmds: &NetCommands, player: &mut Player, self_guid: Option
 mod transport_worldport;
 use transport_worldport::{begin_transport_worldport, restore_transport_worldport};
 
+/// A cross-map worldport ends any `SMSG_CLIENT_CONTROL_UPDATE` freeze: the reference rebuilds its
+/// objects at `SMSG_NEW_WORLD` and forgets the lost control. AzerothCore relies on that: a
+/// battleground or arena that ends sends `(self, 0)` (`Battleground::BlockMovement`) and never the
+/// `(self, 1)` ("automatically removed by client when the player is teleported from the
+/// battleground"), and it re-sends `(self, 0)` after `MSG_MOVE_WORLDPORT_ACK` when we are still
+/// feared, confused or charmed (`MovementHandler.cpp:357-359`). Kept, it froze the player after
+/// every arena or battleground.
+fn forget_control_loss(player: &mut Player) {
+    if player.control_lost {
+        info!("worldport: lost control forgotten (battleground/arena end freeze lifted)");
+    }
+    player.control_lost = false;
+}
+
 /// `self_guid` is `None` before login names us, when no update can be about our body.
 fn control_verdict(mover: u64, allow_move: bool, self_guid: Option<u64>) -> ControlVerdict {
     match (self_guid == Some(mover), allow_move) {
@@ -180,6 +194,7 @@ pub(super) fn apply_server_moves(
     let mut native_destination = false;
     for w in worldports.read() {
         native_destination = true;
+        forget_control_loss(player);
         if let Some(token) = w.native_token.filter(|_| w.transport_entry.is_some()) {
             // 12340 destroys/rebuilds its objects at NEW_WORLD (0x401bc0); AzerothCore
             // sends the passenger's world pose and transport tail only after WORLDPORT_ACK.
