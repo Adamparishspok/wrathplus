@@ -214,13 +214,13 @@ fn load(dir: &PathBuf, (tx, ty): (i32, i32)) -> Option<Tile> {
         let h = (mix(row[1].to_bits() as u64 ^ (row[2].to_bits() as u64) << 32) >> 40) as f32 / (1u64 << 24) as f32;
         // a quarter each stand to 2x, 1.4x, 1x and 0.65x of the file's range: sparse far cover, full near
         put(row, md, md.r * if h < 0.25 { 2.0 } else if h < 0.5 { 1.4 } else if h < 0.75 { 1.0 } else { 0.65 });
-        // near rings: jittered twins stand only close up (4 out to half the range, 6 out to 0.3), same range tiers as
-        // the base so the cell count is unchanged: ~11 tufts per stand inside 10 yd, ~5 to 17 yd, 1 (hash-thinned) beyond
+        // near rings: jittered twins stand only close up (2 out to half the range, 3 out to 0.3), same range tiers as
+        // the base so the cell count is unchanged: 6 tufts per stand inside 10 yd, 3 to 17 yd, 1 (hash-thinned) beyond
         let mut s = mix(row[1].to_bits() as u64 ^ (row[2].to_bits() as u64) << 32 ^ 0x9e37);
         let rings = *RINGS.get_or_init(|| {
             // twins out to 0.5x and 0.3x of the range; WOW_COVER_RINGS="a,b" overrides (A/B), "1,1" is the old layout
-            let v: Vec<usize> = std::env::var("WOW_COVER_RINGS").ok().map_or(vec![3, 4], |t| t.split(',').filter_map(|x| x.parse().ok()).collect());
-            [(v.first().copied().unwrap_or(3), 0.5_f32), (v.get(1).copied().unwrap_or(4), 0.3)]
+            let v: Vec<usize> = std::env::var("WOW_COVER_RINGS").ok().map_or(vec![2, 3], |t| t.split(',').filter_map(|x| x.parse().ok()).collect());
+            [(v.first().copied().unwrap_or(2), 0.5_f32), (v.get(1).copied().unwrap_or(3), 0.3)]
         });
         for (n, f) in rings {
             for _ in 0..n {
