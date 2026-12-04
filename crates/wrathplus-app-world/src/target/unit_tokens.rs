@@ -8,7 +8,7 @@ use wrathplus_ui::script::{parse_unit_token, UnitBase, UnitTokenParse};
 use crate::app_core::session::ObjectStore;
 use crate::app_core::session::SelfPlayer;
 use crate::app_core::state::PetBar;
-use crate::app_core::state::Selection;
+use crate::app_core::state::{FocusUnit, Selection};
 use crate::app_core::{group::GroupState, raid_rows::raid_row_guid};
 use crate::net::{Guid, GuidIndex};
 use crate::target::{Hovered, HoveredObject};
@@ -22,6 +22,7 @@ pub struct UnitTokens<'w, 's> {
     /// `Option`, like the two below: a UI-only harness lacks their plugins; a bare `Res` panics.
     index: Option<Res<'w, GuidIndex>>,
     pet: Option<Res<'w, PetBar>>,
+    focus: Option<Res<'w, FocusUnit>>,
     hovered: Option<Res<'w, Hovered>>,
     hovered_go: Option<Res<'w, HoveredObject>>,
     group: Res<'w, GroupState>,
@@ -45,6 +46,11 @@ impl UnitTokens<'_, '_> {
     /// also takes `pet` suffixes and group members' names. A token that names nobody, or a base
     /// or hop the object manager does not hold, is `None`.
     pub fn resolve(&self, token: &str, selection: &Selection) -> Option<(Entity, u64)> {
+        // `focus` is Wrath's base, outside the 1.12 grammar below: the held focus guid, no hops.
+        if token.eq_ignore_ascii_case("focus") {
+            let guid = self.focus.as_ref()?.guid;
+            return (guid != 0).then(|| self.held(guid)).flatten();
+        }
         let UnitTokenParse::Unit { base, hops } = parse_unit_token(token) else {
             return None;
         };
@@ -146,5 +152,33 @@ pub fn player_token_guid(token: &str, selection: &Selection, group: &GroupState)
             .and_then(|n| n.checked_sub(1))
             .and_then(|n| group.party_slots().nth(n))
             .map(|m| m.guid),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// `"focus"` resolves to the held unit the focus guid names, and to nobody for 0 or an unheld guid.
+    #[test]
+    fn focus_token_resolves_the_focus_guid() {
+        const MOB: u64 = 0xF130_0000_9700_0001;
+        let mut world = World::new();
+        world.init_resource::<Selection>();
+        world.init_resource::<GroupState>();
+        world.init_resource::<FocusUnit>();
+        world.init_resource::<GuidIndex>();
+        let mob = world.spawn(Guid(MOB)).id();
+        world.resource_mut::<GuidIndex>().0.insert(MOB, mob);
+        let mut resolve = |w: &mut World| {
+            w.run_system_once(|t: UnitTokens, sel: Res<Selection>| t.resolve("FOCUS", &sel))
+                .unwrap()
+        };
+        assert_eq!(resolve(&mut world), None, "no focus guid");
+        world.resource_mut::<FocusUnit>().guid = MOB + 1;
+        assert_eq!(resolve(&mut world), None, "an unheld guid");
+        world.resource_mut::<FocusUnit>().guid = MOB;
+        assert_eq!(resolve(&mut world), Some((mob, MOB)));
     }
 }

@@ -82,12 +82,7 @@ struct UnitFeedState {
     warned_sideless: bool,
 }
 
-/// The focus unit's guid (`0xbd07d0`), 0 for none: `FocusUnit`/`ClearFocus` set it through
-/// `0x51ff20`, and a new session starts without one.
-#[derive(Resource, Default)]
-pub(crate) struct FocusUnit {
-    pub(crate) guid: u64,
-}
+pub(crate) use crate::app_core::state::FocusUnit; // moved to app-core so the unit-token resolver can read it
 
 /// The `bossN` slots' sources. `engaged` is `SMSG_UPDATE_INSTANCE_ENCOUNTER_UNIT`'s list (guid,
 /// priority), lowest priority first; while it is empty, every streamed live in-combat creature

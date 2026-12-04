@@ -794,6 +794,13 @@ impl Default for CollisionHeight {
     }
 }
 
+/// The focus unit's guid (`0xbd07d0`), 0 for none: `FocusUnit`/`ClearFocus` set it through
+/// `0x51ff20`, and a new session starts without one.
+#[derive(Resource, Default)]
+pub struct FocusUnit {
+    pub guid: u64,
+}
+
 /// Our target, set the instant we click, as the 1.12 client does without waiting for the server,
 /// and cleared on deselect or when it streams out. `CMSG_SET_SELECTION` carries the guid, which the
 /// server records in our `UNIT_FIELD_TARGET`.
