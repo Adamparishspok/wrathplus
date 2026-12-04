@@ -75,6 +75,7 @@ struct Group {
     size: f32,
     range: f32,
     grass: bool,
+    cover: bool,
     rows: Vec<(u16, [f32; 5])>,
     live: Vec<Entity>,
 }
@@ -91,6 +92,8 @@ pub(super) struct ScatterState {
     /// None: no file for the tile (open sea, or not generated).
     tiles: HashMap<(i32, i32), Option<Tile>>,
     reach: f32,
+    /// Settings sliders the live cover was spawned with.
+    seen: (f32, f32),
 }
 
 fn tile_of(x: f32, y: f32) -> (i32, i32) {
@@ -116,6 +119,8 @@ fn cell_seed(tile: (i32, i32), a: u16, b: u16) -> u64 {
 }
 
 /// Grass records (see the module doc) to `[model, x, y, z, yaw, scale]` rows, appending the grass models to `models`.
+static RINGS: std::sync::OnceLock<[(usize, f32); 2]> = std::sync::OnceLock::new();
+
 fn expand_grass(tile: (i32, i32), g: &GrassDef, grs: &[u8], models: &mut Vec<ModelDef>, rows: &mut Vec<[f32; 6]>) {
     let first: Vec<usize> = g
         .sets
@@ -194,6 +199,7 @@ fn load(dir: &PathBuf, (tx, ty): (i32, i32)) -> Option<Tile> {
             size: cell,
             range,
             grass,
+            cover: is_cover(&md.k),
             rows: Vec::new(),
             live: Vec::new(),
         });
@@ -208,10 +214,20 @@ fn load(dir: &PathBuf, (tx, ty): (i32, i32)) -> Option<Tile> {
         let h = (mix(row[1].to_bits() as u64 ^ (row[2].to_bits() as u64) << 32) >> 40) as f32 / (1u64 << 24) as f32;
         // a quarter each stand to 2x, 1.4x, 1x and 0.65x of the file's range: sparse far cover, full near
         put(row, md, md.r * if h < 0.25 { 2.0 } else if h < 0.5 { 1.4 } else if h < 0.75 { 1.0 } else { 0.65 });
-        // jittered twins for the foreground: one out to half the range, a second to a third
-        for (k, f) in [(1.0_f32, 0.5_f32), (2.0, 0.3)] {
-            let twin = [row[0], row[1] + 0.35 * k, row[2] - 0.3 * k, row[3], row[4] + 1.3 * k, row[5] * 0.9];
-            put(&twin, md, md.r * f);
+        // near rings: jittered twins stand only close up (4 out to half the range, 6 out to 0.3), same range tiers as
+        // the base so the cell count is unchanged: ~11 tufts per stand inside 10 yd, ~5 to 17 yd, 1 (hash-thinned) beyond
+        let mut s = mix(row[1].to_bits() as u64 ^ (row[2].to_bits() as u64) << 32 ^ 0x9e37);
+        let rings = *RINGS.get_or_init(|| {
+            // twins out to 0.5x and 0.3x of the range; WOW_COVER_RINGS="a,b" overrides (A/B), "1,1" is the old layout
+            let v: Vec<usize> = std::env::var("WOW_COVER_RINGS").ok().map_or(vec![3, 4], |t| t.split(',').filter_map(|x| x.parse().ok()).collect());
+            [(v.first().copied().unwrap_or(3), 0.5_f32), (v.get(1).copied().unwrap_or(4), 0.3)]
+        });
+        for (n, f) in rings {
+            for _ in 0..n {
+                let (dx, dy) = ((next(&mut s) - 0.5) * 2.6, (next(&mut s) - 0.5) * 2.6);
+                let twin = [row[0], row[1] + dx, row[2] + dy, row[3], next(&mut s) * std::f32::consts::TAU, row[5] * (0.75 + 0.25 * next(&mut s))];
+                put(&twin, md, md.r * f);
+            }
         }
     }
     Some(Tile { models: f.models, groups: by.into_values().collect() })
@@ -389,7 +405,10 @@ pub(super) fn stream_scatter(
     }
     let mut budget = SPAWN_BUDGET;
     let merge_on = std::env::var_os("WOW_COVER_ENTITIES").is_none(); // A/B: one entity per tuft, as before
-    let density = grass.map_or(1.0, |g| g.density);
+    let (density, reach_mul) = grass.map_or((1.0, 1.0), |g| (g.density, g.range));
+    // a Settings slider moved: drop the live cover, it respawns (budgeted) with the new density and reach
+    let moved = st.seen != (density, reach_mul);
+    st.seen = (density, reach_mul);
     let far: Vec<(i32, i32)> = st
         .tiles
         .keys()
@@ -408,7 +427,13 @@ pub(super) fn stream_scatter(
     for t in st.tiles.values_mut().flatten() {
         for g in &mut t.groups {
             let d = box_dist(eye, g.lo, g.size);
-            if g.live.is_empty() && d < g.range && budget >= g.rows.len().min(SPAWN_BUDGET) {
+            let range = if g.cover { g.range * reach_mul } else { g.range };
+            if moved && g.cover && !g.live.is_empty() {
+                for e in g.live.drain(..) {
+                    commands.entity(e).try_despawn();
+                }
+            }
+            if g.live.is_empty() && d < range && budget >= g.rows.len().min(SPAWN_BUDGET) {
                 budget = budget.saturating_sub(g.rows.len());
                 if merge_on && g.rows.first().is_some_and(|(mi, _)| is_cover(&t.models[*mi as usize].k)) {
                     // ground cover: one scene per (cell, model) whose meshes become every row's instances merged
@@ -472,7 +497,7 @@ pub(super) fn stream_scatter(
                     };
                     g.live.push(spawn_prop(&mut commands, &assets, &layout.0, &p));
                 }
-            } else if !g.live.is_empty() && d > g.range * 1.15 {
+            } else if !g.live.is_empty() && d > range * 1.15 {
                 for e in g.live.drain(..) {
                     commands.entity(e).try_despawn();
                 }
