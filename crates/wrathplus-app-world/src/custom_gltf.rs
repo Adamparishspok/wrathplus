@@ -39,7 +39,7 @@ use std::path::Path;
 mod flames;
 mod gameobjects;
 mod glow;
-mod npcs;
+pub(crate) mod npcs;
 mod scatter;
 mod spells;
 mod swirl;
