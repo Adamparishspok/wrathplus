@@ -1953,7 +1953,15 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
         Some(40) => &[("Fall", true), ("JumpLoop", true), ("Jump", false)],
         Some(39) => &[("JumpEnd", false), ("Land", false), ("Idle", true)],
         Some(50) => &[("Loot", false), ("Kneel", false), ("Idle", true)],
-        Some(72 | 96 | 97) => &[("Sit", false), ("Idle", true)],
+        // Stand-state poses (creature_anim `Special::Pose`, tools/pose_clips.py): down, loop, up; a rig
+        // without a clip falls through the list to Idle.
+        Some(96) => &[("SitDown", false), ("Sit", true), ("Idle", true)],
+        Some(97 | 72) => &[("Sit", true), ("Idle", true)], // 72 EmoteSit
+        Some(98) => &[("SitUp", false), ("Idle", true)],
+        Some(99) => &[("SleepDown", false), ("Sleep", true), ("Idle", true)],
+        Some(100 | 71) => &[("Sleep", true), ("Idle", true)], // 71 EmoteSleep
+        Some(101) => &[("SleepUp", false), ("Idle", true)],
+        Some(102..=104) => &[("SitChair", true), ("Sit", true), ("Idle", true)],
         // Emotes.dbc AnimIDs (EmotesText -> Emotes -> AnimationData); Mixamo clips baked by tools/emote_clips.args.
         Some(60) => &[("EmoteTalk", false), ("Emote", false), ("Idle", true)],
         Some(61) => &[("EmoteEat", false), ("Emote", false), ("Idle", true)],
@@ -1979,7 +1987,7 @@ fn clip_for(anim: Option<u16>, dead: bool, alt: bool) -> Pick {
         Some(186) => &[("EmoteNo", false), ("Emote", false), ("Idle", true)],
         // STATE_WORK (creature_addon emote 173/233/234, the smith's hammer loop): a swing on repeat for bodies with no work clip.
         Some(62 | 136) => &[("Paladin_Hammer", true), ("Attack1", true), ("Idle", true)],
-        Some(34 | 35 | 63 | 71) => &[("Emote", false), ("Idle", true)], // no clip of their own
+        Some(34 | 35 | 63) => &[("Emote", false), ("Idle", true)], // no clip of their own
 
         _ => &[("Idle", true)],
     }
@@ -3366,10 +3374,36 @@ mod tests {
             "one-shots return to idle"
         );
         assert_eq!(
-            clip_for(Some(62), false, false)[0],
+            clip_for(Some(63), false, false)[0],
             ("Emote", false),
             "unmapped emote ids keep the generic clip"
         );
+    }
+
+    #[test]
+    fn stand_state_poses_play_their_sit_and_sleep_clips() {
+        // creature_anim `Special::Pose`: 96/97/98 sit, 99/100/101 sleep, 102..=104 chair loops.
+        for (id, first, looped) in [
+            (96, "SitDown", false),
+            (97, "Sit", true),
+            (98, "SitUp", false),
+            (99, "SleepDown", false),
+            (100, "Sleep", true),
+            (101, "SleepUp", false),
+            (102, "SitChair", true),
+            (103, "SitChair", true),
+            (104, "SitChair", true),
+            (72, "Sit", true),
+            (71, "Sleep", true),
+        ] {
+            assert_eq!(clip_for(Some(id), false, false)[0], (first, looped), "anim {id}");
+            assert_eq!(
+                clip_for(Some(id), false, false).last(),
+                Some(&("Idle", true)),
+                "anim {id}: a rig without the clip falls back to Idle"
+            );
+        }
+        assert_eq!(clip_for(Some(96), false, false)[1], ("Sit", true), "no SitDown: straight to the loop");
     }
 
     /// Steps counted over `secs` of a `dur` s gait clip played at 60 fps; `None` name is a unit standing still.
