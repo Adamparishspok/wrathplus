@@ -549,7 +549,9 @@ fn classic_haze(world_pos: vec3<f32>) -> f32 {
     let b = exp(clamp(-f * y1, -4.0, 0.7));
     var mean_density = 0.5 * (a + b);
     if (abs(f * (y1 - y0)) > 0.02) { mean_density = (a - b) / (f * (y1 - y0)); }
-    return exp(-d * k * 0.04 * mean_density);
+    // Aerial perspective: height-independent distance term beyond 120 yd, so far ridges fade toward the fog (sky) colour in layers.
+    let far = exp(-max(d - 120.0, 0.0) * k * 0.01);
+    return exp(-d * k * 0.04 * mean_density) * far;
 }
 
 @fragment
