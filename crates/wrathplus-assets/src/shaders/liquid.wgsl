@@ -368,8 +368,14 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let shallow_c = vec3<f32>(0.30, 0.62, 0.50);
     // Deep water is a dark teal-grey (the painting's lake), not navy: navy under a lilac sky read purple.
     // v2 (default; path.w 3 = the old look for A/B): cooler teal mirror, as the WoW Forever references and the judge's "cooler, less orange water".
-    let v2 = w.path.w < 2.5;
-    let deep_c = select(vec3<f32>(0.025, 0.125, 0.15), vec3<f32>(0.03, 0.17, 0.19), v2);
+    // path.w 4 = the reflective lake (default; WOW_WATER_REFL=0 restores the look above exactly): v2 colours plus a
+    // sky mirror off the dome's own gradient and a scene mirror off the transmission copy, composited in-shader.
+    let refl_on = w.path.w > 3.5;
+    let v2 = w.path.w < 2.5 || refl_on;
+    var deep_c = select(vec3<f32>(0.025, 0.125, 0.15), vec3<f32>(0.03, 0.17, 0.19), v2);
+    if (refl_on) {
+        deep_c = vec3<f32>(0.025, 0.14, 0.22); // teal shallows into a deeper blue body
+    }
     let lit = clamp(
         wow_light.light_ambient.rgb + wow_light.light_diffuse.rgb * 0.55,
         vec3<f32>(0.1),
@@ -388,8 +394,14 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let zenith = clamp(horizon * vec3<f32>(0.70, 0.86, 1.05), vec3<f32>(0.0), vec3<f32>(1.0));
     let sky_fb = mix(horizon, zenith, 0.35 + 0.65 * smoothstep(0.05, 0.8, abs(r.y)));
     // The dome's own gradient (dusk pinks and golds) pulled toward the teal-grey fallback so it never goes purple.
-    let sky = mix(lake_sky(vec3<f32>(r.x, abs(r.y), r.z), sky_fb), sky_fb, select(0.6, 0.8, v2)) * 0.85;
-    let fres = clamp(0.06 + 0.85 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
+    var sky = mix(select(lake_sky(vec3<f32>(r.x, abs(r.y), r.z), sky_fb), lake_sky_refl(vec3<f32>(r.x, abs(r.y), r.z), sky_fb), refl_on), sky_fb, select(select(0.6, 0.8, v2), 0.15, refl_on)) * select(0.85, 1.0, refl_on);
+    if (refl_on) {
+        sky = lake_refl_mirror(sky, world_pos, v, slope_sky, gdist);
+    }
+    var fres = clamp(0.06 + 0.85 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
+    if (refl_on) {
+        fres = clamp(0.08 + 0.70 * pow(1.0 - ndv, 3.0), 0.0, 0.80); // teal see-through at the shore, a mirror far out
+    }
     var rgb = mix(body, sky, fres);
     // Drop rings catch the sky: a pale lift on each ring.
     rgb += vec3<f32>(0.85, 0.92, 0.95) * min(rain_ring, 1.0) * 0.22 * clamp(lit.g + 0.2, 0.0, 1.0);
@@ -436,10 +448,10 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
             let fq = e - fdl;
             let fay = fq.y + slope.y * 0.02;
             let rel = -fay; // below the mirrored light on screen = nearer the camera
-            let sx = clamp(1.4 / fdist, 0.0035, 0.01) * (1.0 + clamp(rel, 0.0, 0.1) * 22.0);
+            let sx = clamp(0.9 / fdist, 0.0022, 0.0055) * (1.0 + clamp(rel, 0.0, 0.1) * 8.0);
             let fax = dot(fq, fright) + slope.x * 0.02;
             let col_w = exp(-0.5 * fax * fax / (sx * sx));
-            let len_l = 0.03 + 0.018 * clamp(cam_h * 0.2, 0.0, 2.0);
+            let len_l = 0.03 + 0.012 * clamp(cam_h * 0.2, 0.0, 2.0);
             let down = select(exp(-0.5 * rel * rel / (0.0035 * 0.0035)), (1.0 - exp(-rel / 0.0025)) * exp(-rel / len_l), rel > 0.0);
             let broken = mix(0.35, 1.0, smoothstep(-0.2, 0.6, sin(fay * 520.0 + slope.y * 70.0 + slope.x * 35.0)));
             let fade = 1.0 - smoothstep(380.0, 600.0, fdist);
@@ -478,7 +490,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
         glow += wow_light.points[2u * i + 1u].rgb * streak;
     }
     rgb += min(glow, vec3<f32>(1.0)) * 0.6;
-    rgb += min(far_glow * 0.5, vec3<f32>(1.1));
+    rgb += min(far_glow * 0.30, vec3<f32>(0.9)); // FARGLOW
 
     // Opacity: clear shallows, solid depths, more mirror-like at grazing angles.
     var alpha = mix(0.3, 0.92, k);
@@ -499,7 +511,57 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     alpha = mix(alpha, 1.0, haze_k);
 
     rgb = apply_fog(rgb, world_pos, in.room_fog);
+    if (refl_on) {
+        // The transmissive phase draws without blending: composite over the opaque copy here.
+        let dims = vec2<f32>(textureDimensions(view_transmission_texture));
+        let here = in.clip_position.xy / dims;
+        return vec4<f32>(mix(scene_at(here), rgb, clamp(alpha, 0.0, 1.0)), 1.0);
+    }
     return vec4<f32>(rgb, clamp(alpha, 0.0, 1.0));
+}
+
+// The reflective lake's mirror (`refl_on`): `sky` (the dome gradient along the swell-bent ray) is the
+// fallback; where the opaque copy holds world (far shore, hills, trees, village) it is mirrored in,
+// off a ripple normal flattened with the view's elevation (the old mirror bent the scene because raw
+// ripples swung the sample), with only a small vertical wobble. Sky pixels in the copy are the clear
+// colour (near black) and keep the dome gradient.
+const REFL_SHORE_YD: f32 = 110.0;
+
+// The dome the camera sees at dusk is violet overhead (gen_dusk_sky.py), while the Light.dbc stops stay orange-pink all
+// the way up: pull the mirrored dome toward violet with elevation when the sun is low, and dim it a little.
+fn lake_sky_refl(dir: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let base = lake_sky(dir, fallback);
+    if (dot(w.sky[5].xyz, w.sky[5].xyz) < 0.5) {
+        return base;
+    }
+    let sy = normalize(w.sky[5].xyz).y;
+    let golden = (1.0 - smoothstep(0.05, 0.40, sy)) * smoothstep(-0.25, -0.02, sy);
+    let violet = vec3<f32>(0.30, 0.25, 0.44);
+    return mix(base, violet, smoothstep(0.05, 0.40, max(dir.y, 0.0)) * golden * 0.75) * mix(1.0, 0.8, golden);
+}
+
+fn lake_refl_mirror(sky: vec3<f32>, world_pos: vec3<f32>, v: vec3<f32>, slope: vec2<f32>, gd: f32) -> vec3<f32> {
+    let graze = clamp(v.y * 5.0, 0.08, 1.0);
+    let r = reflect(-v, normalize(vec3<f32>(slope.x * graze * 0.5, 1.0, slope.y * graze * 0.5)));
+    // Where the mirrored ray meets the far shore: a pixel at ground distance gd sees, along the reflected ray,
+    // height (D - gd) * h / gd at the shore's distance D, so tall shore objects mirror into the near water
+    // and the shore's foot into the far water (a fixed run along the ray put every building's mirror at the foot).
+    let rxz_len = max(length(r.xz), 1e-3);
+    let run = max(REFL_SHORE_YD - gd, 25.0) / rxz_len;
+    let clip = position_world_to_clip(world_pos + r * run);
+    let ndc = clip.xy / max(clip.w, 1e-4);
+    let vp_uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let dims = vec2<f32>(textureDimensions(view_transmission_texture));
+    let suv = (view.viewport.xy + vp_uv * view.viewport.zw) / dims;
+    let suv_c = clamp(suv, vec2<f32>(0.0), vec2<f32>(1.0));
+    // Two taps a few pixels apart vertically soften the mirror's edges and stretch it a little, as ripples do.
+    let scene = 0.5 * (scene_at(suv_c + vec2<f32>(0.0, -0.004)) + scene_at(suv_c + vec2<f32>(0.0, 0.004)));
+    let w_scene = smoothstep(0.001, 0.006, max(scene.r, max(scene.g, scene.b)))
+        * smoothstep(0.0, 0.04, suv.y) * smoothstep(1.0, 0.96, suv.y)
+        * smoothstep(0.0, 0.02, suv.x) * smoothstep(1.0, 0.98, suv.x)
+        * select(0.0, 1.0, clip.w > 0.0 && r.y > 0.0);
+    // The far shore mirrors a touch darker than the world (the painting's inky reflections).
+    return mix(sky, scene * vec3<f32>(0.85, 0.92, 0.97), w_scene * 0.9);
 }
 
 fn shore_foam(uv: vec2<f32>, t: f32, d: f32) -> f32 {

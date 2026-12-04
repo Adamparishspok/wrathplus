@@ -473,6 +473,18 @@ pub(super) fn painted_water() -> bool {
     *ON.get_or_init(|| std::env::var("WOW_WATER_PAINTED").map_or(false, |v| v == "1"))
 }
 
+/// The reflective lake (`liquid.wgsl` stylized arm, path.w 4): sky mirror off the dome's gradient and a
+/// scene mirror off the transmission copy. Default ON; WOW_WATER_REFL=0 restores the previous stylized
+/// water exactly (non-transmissive, blended). The painted lake and WOW_WATER_V1 take precedence.
+pub(super) fn refl_water() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !painted_water()
+            && std::env::var_os("WOW_WATER_V1").is_none()
+            && std::env::var("WOW_WATER_REFL").map_or(true, |v| v != "0")
+    })
+}
+
 pub(super) fn liquid_ext(
     frames: Handle<Image>,
     frame_count: u32,
@@ -502,7 +514,7 @@ pub(super) fn liquid_ext(
             STYLIZED_DEPTH_BYTES_PER_YD,
             // w = the painted lake look; read only by the stylized arm (WOW_WATER_PAINTED=0 turns it off).
             // 1 = painted lake; 3 = the pre-v2 stylized look (WOW_WATER_V1 set, A/B); 0 = stylized v2.
-            if painted_water() { 1.0 } else if std::env::var_os("WOW_WATER_V1").is_some() { 3.0 } else { 0.0 },
+            if painted_water() { 1.0 } else if std::env::var_os("WOW_WATER_V1").is_some() { 3.0 } else if refl_water() { 4.0 } else { 0.0 },
         ),
         // x reserved; y = frame count; z = scroll; w = clock enable (0 on a
         // deterministic run: frame 0, scroll 0).
