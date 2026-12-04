@@ -433,7 +433,9 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     for (var i = 0u; i < count; i = i + 1u) {
         let pr = wow_light.points[2u * i];
         // Far lamps (dusk-lights, colour row w = 1): a long warm column on the water under each light, broken by the ripples.
-        if (wow_light.points[2u * i + 1u].w > 0.5) {
+        let far_lamp = wow_light.points[2u * i + 1u].w > 0.5;
+        // Past 110 yd a far lamp streaks long; nearer ones take the ordinary short streak below.
+        if (far_lamp && distance(pr.xyz, cam) > 110.0) {
             let flp = vec3<f32>(pr.x, 2.0 * world_pos.y - pr.y, pr.z);
             let fto = flp - cam;
             let fdist = length(fto);
@@ -458,7 +460,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
             far_glow += wow_light.points[2u * i + 1u].rgb * (col_w * down * broken * fade);
             continue;
         }
-        if (i >= 48u) {
+        if (i >= 48u && !far_lamp) {
             continue;
         }
         let lp = vec3<f32>(pr.x, 2.0 * world_pos.y - pr.y, pr.z);

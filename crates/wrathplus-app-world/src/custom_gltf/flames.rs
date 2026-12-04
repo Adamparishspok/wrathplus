@@ -96,6 +96,8 @@ pub(super) struct FarOf {
     base: f32,
     flicker: f32,
     color: [f32; 3],
+    /// The socket holds a real PointLight right now: the table light stays off (no double light), the cards stay.
+    real: bool,
 }
 
 /// The two billboard cards under a far lamp: 0 = flame point, 1 = soft halo.
@@ -190,11 +192,11 @@ pub(super) fn tend_flames(
         Option<Res<wrathplus_assets::WorldAssets>>,
         Res<AssetServer>,
     ),
-    (lighting, painted, far_assets, far_lamps, alive): (
+    (lighting, painted, far_assets, mut far_lamps, alive): (
         Option<Res<wrathplus_world::lighting::WowLighting>>,
         Option<Res<wrathplus_world::sky::PaintedSky>>,
         Option<Res<FarAssets>>,
-        Query<(Entity, &FarOf)>,
+        Query<(Entity, &mut FarOf)>,
         Query<Entity, With<FlameSocket>>,
     ),
 ) {
@@ -224,7 +226,7 @@ pub(super) fn tend_flames(
         let mut cand: Vec<(f32, usize)> = all
             .iter()
             .enumerate()
-            .filter(|(i, (_, _, s))| s.def.night_only && s.def.intensity > 0.0 && !lights.contains(i))
+            .filter(|(_, (_, _, s))| s.def.night_only && s.def.intensity > 0.0)
             .map(|(i, (_, gt, _))| (gt.translation().distance(eye), i))
             .filter(|(d, _)| *d < FAR_MAX)
             .collect();
@@ -237,7 +239,7 @@ pub(super) fn tend_flames(
         let dmin = all.iter().map(|(_, g, _)| g.translation().distance(eye)).fold(f32::MAX, f32::min);
         info!("dusk-lights: assets {} night_only {nn} dmin {dmin:.0} eye {eye:?} sun el {el:.1} lamp {lamp:.2} sockets {} lit-near {} far {} existing {}", far_assets.is_some(), all.len(), lights.len(), far_set.len(), far_lamps.iter().count());
     }
-    for (e, f) in &far_lamps {
+    for (e, f) in far_lamps.iter() {
         if alive.get(f.socket).is_err() {
             commands.entity(e).despawn();
         }
@@ -265,7 +267,7 @@ pub(super) fn tend_flames(
                             Visibility::default(),
                             FarLamp,
                             WorldPointLight { color: m2_color(c), intensity: 0.0, range: s.def.range },
-                            FarOf { socket: *prop, phase: i as f32 * 1.7, base: s.def.intensity, flicker: s.def.flicker, color: c },
+                            FarOf { socket: *prop, phase: i as f32 * 1.7, base: s.def.intensity, flicker: s.def.flicker, color: c, real: false },
                         ))
                         .with_children(|p| {
                             p.spawn(card(0));
@@ -280,6 +282,11 @@ pub(super) fn tend_flames(
                 s.far = None;
             }
             _ => {}
+        }
+        if let Some(fe) = s.far {
+            if let Ok((_, mut f)) = far_lamps.get_mut(fe) {
+                f.real = lights.contains(&i) && near_set.contains(&i);
+            }
         }
         if near_set.contains(&i) {
             if s.fx.is_none() {
@@ -414,7 +421,7 @@ pub(super) fn animate_far(
     for (gt, f, mut wl) in &mut lamps {
         let w = 0.6 * (t * 9.0 + f.phase).sin() + 0.4 * (t * 23.0 + f.phase * 2.3).sin();
         let gain = (1.0 + f.flicker * ft.flicker * 0.5 * w) * lamp;
-        wl.intensity = m2_intensity() * ft.intensity * gain;
+        wl.intensity = if f.real { 0.0 } else { m2_intensity() * ft.intensity * gain };
         wl.color = m2_color([f.color[0] * ft.tint[0], f.color[1] * ft.tint[1], f.color[2] * ft.tint[2]]);
         let _ = (gt, f.base);
     }
@@ -424,8 +431,10 @@ pub(super) fn animate_far(
         let d = eye.distance(p).max(1.0);
         let near = ((d - 45.0) / 25.0).clamp(0.0, 1.0);
         let w = 0.6 * (t * 9.0 + f.phase).sin() + 0.4 * (t * 23.0 + f.phase * 2.3).sin();
-        let size = if card.0 == 0 { (d * 0.0045).max(0.3) } else { (d * 0.02).clamp(2.0, 9.0) };
-        let s = size * near * (1.0 + 0.06 * f.flicker * w);
+        let size = if card.0 == 0 { (d * 0.0045).max(0.3) } else { (d * 0.02).clamp(0.9, 9.0) };
+        // The flame point hands over to the real flame effect inside 45-70 yd; the soft halo never goes (a lantern stays lit at 3 yd).
+        let fade = if card.0 == 0 { near } else { 0.45 + 0.55 * near };
+        let s = size * fade * (1.0 + 0.06 * f.flicker * w);
         *tf = Transform::from_translation(Vec3::ZERO)
             .looking_at(eye - p, Vec3::Y)
             .with_scale(Vec3::splat(s));
