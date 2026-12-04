@@ -86,6 +86,11 @@ pub fn of(store: Option<&ObjectStore>) -> Option<&'static Npc> {
     t.get(&store?.0.get(wrathplus_protocol::types::Field::ObjectEntry)?)
 }
 
+/// Whether the unit wears gear.json weapon gear (listed in `npcs.json`), the player path's source of `Wielded`.
+pub fn gear(store: &ObjectStore) -> &'static [u32] {
+    of(Some(store)).map_or(&[], |n| n.gear.as_slice())
+}
+
 /// The NPC's own clip pick for a spell it casts (`spell_clips`), if it lists one.
 pub fn spell_pick(npc: &Npc, spell: u32) -> Option<super::Pick> {
     npc.picks.get(&spell).copied()

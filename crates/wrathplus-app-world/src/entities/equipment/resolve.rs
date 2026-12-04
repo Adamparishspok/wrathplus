@@ -359,6 +359,47 @@ pub(in crate::entities) fn resolve_equipment(
                 _ => {}
             }
         }
+        // A listed NPC (npcs.json) dresses gear.json weapons like a player: with no virtual item in a hand,
+        // that gear item's class pair and sheath feed `Wielded`, so swing/parry/ready/draw anims match its
+        // weapon (model placement stays with `custom_gltf`'s gear path, so no `resolved` entry here).
+        if net_entity.kind == EntityKind::Unit && wielded.main.is_none() && wielded.off.is_none() {
+            for &entry in crate::custom_gltf::npcs::gear(&store) {
+                let Some(t) = templates.held(entry, &net) else {
+                    continue;
+                };
+                // Weapons (class 2) and shields (inventory type 14); armour entries are skipped.
+                if t.class != 2 && t.inventory_type != 14 {
+                    continue;
+                }
+                let pair = Some((t.class as u8, t.subclass as u8));
+                // InventoryType: 14 shield, 22 held-in-off-hand, 13 one-hand (main or off) -> off only if main taken.
+                let (hand_pair, sheath) = (pair, t.sheath as u8);
+                match t.inventory_type {
+                    14 | 22 if wielded.off.is_none() => {
+                        wielded.off = hand_pair;
+                        wielded.off_sheath = sheath;
+                        wielded.materials[1] = t.material as u8;
+                    }
+                    15 | 25 | 26 | 28 if wielded.ranged.is_none() => {
+                        wielded.ranged = hand_pair;
+                        wielded.ranged_sheath = sheath;
+                        wielded.ranged_inv = t.inventory_type;
+                        wielded.materials[2] = t.material as u8;
+                    }
+                    13 | 17 | 21 | 1..=12 | 16..=20 if wielded.main.is_none() => {
+                        wielded.main = hand_pair;
+                        wielded.main_sheath = sheath;
+                        wielded.materials[0] = t.material as u8;
+                    }
+                    13 | 21 if wielded.off.is_none() => {
+                        wielded.off = hand_pair;
+                        wielded.off_sheath = sheath;
+                        wielded.materials[1] = t.material as u8;
+                    }
+                    _ => {}
+                }
+            }
+        }
         // The one hand `UNIT_FLAG_DISARMED` hides, if any.
         let hidden = wielded.disarmed_hand();
         // The rising edge (`0x5ff580` fires on a change); a unit first seen disarmed never had one.
