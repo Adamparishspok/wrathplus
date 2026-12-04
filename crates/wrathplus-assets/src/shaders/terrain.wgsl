@@ -28,9 +28,12 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var alpha_array: texture_2d_array<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(105) var splat_samp: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(110) var shadow_array: texture_2d_array<f32>;
+// Ground PBR maps (`ground_pbr.rs`), two slices per ground layer i: 2i = (normal.xy, height, 1),
+// 2i+1 = (occlusion, roughness, has-maps flag, 1). Read only when `t.params.y > 0.5`.
+@group(#{MATERIAL_BIND_GROUP}) @binding(111) var pbr_array: texture_2d_array<f32>;
 
 // Per-tile Vec4 uniforms, packed into one buffer (binding 106); the field order must match the Rust
-// `TerrainExtension`. params.x = layer tiling factor; yzw unused.
+// `TerrainExtension`. params.x = layer tiling factor; params.y = 1 when `pbr_array` is real; zw unused.
 struct TerrainParams {
     params: vec4<f32>,
 };
@@ -251,6 +254,16 @@ fn classic_haze(world_pos: vec3<f32>) -> f32 {
     return exp(-d * k * 0.04 * mean_density) * far;
 }
 
+// Ground PBR lane tuning. Layer weights are sharpened by the maps' height: w_i * exp(K * (h_i - 0.5)).
+const PBR_BLEND_CONTRAST: f32 = 0.6;
+const PBR_HEIGHT_K: f32 = PBR_BLEND_CONTRAST * 14.0;
+const PBR_RELIEF_GAIN: f32 = 1.0;   // strength of the detail normal's sun shading
+const PBR_ACTIVE: f32 = 0.002;      // a layer lighter than this is skipped (no map taps)
+const PBR_FAR_NEAR: f32 = 16.0;     // yd: the large rotated second albedo sample starts here
+const PBR_FAR_FULL: f32 = 70.0;     // yd: and is fully in by here
+const PBR_FAR_MIX: f32 = 0.6;       // its share of the colour at full distance
+const PBR_FAR_SCALE: f32 = 0.29;    // its tiling relative to the near one
+
 @fragment
 fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     // The far-clip wall: the reference clips the detailed world per pixel at its far plane
@@ -294,6 +307,81 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     // 0.45x: the cliff rock at the flat layer's repeat reads as a brick grid from the lake (hero shot F0).
     let tpy = 0.45 * t.params.x / (533.33333 / 16.0);
     let wp = in.world_position.xyz;
+
+    // Ground PBR lane (WOW_NO_PBR_GROUND=1 or no matching maps: params.y == 0, nothing below runs).
+    var pbr_ao = 1.0;
+    var pbr_gloss = 0.0;
+    var pbr_relief = 0.0;
+    var pbr_spec_n = wn;
+    if (t.params.y > 0.5) {
+        let dist = length(wp - view.world_position.xyz);
+        let bias_k = exp2(view.mip_bias);
+        let gdx = dpdx(tiled) * bias_k;
+        let gdy = dpdy(tiled) * bias_k;
+        let w3 = a.b;
+        let w2 = (1.0 - a.b) * a.g;
+        let w1 = (1.0 - a.b) * (1.0 - a.g) * a.r;
+        let w0 = (1.0 - a.b) * (1.0 - a.g) * (1.0 - a.r);
+        let ws = array<f32, 4>(w0, w1, w2, w3);
+        let ss = array<vec3<f32>, 4>(s0.rgb, s1.rgb, s2.rgb, s3.rgb);
+        let lis = array<i32, 4>(li.x, li.y, li.z, li.w);
+        // Anti-repeat: a larger, rotated second sample fades in with distance (matched layers only).
+        let far_f = smoothstep(PBR_FAR_NEAR, PBR_FAR_FULL, dist) * PBR_FAR_MIX;
+        let rot = mat2x2<f32>(vec2<f32>(0.8, 0.6), vec2<f32>(-0.6, 0.8));
+        let far_uv = rot * tiled * PBR_FAR_SCALE + vec2<f32>(0.37, 0.71);
+        let far_dx = rot * gdx * PBR_FAR_SCALE;
+        let far_dy = rot * gdy * PBR_FAR_SCALE;
+        var csum = vec3<f32>(0.0);
+        var bsum = 0.0;
+        var nxy = vec2<f32>(0.0);
+        var aosum = 0.0;
+        var glsum = 0.0;
+        for (var k = 0; k < 4; k++) {
+            let w = ws[k];
+            if (w > PBR_ACTIVE) {
+                let m0 = textureSampleGrad(pbr_array, splat_samp, tiled, lis[k] * 2, gdx, gdy);
+                let m1 = textureSampleGrad(pbr_array, splat_samp, tiled, lis[k] * 2 + 1, gdx, gdy);
+                let flag = m1.b;
+                let h = mix(0.5, m0.b, flag);
+                let b = w * exp(PBR_HEIGHT_K * (h - 0.5));
+                var c = ss[k];
+                if (flag > 0.5 && far_f > 0.001) {
+                    let cf = textureSampleGrad(layer_array, splat_samp, far_uv, lis[k], far_dx, far_dy).rgb;
+                    c = mix(c, cf, far_f);
+                }
+                csum += c * b;
+                bsum += b;
+                nxy += (m0.rg * 2.0 - 1.0) * (b * flag);
+                aosum += mix(1.0, m1.r, flag) * b;
+                glsum += (1.0 - m1.g) * (b * flag);
+            }
+        }
+        let inv_b = 1.0 / max(bsum, 1e-5);
+        color = csum * inv_b;
+        pbr_ao = mix(1.0, aosum * inv_b, 0.9);
+        pbr_gloss = glsum * inv_b;
+        // Detail normal, faded to flat with distance and on steep faces (the triplanar path owns those).
+        let nfade = (1.0 - smoothstep(80.0, 260.0, dist)) * (1.0 - steep);
+        let txy = nxy * inv_b * nfade;
+        let tnz = sqrt(max(1.0 - dot(txy, txy), 0.05));
+        // Cotangent frame from the screen derivatives: T along +u, B along +v; the map's +Y is image-up, -v.
+        let dp1 = dpdx(wp);
+        let dp2 = dpdy(wp);
+        let duv1 = dpdx(tiled);
+        let duv2 = dpdy(tiled);
+        let dp2perp = cross(dp2, wn);
+        let dp1perp = cross(wn, dp1);
+        var T = dp2perp * duv1.x + dp1perp * duv2.x;
+        var B = dp2perp * duv1.y + dp1perp * duv2.y;
+        let inv_t = inverseSqrt(max(max(dot(T, T), dot(B, B)), 1e-12));
+        T *= inv_t;
+        B *= inv_t;
+        let pbr_pn = normalize(T * txy.x - B * txy.y + wn * tnz);
+        pbr_spec_n = pbr_pn;
+        let l_to = -normalize(wow_light.light_sun.xyz);
+        pbr_relief = max(dot(pbr_pn, l_to), 0.0) - max(dot(wn, l_to), 0.0);
+    }
+
     let ux = vec2<f32>(wp.z, -wp.y) * tpy;
     let uz = vec2<f32>(wp.x, -wp.y) * tpy;
     var cx = textureSampleBias(layer_array, splat_samp, ux, li.x, view.mip_bias).rgb;
@@ -334,6 +422,10 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     primary = clamp(in.non_sun + in.sun * sun_visibility - wow_light.light_ambient.rgb * (1.0 - ao),
         vec3<f32>(0.0), vec3<f32>(1.0));
 #endif
+
+    // Ground PBR relief: the detail normal's sun N.L change scales the whole lit term, so it still shows
+    // where the per-vertex sum is already clamped at white (bright daylight). Both factors are 1 elsewhere.
+    primary *= pbr_ao * clamp(1.0 + PBR_RELIEF_GAIN * pbr_relief * sun_visibility, 0.35, 1.5);
 
     // MCSH baked shadow. With `pixelShaders` and `specular` on, terrain is one pass through
     // `terrainp_s.bls`, which reads the MCSH bit from the blend texture's alpha (1 lit, 0 shadowed)
@@ -378,6 +470,13 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     var spec_term = in.specular * specmask * shadow_lit;
     if (wow_light.sh_c16.w > 0.5 && (mesh[in.instance_index].flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u) {
         spec_term *= sun_visibility;
+    }
+    // Roughness-driven sun sheen on the detail normal (ground PBR lane only; gloss is 0 elsewhere).
+    if (pbr_gloss > 0.0) {
+        let pv = normalize(view.world_position.xyz - in.world_position.xyz);
+        let ph = normalize(-normalize(wow_light.light_sun.xyz) + pv);
+        let expo = mix(6.0, 90.0, clamp(pbr_gloss * 3.0, 0.0, 1.0));
+        spec_term += wow_light.light_spec.rgb * (pow(max(dot(pbr_spec_n, ph), 0.0), expo) * pbr_gloss * 0.9 * shadow_lit);
     }
     // The sky colour (fog) mirrored: a faint film on all wet ground at grazing angles, a strong fresnel in puddles.
     let wet_sky = wow_light.fog_color.rgb * 1.05;

@@ -35,6 +35,11 @@ pub struct AdtTile {
     pub alpha_array: Handle<Image>,
     /// `texture_2d_array` of per-chunk MCSH baked shadow maps.
     pub shadow_array: Handle<Image>,
+    /// Ground PBR maps, 2 slices per layer of `layer_array` (see `ground_pbr`); a 1x1 stand-in
+    /// when `pbr_on` is false.
+    pub pbr_array: Handle<Image>,
+    /// At least one layer of this tile has PBR maps (never under `WOW_NO_PBR_GROUND=1`).
+    pub pbr_on: bool,
     /// M2 doodad placements (raw WoW coords).
     pub doodads: Vec<Doodad>,
     /// WMO building placements (raw WoW coords).
@@ -232,6 +237,8 @@ async fn finish_tile(tile: TileMesh, ctx: &mut LoadContext<'_>) -> Result<AdtTil
     // once the whole tile is read.
     let mut layers: Vec<RawLayer> = Vec::new();
     let mut layer_index: HashMap<String, u32> = HashMap::new();
+    // Ground PBR maps per layer, same order as `layers` (None: draws colour-only).
+    let mut layer_pbr: Vec<Option<std::sync::Arc<crate::ground_pbr::PbrMaterial>>> = Vec::new();
 
     let mut alpha_buf: Vec<u8> = Vec::new();
     let mut alpha_count = 0u32;
@@ -255,6 +262,7 @@ async fn finish_tile(tile: TileMesh, ctx: &mut LoadContext<'_>) -> Result<AdtTil
                 // +1: index 0 is the fallback layer, which is not in `layers`.
                 let index = layers.len() as u32 + 1;
                 layers.push(layer);
+                layer_pbr.push(crate::ground_pbr::material_for(&key));
                 layer_index.insert(key, index);
                 index
             } else {
@@ -310,12 +318,18 @@ async fn finish_tile(tile: TileMesh, ctx: &mut LoadContext<'_>) -> Result<AdtTil
     let layer_array = layer_array_image(layer_tex_size(), layer_count, packed);
     let alpha_array = alpha_array_image(ALPHA_MAP_SIZE, alpha_count, alpha_buf);
     let shadow_array = shadow_array_image(SHADOW_MAP_SIZE, shadow_count, shadow_buf);
+    let pbr_img = crate::ground_pbr::tile_array(&layer_pbr);
+    let pbr_on = pbr_img.is_some();
+    debug!("adt {}: ground pbr {} ({} of {} layers)", ctx.path(), pbr_on, layer_pbr.iter().flatten().count(), layer_pbr.len());
+    let pbr_array = pbr_img.unwrap_or_else(crate::ground_pbr::dummy_image);
 
     Ok(AdtTile {
         shading,
         layer_array: ctx.add_labeled_asset("layer_array".to_string(), layer_array),
         alpha_array: ctx.add_labeled_asset("alpha_array".to_string(), alpha_array),
         shadow_array: ctx.add_labeled_asset("shadow_array".to_string(), shadow_array),
+        pbr_array: ctx.add_labeled_asset("pbr_array".to_string(), pbr_array),
+        pbr_on,
         doodads: tile.doodads,
         wmos: tile.wmos,
         chunks: tile.chunks,

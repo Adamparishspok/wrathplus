@@ -4,6 +4,9 @@
 //! `tools/world_gen.py bake`) replaces the ADT's 145-vertex chunk fans in the *drawn* terrain only. Collision,
 //! height queries, water, clutter and the server keep reading the ADT's `ChunkMesh`. A tile without the file,
 //! a chunk whose ADT disagrees with the file, or `WOW_NO_FINE_TERRAIN=1` draws exactly the ADT mesh as before.
+//! A chunk with a near-vertical face (slope over `WOW_FINE_MAX_SLOPE`, default 4.0 = 76 degrees, 0 = no limit) also keeps
+//! its ADT mesh: a vertical face running diagonally across the grid aliases into a comb of fins at 2 yd. Fine chunks
+//! next to such a chunk straighten their shared edge to the ADT's line, so no cracks open.
 //! `WOW_FINE_STEP=1|2|4` picks the sample step (default 2, 2.08 yd; 1 is the full 1.04 yd grid, 4 the ADT's grid).
 
 use std::collections::HashMap;
@@ -38,6 +41,38 @@ fn sample_step() -> usize {
         Some(4) => 4,
         _ => 2,
     })
+}
+
+/// Slope (rise over run) above which a chunk keeps the ADT mesh; `WOW_FINE_MAX_SLOPE=0` turns the rule off.
+fn max_slope() -> f32 {
+    static S: OnceLock<f32> = OnceLock::new();
+    *S.get_or_init(|| std::env::var("WOW_FINE_MAX_SLOPE").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0))
+}
+
+/// True when the 32 x 32 sample chunk at (row0, col0) has a face steeper than [`max_slope`], seen at the drawn step.
+fn steep_chunk(h: &[u16], row0: usize, col0: usize) -> bool {
+    let lim = max_slope();
+    if lim <= 0.0 {
+        return false;
+    }
+    let z = |r: usize, c: usize| h[r * SAMPLES + c] as f32 / SCALE;
+    let s = sample_step().min(2); // judge at 2 samples even when drawing 1, so the flag does not depend on the step
+    let dz = lim * s as f32 * STEP;
+    let mut r = 0;
+    while r <= 32 {
+        let mut c = 0;
+        while c <= 32 {
+            if c + s <= 32 && (z(row0 + r, col0 + c) - z(row0 + r, col0 + c + s)).abs() > dz {
+                return true;
+            }
+            if r + s <= 32 && (z(row0 + r, col0 + c) - z(row0 + r + s, col0 + c)).abs() > dz {
+                return true;
+            }
+            c += s;
+        }
+        r += s;
+    }
+    false
 }
 
 /// `<assets>/world`, from `WOW_BAKED_ROOT` or beside the layout file (`WRATHPLUS_CUSTOM_PROPS`, assets/zone/layout.json).
@@ -104,7 +139,7 @@ pub(super) fn cell_mesh(
         return chunks_to_mesh(parts);
     };
     let step = sample_step();
-    let fine: Vec<Option<ChunkMesh>> = parts.iter().map(|(c, _)| fine_chunk(c, key, &h, step)).collect();
+    let fine: Vec<Option<ChunkMesh>> = parts.iter().map(|(c, _)| fine_chunk(c, key, &h, step, map_dir)).collect();
     let mixed: Vec<(&ChunkMesh, &ChunkShading)> = parts
         .iter()
         .zip(&fine)
@@ -113,7 +148,24 @@ pub(super) fn cell_mesh(
     chunks_to_mesh(&mixed)
 }
 
-fn fine_chunk(chunk: &ChunkMesh, key: (i32, i32), h: &[u16], step: usize) -> Option<ChunkMesh> {
+/// Is the chunk next to (row0, col0) in direction (dr, dc) a steep one (so it draws the ADT mesh)? Crosses into the
+/// neighbouring tile's file at the tile edge; a tile without a file counts as not steep (its edge is already straight).
+fn neighbour_steep(map_dir: Option<&str>, key: (i32, i32), h: &[u16], row0: i64, col0: i64, dr: i64, dc: i64) -> bool {
+    let (r, c) = (row0 + dr * 32, col0 + dc * 32);
+    let (mut k, mut rr, mut cc) = (key, r, c);
+    if r < 0 || r >= 512 || c < 0 || c >= 512 {
+        k = (key.0 + c.div_euclid(512) as i32, key.1 + r.div_euclid(512) as i32);
+        rr = r.rem_euclid(512);
+        cc = c.rem_euclid(512);
+        let Some(nh) = map_dir.and_then(|d| tile_heights(d, k)) else {
+            return false;
+        };
+        return steep_chunk(&nh, rr as usize, cc as usize);
+    }
+    steep_chunk(h, rr as usize, cc as usize)
+}
+
+fn fine_chunk(chunk: &ChunkMesh, key: (i32, i32), h: &[u16], step: usize, map_dir: Option<&str>) -> Option<ChunkMesh> {
     if chunk.positions.len() != 145 || chunk.uvs.len() != 145 || chunk.indices.len() < 3 {
         return None;
     }
@@ -139,6 +191,32 @@ fn fine_chunk(chunk: &ChunkMesh, key: (i32, i32), h: &[u16], step: usize) -> Opt
             }
         }
     }
+    if steep_chunk(h, row0, col0) {
+        return None;
+    }
+    // Edges shared with a steep (ADT-drawn) chunk follow the ADT's straight line between outer vertices.
+    let (r0, c0) = (row0 as i64, col0 as i64);
+    let lin_n = neighbour_steep(map_dir, key, h, r0, c0, -1, 0);
+    let lin_s = neighbour_steep(map_dir, key, h, r0, c0, 1, 0);
+    let lin_w = neighbour_steep(map_dir, key, h, r0, c0, 0, -1);
+    let lin_e = neighbour_steep(map_dir, key, h, r0, c0, 0, 1);
+    let edge_z = |r: usize, c: usize, i: usize, j: usize| -> f32 {
+        let (mut zz, mut set) = (z(r, c), false);
+        if (i == 0 && lin_n) || (i == 32 && lin_s) {
+            let (j0, t) = (j / 4 * 4, j % 4);
+            if t != 0 {
+                zz = z(r, col0 + j0) + (z(r, col0 + j0 + 4) - z(r, col0 + j0)) * t as f32 / 4.0;
+                set = true;
+            }
+        }
+        if !set && ((j == 0 && lin_w) || (j == 32 && lin_e)) {
+            let (i0, t) = (i / 4 * 4, i % 4);
+            if t != 0 {
+                zz = z(row0 + i0, c) + (z(row0 + i0 + 4, c) - z(row0 + i0, c)) * t as f32 / 4.0;
+            }
+        }
+        zz
+    };
     let n = 32 / step + 1;
     let mut positions = Vec::with_capacity(n * n);
     let mut normals = Vec::with_capacity(n * n);
@@ -148,7 +226,7 @@ fn fine_chunk(chunk: &ChunkMesh, key: (i32, i32), h: &[u16], step: usize) -> Opt
         for b in 0..n {
             let (i, j) = (a * step, b * step);
             let (r, c) = (row0 + i, col0 + j);
-            positions.push([p0[0] + i as f32 * dr[0], p0[1] + j as f32 * dc[1], z(r, c)]);
+            positions.push([p0[0] + i as f32 * dr[0], p0[1] + j as f32 * dc[1], edge_z(r, c, i, j)]);
             // Slope over +-step samples (clamped at the tile edge): rows run -x, columns -y.
             let (rm, rp) = (r.saturating_sub(step), (r + step).min(SAMPLES - 1));
             let (cm, cp) = (c.saturating_sub(step), (c + step).min(SAMPLES - 1));

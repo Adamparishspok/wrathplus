@@ -506,9 +506,13 @@ pub struct TerrainExtension {
     /// Per-chunk MCSH shadow maps (`R` = shadowed); `UV1.y` is the layer, `-1` for none.
     #[texture(110, dimension = "2d_array", visibility(fragment))]
     pub shadow_array: Handle<Image>,
+    /// Ground PBR maps (`ground_pbr`): normal.xy + height, occlusion + roughness, 2 slices per
+    /// layer. A 1x1 stand-in when `params.y` is 0.
+    #[texture(111, dimension = "2d_array", visibility(fragment))]
+    pub pbr_array: Handle<Image>,
 
     // Binding 106's uniforms, in the field order of the WGSL `TerrainParams`.
-    /// `x` = texture tiling factor (repeats per chunk); other lanes unused.
+    /// `x` = texture tiling factor (repeats per chunk); `y` = 1 when `pbr_array` is real.
     #[uniform(106)]
     pub params: Vec4,
 

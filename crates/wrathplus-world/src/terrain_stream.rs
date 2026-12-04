@@ -749,7 +749,13 @@ fn stream_terrain(
                 layer_array: adt.layer_array.clone(),
                 alpha_array: adt.alpha_array.clone(),
                 shadow_array: adt.shadow_array.clone(),
-                params: Vec4::new(wrathplus_formats::TERRAIN_LAYER_TILES, 0.0, 0.0, 0.0),
+                pbr_array: adt.pbr_array.clone(),
+                params: Vec4::new(
+                    wrathplus_formats::TERRAIN_LAYER_TILES,
+                    if adt.pbr_on { 1.0 } else { 0.0 },
+                    0.0,
+                    0.0,
+                ),
                 light_buf: shared_light.0.clone(),
             },
         });
