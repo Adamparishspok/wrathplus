@@ -230,7 +230,8 @@ fn seat_is_stale(marker: &QuestMarkerRoot, seat_alive: bool, want: Option<u16>) 
 
 /// Builds a marker once its M2 and its unit's [`BoneAttach`] have both loaded: the seat under the
 /// overhead joint with the `!` models' plain meshes, and the `?` models' cards under the root.
-/// Latches [`QuestMarkerRoot::no_anchor`] when the body has no overhead point.
+/// Latches [`QuestMarkerRoot::no_anchor`] only when the body authors no overhead point; a rig
+/// that is not posed yet is retried each frame.
 fn build_markers(
     mut commands: Commands,
     mut roots: Query<(Entity, &mut QuestMarkerRoot)>,
@@ -266,19 +267,24 @@ fn build_markers(
         };
         // This pass's slot, `0x6074c0`'s pick: 29 while mounted if the body authors it, else 18.
         // Neither: never parented, so invisible, as in the reference.
-        let Some((slot, joint, offset)) =
-            overhead_slot(anchor, mounts.contains(unit)).and_then(|slot| {
-                let &(bone, offset) = anchor.points.get(&slot)?;
-                let mut pose = poses.get_mut(unit).ok()?;
-                let joint = pose.anchor_for(&mut commands, unit, bone)?;
-                Some((slot, joint, offset))
-            })
-        else {
+        let Some(slot) = overhead_slot(anchor, mounts.contains(unit)) else {
             debug!(
                 "quest_markers: {:#x} has no overhead attachment (18/29) — marker never parents (invisible, the client's own behavior)",
                 marker.npc
             );
             marker.no_anchor = true;
+            continue;
+        };
+        let Some(&(bone, offset)) = anchor.points.get(&slot) else {
+            continue; // unreachable: `overhead_slot` read this table
+        };
+        // No pose yet, or its bones not composed yet: the rig is still coming up, so retry next frame
+        // (latching here hid every marker whose unit streamed in ahead of its first pose).
+        let Some(joint) = poses
+            .get_mut(unit)
+            .ok()
+            .and_then(|mut pose| pose.anchor_for(&mut commands, unit, bone))
+        else {
             continue;
         };
 
