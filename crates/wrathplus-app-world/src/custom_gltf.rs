@@ -2069,6 +2069,7 @@ fn drive_clips(
     mut casts: MessageReader<crate::creature_anim::CastEvent>,
     // A listed NPC's own spell clip playing (npcs.json `spell_clips`): its pick and seconds left, per follower.
     mut abilities: Local<std::collections::HashMap<Entity, (Pick, f32)>>,
+    spells: Option<Res<crate::app_core::state::Spells>>,
     mut followers: Query<(Entity, &mut Follower, &Transform, Has<PaperDollBody>)>,
     units: Query<(
         Option<&crate::creature_anim::AnimDriver>,
@@ -2199,12 +2200,18 @@ fn drive_clips(
         // (an instant has only the GO); the GO ending a cast does not restart it.
         if let Some(n) = (!doll).then(|| npcs::of(store)).flatten() {
             let clip_secs = |p: Pick| cg.dur.get(p[0].0).copied().unwrap_or(1.0);
-            if let Some(p) = casting.and_then(|c| npcs::spell_pick(n, c.spell_id)) {
+            // Its own clip for the spell, else the school and kind default (npcs.json overrides win).
+            let pick_of = |spell: u32| {
+                npcs::spell_pick(n, spell).or_else(|| {
+                    spells.as_ref().and_then(|s| s.catalog.get(spell)).and_then(npcs::default_pick)
+                })
+            };
+            if let Some(p) = casting.and_then(|c| pick_of(c.spell_id)) {
                 let e = abilities.entry(fe).or_insert((p, clip_secs(p)));
                 e.1 = e.1.max(0.3);
             }
             for &(_, spell) in cast_edges.iter().filter(|(u, _)| *u == f.unit) {
-                if let Some(p) = npcs::spell_pick(n, spell) {
+                if let Some(p) = pick_of(spell) {
                     if abilities.get(&fe).is_none_or(|a| a.0 != p) {
                         abilities.insert(fe, (p, clip_secs(p)));
                     }
@@ -3193,7 +3200,12 @@ pub fn composite_tinted<'a>(
 ) -> Option<Handle<Image>> {
     let mut out = images.get(base)?.clone();
     let (w, h) = (out.width() as usize, out.height() as usize);
+    // Textures arrive with a CPU mip chain (texcap): paint level 0, then rebuild the chain below.
+    out.texture_descriptor.mip_level_count = 1;
     let px = out.data.as_mut()?;
+    if px.len() >= w * h * 4 {
+        px.truncate(w * h * 4);
+    }
     if px.len() != w * h * 4 {
         warn!(
             "custom_gltf: body texture is not RGBA8 ({} bytes for {w}x{h})",
@@ -3204,7 +3216,7 @@ pub fn composite_tinted<'a>(
     for l in layers {
         let Some(li) = images.get(l) else { continue };
         let (lw, lh) = (li.width() as usize, li.height() as usize);
-        let Some(ld) = li.data.as_ref().filter(|d| d.len() == lw * lh * 4) else {
+        let Some(ld) = li.data.as_ref().filter(|d| d.len() >= lw * lh * 4) else {
             warn!("custom_gltf: skin layer is not RGBA8");
             continue;
         };
@@ -3226,6 +3238,7 @@ pub fn composite_tinted<'a>(
     }
     // The world is gamma-space (see `make_unlit`).
     out.texture_descriptor.format = TextureFormat::Rgba8Unorm;
+    texcap::cap_image(&mut out, texcap::tex_max());
     Some(images.add(out))
 }
 
@@ -3291,6 +3304,29 @@ fn adopt_skinned_mesh(
 #[cfg(test)]
 mod tests {
     use super::{clamp_scale, clip_for, is_hero, parse_entry, step_edge};
+
+    /// A mipped body texture (texcap's chain) still composites: the gear layer lands on level 0.
+    #[test]
+    fn composite_paints_a_mipped_base() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+        let img = |px: [u8; 4]| {
+            let mut i = bevy::image::Image::new(
+                Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
+                TextureDimension::D2,
+                px.repeat(16),
+                TextureFormat::Rgba8UnormSrgb,
+                RenderAssetUsages::default(),
+            );
+            super::texcap::cap_image(&mut i, 1024);
+            i
+        };
+        let mut images = bevy::asset::Assets::<bevy::image::Image>::default();
+        let (base, layer) = (images.add(img([10, 10, 10, 255])), images.add(img([200, 0, 0, 255])));
+        assert!(images.get(&base).unwrap().data.as_ref().unwrap().len() > 64, "base is mipped");
+        let out = super::composite(&mut images, &base, [&layer].into_iter()).expect("composite");
+        assert_eq!(images.get(&out).unwrap().data.as_ref().unwrap()[0], 200);
+    }
 
     #[test]
     fn emote_anim_ids_play_their_own_clips_and_dance_loops() {
