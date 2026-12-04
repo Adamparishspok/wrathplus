@@ -1,4 +1,4 @@
-//! Warm window glow on placed glTF props and buildings, night and dusk only.
+//! Warm glow on placed glTF lanterns and flames (never windows: those are glass, see glass.rs), night and dusk only.
 //!
 //! Art convention (no code needed): a material whose name contains `glow` or `window_lit` (any case)
 //! is emissive warm gold ([`GOLD`]). A material with a real glTF emissive factor or emissive map is
@@ -272,7 +272,7 @@ pub(super) fn face_halos(
 
 pub(super) fn is_glow_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    n.contains("glow") || n.contains("window")
+    n.contains("glow")
 }
 
 /// LAB_RAIN_LIGHT=1: how far overcast darkness (0..0.6) lights the lanterns by day, so rain gets warm pools. 0 with the knob off.
@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn names_that_glow() {
         assert!(is_glow_name("Window_Glow"));
-        assert!(is_glow_name("wall_window_lit_01"));
+        assert!(!is_glow_name("window"));
         assert!(!is_glow_name("wall_stone"));
     }
 

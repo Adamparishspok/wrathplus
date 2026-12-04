@@ -36,8 +36,10 @@
 
 use std::path::Path;
 
+mod aura_models;
 mod flames;
 mod gameobjects;
+mod glass;
 mod glow;
 pub(crate) mod npcs;
 mod scatter;
@@ -158,7 +160,7 @@ impl Plugin for CustomGltfPlugin {
         app.add_plugins(crate::hero_look::HeroLookPlugin);
         app.init_resource::<ModelMaterials>();
         let gp = glow::GlowParams::from_env();
-        app.insert_resource(gp).init_resource::<glow::GlowMaterials>();
+        app.insert_resource(gp).init_resource::<glow::GlowMaterials>().init_resource::<glass::GlassPending>().add_systems(Update, glass::bake_glass);
         if gp.enabled {
             app.add_systems(Startup, glow::init_halo)
                 .add_systems(Update, (glow::tend_glow, glow::build_halos, glow::face_halos));
@@ -175,6 +177,9 @@ impl Plugin for CustomGltfPlugin {
         let dressing_gos = std::env::var_os(gameobjects::GO_DISPLAYS_ENV).is_some();
         if dressing_gos {
             app.add_systems(Update, (gameobjects::dress_gameobjects, gameobjects::door_art_follows_state).chain());
+        }
+        if std::env::var_os(aura_models::AURA_MODELS_ENV).is_some() {
+            app.add_systems(Update, aura_models::tend_aura_models);
         }
         app.init_resource::<CustomIndoors>();
         if std::env::var_os(PROPS_ENV).is_some() {
@@ -783,7 +788,7 @@ pub(crate) fn make_unlit(
     ready: On<SceneInstanceReady>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
-    (gains, prop_glow, mut capped): (Query<&PropGain>, Query<&glow::PropGlow>, Local<std::collections::HashSet<AssetId<Image>>>),
+    (gains, prop_glow, mut capped, mut glass_set): (Query<&PropGain>, Query<&glow::PropGlow>, Local<std::collections::HashSet<AssetId<Image>>>, ResMut<glass::GlassPending>),
     tuning: Option<Res<crate::tuning::WorldTuning>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -819,6 +824,15 @@ pub(crate) fn make_unlit(
                 let swirled = swirl_params.enabled && swirl::claim(&mut swirl_set, &h.0, m, mname, &assets);
                 if swirled {
                     swirl_meshes.push(e);
+                }
+                if !swirled && glass::enabled() {
+                    if mname.is_some_and(glass::is_glass_name) {
+                        glass::whole(m);
+                    } else if m.metallic_roughness_texture.is_some() {
+                        m.metallic = 1.0; // baked glass map (the matte reset above would zero its metal)
+                    } else if let Some(gm) = glass::mask_for(&h.0, &assets) {
+                        glass_set.queue(&h.0, gm);
+                    }
                 }
                 let mask = if glow_params.enabled && !swirled && m.emissive_texture.is_none() { glow::mask_for(&h.0, &assets) } else { None };
                 let masked = mask.is_some();
