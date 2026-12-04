@@ -231,6 +231,12 @@ pub(super) fn tend_flames(
         cand.sort_by(|a, b| a.0.total_cmp(&b.0));
         far_set.extend(cand.into_iter().take(MAX_FAR).map(|c| c.1));
     }
+    if std::env::var_os("WOW_DUSK_DEBUG").is_some() {
+        let el = lighting.as_ref().map_or(f32::NAN, |l| l.celestial_dir.y.asin().to_degrees());
+        let nn = all.iter().filter(|(_, _, s)| s.def.night_only).count();
+        let dmin = all.iter().map(|(_, g, _)| g.translation().distance(eye)).fold(f32::MAX, f32::min);
+        info!("dusk-lights: assets {} night_only {nn} dmin {dmin:.0} eye {eye:?} sun el {el:.1} lamp {lamp:.2} sockets {} lit-near {} far {} existing {}", far_assets.is_some(), all.len(), lights.len(), far_set.len(), far_lamps.iter().count());
+    }
     for (e, f) in &far_lamps {
         if alive.get(f.socket).is_err() {
             commands.entity(e).despawn();

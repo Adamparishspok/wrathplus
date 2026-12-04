@@ -490,7 +490,10 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
         ));
     }
     if let Some(def) = layout.flames.get(p.flame.as_deref().unwrap_or(&p.model)) {
-        e.insert(flames::FlameSocket::new(def, p.map.is_none_or(|m| m == layout.map)));
+        // Open air: the layout's own map, or the continent it is grafted onto (graft copies carry map = graft target).
+        static GRAFT_TO: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+        let graft_to = *GRAFT_TO.get_or_init(|| read_graft().map(|g| g.to));
+        e.insert(flames::FlameSocket::new(def, p.map.is_none_or(|m| m == layout.map || Some(m) == graft_to)));
     }
     if let Some(g) = layout.gain.get(&p.model) {
         e.insert(PropGain(*g));
