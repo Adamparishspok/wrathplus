@@ -6,7 +6,8 @@
 //! wears the look, and wears the gear as a player does. Unset or an unlisted entry: nothing changes.
 //! The body's `wow_model` flag is ignored (it only decides what a player keeps in the world).
 //! `"spell_clips": {"990900": "LedgerSlam"}` plays the body's own clip while the NPC casts that spell (held for
-//! the cast, once for an instant), over the driver's cast anim; a body without the clip keeps `Cast`.
+//! the cast, once for an instant), over the driver's cast anim; a body without the clip keeps `Cast`. A spell with no
+//! entry gets [`default_pick`] (class cast clip by school and kind), so any caster casts like a player.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -91,9 +92,55 @@ pub fn gear(store: &ObjectStore) -> &'static [u32] {
     of(Some(store)).map_or(&[], |n| n.gear.as_slice())
 }
 
+/// gear.json's equipment slot for an item entry (15 main hand, 16 off hand, 17 ranged), read once from `WRATHPLUS_CUSTOM_GEAR`.
+pub fn gear_slot(entry: u32) -> Option<u8> {
+    #[derive(serde::Deserialize)]
+    struct Item {
+        slot: u8,
+    }
+    #[derive(serde::Deserialize)]
+    struct File {
+        items: HashMap<String, Item>,
+    }
+    static T: OnceLock<HashMap<u32, u8>> = OnceLock::new();
+    T.get_or_init(|| {
+        let file = std::env::var_os("WRATHPLUS_CUSTOM_GEAR").and_then(|p| std::fs::read(p).ok());
+        let file = file.and_then(|b| serde_json::from_slice::<File>(&b).ok());
+        file.map_or_else(HashMap::new, |f| {
+            f.items.into_iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.slot))).collect()
+        })
+    })
+    .get(&entry)
+    .copied()
+}
+
 /// The NPC's own clip pick for a spell it casts (`spell_clips`), if it lists one.
 pub fn spell_pick(npc: &Npc, spell: u32) -> Option<super::Pick> {
     npc.picks.get(&spell).copied()
+}
+
+/// The default cast clip for a spell an NPC casts with no `spell_clips` entry, by its kind and school (the class clips
+/// players cast with: bolts by school, heals, shouts). A body without the clip falls back to `Cast`. Physical damage
+/// returns `None`: the driver's own swing or cast anim stays.
+pub fn default_pick(d: &wrathplus_formats::SpellDisplay) -> Option<super::Pick> {
+    macro_rules! p {
+        ($n:literal) => {
+            &[($n, false), ("Cast", false), ("Idle", true)]
+        };
+    }
+    const HEAL: [u32; 3] = [10, 67, 136];
+    let school = d.school_mask;
+    let heal = d.effects.iter().any(|e| HEAL.contains(e));
+    Some(match school.trailing_zeros() {
+        _ if heal && school & 8 != 0 => p!("Druid_Heal"),
+        _ if heal => p!("Priest_Heal"),
+        1 => p!("Priest_Smite"),
+        2 => p!("Warlock_Fire"),
+        3 => p!("Shaman_Bolt"),
+        4 | 6 => p!("Mage_Bolt"),
+        5 => p!("Warlock_Bolt"),
+        _ => return None,
+    })
 }
 
 /// The hero look this NPC wears; `helm` hides the hair.
@@ -115,6 +162,20 @@ pub fn look(npc: &Npc, helm: bool) -> crate::hero_look::HeroLook {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn default_pick_follows_school_and_kind() {
+        let d = |mask: u32, effect: u32| wrathplus_formats::SpellDisplay {
+            school_mask: mask,
+            effects: [effect, 0, 0],
+            ..Default::default()
+        };
+        assert_eq!(super::default_pick(&d(32, 2)).unwrap()[0].0, "Warlock_Bolt");
+        assert_eq!(super::default_pick(&d(4, 2)).unwrap()[0].0, "Warlock_Fire");
+        assert_eq!(super::default_pick(&d(2, 10)).unwrap()[0].0, "Priest_Heal");
+        assert_eq!(super::default_pick(&d(8, 10)).unwrap()[0].0, "Druid_Heal");
+        assert!(super::default_pick(&d(1, 2)).is_none(), "physical keeps the driver's anim");
+    }
+
     #[test]
     fn spell_clips_become_picks_with_the_cast_fallback() {
         let t = super::parse(r#"{"990902": {"race": 30, "gender": 0, "spell_clips": {"990900": "LedgerSlam"}}, "990400": {"race": 1, "gender": 0}}"#).unwrap();

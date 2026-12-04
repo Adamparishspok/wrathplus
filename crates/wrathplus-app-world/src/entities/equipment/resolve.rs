@@ -115,6 +115,50 @@ pub struct DressKey {
     pub(crate) held_ready: bool,
 }
 
+/// One gear.json item a listed NPC wears, as the item cache describes it (`slot`: gear.json's equipment slot,
+/// 15 main hand, 16 off hand, 17 ranged).
+#[derive(Clone, Copy)]
+struct GearHeld {
+    class: u8,
+    subclass: u8,
+    inventory_type: u32,
+    sheath: u8,
+    material: u8,
+    slot: Option<u8>,
+}
+
+/// Fill `Wielded` from an NPC's gear like a player's slots: weapons (class 2) and shields (inventory type 14)
+/// only. gear.json's slot picks the hand (16 is the off hand, so a dagger there plays AttackOff and a shield
+/// there takes the block); without one the inventory type decides, a second one-hander going off hand.
+fn wield_gear(w: &mut Wielded, items: &[GearHeld]) {
+    for t in items {
+        if t.class != 2 && t.inventory_type != 14 {
+            continue;
+        }
+        let pair = Some((t.class, t.subclass));
+        // 0 main, 1 off, 2 ranged
+        let hand = match (t.slot, t.inventory_type) {
+            (Some(17), _) | (_, 15 | 25 | 26 | 28) => 2,
+            (Some(16), _) | (_, 14 | 22) => 1,
+            (Some(15), _) => 0,
+            (_, 13 | 21) if w.main.is_some() => 1,
+            _ => 0,
+        };
+        let taken = [w.main, w.off, w.ranged][hand].is_some();
+        if taken {
+            continue;
+        }
+        match hand {
+            0 => (w.main, w.main_sheath) = (pair, t.sheath),
+            1 => (w.off, w.off_sheath) = (pair, t.sheath),
+            _ => {
+                (w.ranged, w.ranged_sheath, w.ranged_inv) = (pair, t.sheath, t.inventory_type);
+            }
+        }
+        w.materials[hand] = t.material;
+    }
+}
+
 /// Resolve every unit's held and worn items, skipping one whose descriptor, [`ResolveKey`] and
 /// the global epochs all held still.
 #[allow(clippy::type_complexity)]
@@ -363,42 +407,21 @@ pub(in crate::entities) fn resolve_equipment(
         // that gear item's class pair and sheath feed `Wielded`, so swing/parry/ready/draw anims match its
         // weapon (model placement stays with `custom_gltf`'s gear path, so no `resolved` entry here).
         if net_entity.kind == EntityKind::Unit && wielded.main.is_none() && wielded.off.is_none() {
-            for &entry in crate::custom_gltf::npcs::gear(&store) {
-                let Some(t) = templates.held(entry, &net) else {
-                    continue;
-                };
-                // Weapons (class 2) and shields (inventory type 14); armour entries are skipped.
-                if t.class != 2 && t.inventory_type != 14 {
-                    continue;
-                }
-                let pair = Some((t.class as u8, t.subclass as u8));
-                // InventoryType: 14 shield, 22 held-in-off-hand, 13 one-hand (main or off) -> off only if main taken.
-                let (hand_pair, sheath) = (pair, t.sheath as u8);
-                match t.inventory_type {
-                    14 | 22 if wielded.off.is_none() => {
-                        wielded.off = hand_pair;
-                        wielded.off_sheath = sheath;
-                        wielded.materials[1] = t.material as u8;
-                    }
-                    15 | 25 | 26 | 28 if wielded.ranged.is_none() => {
-                        wielded.ranged = hand_pair;
-                        wielded.ranged_sheath = sheath;
-                        wielded.ranged_inv = t.inventory_type;
-                        wielded.materials[2] = t.material as u8;
-                    }
-                    13 | 17 | 21 | 1..=12 | 16..=20 if wielded.main.is_none() => {
-                        wielded.main = hand_pair;
-                        wielded.main_sheath = sheath;
-                        wielded.materials[0] = t.material as u8;
-                    }
-                    13 | 21 if wielded.off.is_none() => {
-                        wielded.off = hand_pair;
-                        wielded.off_sheath = sheath;
-                        wielded.materials[1] = t.material as u8;
-                    }
-                    _ => {}
-                }
-            }
+            let held: Vec<GearHeld> = crate::custom_gltf::npcs::gear(&store)
+                .iter()
+                .filter_map(|&entry| {
+                    let t = templates.held(entry, &net)?;
+                    Some(GearHeld {
+                        class: t.class as u8,
+                        subclass: t.subclass as u8,
+                        inventory_type: t.inventory_type,
+                        sheath: t.sheath as u8,
+                        material: t.material as u8,
+                        slot: crate::custom_gltf::npcs::gear_slot(entry),
+                    })
+                })
+                .collect();
+            wield_gear(&mut wielded, &held);
         }
         // The one hand `UNIT_FLAG_DISARMED` hides, if any.
         let hidden = wielded.disarmed_hand();
@@ -718,6 +741,32 @@ pub(in crate::entities) fn resolve_corpse_equipment(
 
 #[cfg(test)]
 mod tests {
+
+    fn held(class: u8, subclass: u8, inventory_type: u32, slot: Option<u8>) -> super::GearHeld {
+        super::GearHeld { class, subclass, inventory_type, sheath: 3, material: 1, slot }
+    }
+
+    #[test]
+    fn npc_gear_fills_wielded_by_gear_slot_then_inventory_type() {
+        use crate::creature_anim::Wielded;
+        let run = |items: &[super::GearHeld]| {
+            let mut w = Wielded::default();
+            super::wield_gear(&mut w, items);
+            w
+        };
+        // Sword (13) + shield (14): main hand sword, off hand shield.
+        let w = run(&[held(2, 7, 13, Some(15)), held(4, 6, 14, Some(16))]);
+        assert_eq!((w.main, w.off), (Some((2, 7)), Some((4, 6))));
+        // Dual wield, off-hand dagger listed first: gear slot 16 still takes the off hand.
+        let w = run(&[held(2, 15, 13, Some(16)), held(2, 7, 13, Some(15))]);
+        assert_eq!((w.main, w.off), (Some((2, 7)), Some((2, 15))));
+        // No slot hint: a second one-hander goes off hand.
+        let w = run(&[held(2, 7, 13, None), held(2, 15, 13, None)]);
+        assert_eq!((w.main, w.off), (Some((2, 7)), Some((2, 15))));
+        // Bow in the ranged slot, armour skipped.
+        let w = run(&[held(2, 2, 15, Some(17)), held(4, 1, 5, None)]);
+        assert_eq!((w.main, w.off, w.ranged, w.ranged_inv), (None, None, Some((2, 2)), 15));
+    }
     use bevy::prelude::*;
     use wrathplus_protocol::types::Field;
 

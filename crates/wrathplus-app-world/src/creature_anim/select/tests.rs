@@ -369,6 +369,13 @@ fn reconcile_priority_is_stow_over_draw() {
 }
 
 #[test]
+fn an_npc_sheathes_again_when_combat_ends() {
+    // A remote unit (an NPC) drawn in combat: engaged keeps it drawn, the next play after combat returns it to the server byte (0).
+    assert_eq!(reconcile_sheath(0, 26, 0, true, false, 0, false), Some(1));
+    assert_eq!(reconcile_sheath(1, 0, 0, false, false, 0, false), Some(0));
+}
+
+#[test]
 fn reconcile_mounted_is_a_persistent_draw_block() {
     // Mounted stows on every recompute (`0x5fdfd9`), over the engaged draw, the `& 0x20` draw and
     // a remote's server byte.
