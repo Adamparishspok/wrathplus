@@ -22,6 +22,16 @@ const CELL_SPAN: usize = 4;
 const CELLS_PER_TILE: usize = (16 / CELL_SPAN) * (16 / CELL_SPAN);
 const CHUNKS_PER_CELL: usize = CELL_SPAN * CELL_SPAN;
 
+/// Marks a terrain cell entity: tile `(tx, ty)`, cell column `cx` and row `cy` (0..4, rows run south).
+/// The terrain editor finds a cell's mesh through it.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerrainCell {
+    pub tx: i32,
+    pub ty: i32,
+    pub cx: u8,
+    pub cy: u8,
+}
+
 /// Spawns the cell entities of unfurnished tiles, nearest the focus first, paced while live.
 /// Chained after `stream_terrain` and before `spawn_loaded_placements`.
 pub(super) fn furnish_tile_cells(
@@ -101,6 +111,7 @@ pub(super) fn furnish_tile_cells(
                     // Exterior scene: from inside a WMO a cell draws only through a portal window
                     // (`0x683bf0`, fed only by the per-window walk `0x682fa0`).
                     crate::exterior_cull::ExteriorScene,
+                    TerrainCell { tx: key.0, ty: key.1, cx: cx as u8, cy: cy as u8 },
                 ));
                 if let Some(aabb) = aabb {
                     cell.insert(aabb);
