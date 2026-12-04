@@ -1,5 +1,5 @@
 //! Paced tile furnishing: cell meshes are built from a landed tile's decoded chunks
-//! ([`chunks_to_mesh`]) a bounded number per frame while live, nearest tile first, so crossing a
+//! (`chunks_to_mesh`, via `fine::cell_mesh`) a bounded number per frame while live, nearest tile first, so crossing a
 //! tile line never uploads a whole row in one frame. While the body is not live (entry, teleport)
 //! the cap is off: the loading screen absorbs the burst and waits on furnished tiles.
 
@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use bevy::camera::primitives::MeshAabb;
 use bevy::prelude::*;
-use wrathplus_assets::{chunks_to_mesh, AdtTile};
+use wrathplus_assets::AdtTile;
 
 use super::TerrainStreamer;
 
@@ -55,6 +55,7 @@ pub(super) fn furnish_tile_cells(
     let ablated = tile_cells_disabled();
 
     let focus = state.focus;
+    let map_dir = state.map_dir.clone();
     let mut pending: Vec<(i32, (i32, i32))> = state
         .tiles
         .iter()
@@ -96,7 +97,7 @@ pub(super) fn furnish_tile_cells(
                 .filter_map(|i| Some((adt.chunks.get(i)?, adt.shading.get(i)?)))
                 .collect();
             // A hole-emptied cell yields no mesh and does not count.
-            let Some(mesh) = chunks_to_mesh(&parts) else {
+            let Some(mesh) = super::fine::cell_mesh(map_dir.as_deref(), key, &parts) else {
                 continue;
             };
             // The Aabb is computed here: the mesh is `RENDER_WORLD`-only, so `calculate_bounds`

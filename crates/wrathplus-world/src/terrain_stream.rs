@@ -28,6 +28,7 @@ use wrathplus_assets::RenderConfig;
 use wrathplus_assets::{m2_url, wmo_url};
 
 mod collider;
+mod fine;
 mod furnish;
 pub mod merge;
 mod queries;
