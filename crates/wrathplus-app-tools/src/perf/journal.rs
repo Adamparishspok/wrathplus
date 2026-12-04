@@ -47,7 +47,8 @@ impl Plugin for FpsJournalPlugin {
         // zones. Only with WOW_FPS_JOURNAL set: on Metal it allocates GPU counter sample buffers,
         // a system-wide resource; when they run out the device goes invalid and the client panics
         // at the next buffer creation. shortcut: the in-game fpsJournal CVar gets no GPU columns.
-        if std::env::var("WOW_FPS_JOURNAL").is_ok_and(|p| !p.is_empty()) {
+        // WOW_NO_GPU_DIAG=1: the journal without GPU columns, for benches while other clients hold the counters.
+        if std::env::var("WOW_FPS_JOURNAL").is_ok_and(|p| !p.is_empty()) && std::env::var_os("WOW_NO_GPU_DIAG").is_none() {
             app.add_plugins(RenderDiagnosticsPlugin);
         }
         app.init_resource::<FpsJournalSetting>()

@@ -23,7 +23,7 @@ use bevy::prelude::*;
 
 use wrathplus_world::view::WorldCamera;
 
-use super::{spawn_prop, LoadedLayout, Prop, PROPS_ENV};
+use super::{spawn_prop, GrassSettings, GroundCover, LoadedLayout, Prop, PROPS_ENV};
 
 const TILE: f32 = 533.333_3;
 const OFF: f32 = 32.0 * TILE;
@@ -217,6 +217,124 @@ fn load(dir: &PathBuf, (tx, ty): (i32, i32)) -> Option<Tile> {
     Some(Tile { models: f.models, groups: by.into_values().collect() })
 }
 
+/// Ground cover kinds: small, countless, never collided with; these merge per cell instead of one entity each.
+fn is_cover(kind: &str) -> bool {
+    matches!(kind, "grass" | "flower" | "reed")
+}
+
+/// The instances (relative to the entity) a merged cover scene draws: its meshes are swapped for all of them baked into one.
+#[derive(Component)]
+pub(super) struct MergedCover(Vec<Transform>);
+
+/// Bake every instance of a cover scene's meshes into one mesh per mesh node: thousands of tuft entities (each a scene
+/// hierarchy, visibility check, draw and shadow draw) become a handful per cell. Per-tuft entities stay with
+/// `WOW_COVER_ENTITIES=1`.
+fn merge_cover(
+    ready: On<bevy::scene::SceneInstanceReady>,
+    cover: Query<&MergedCover>,
+    children: Query<&Children>,
+    mesh_q: Query<&Mesh3d>,
+    tf_q: Query<&Transform>,
+    parent_q: Query<&ChildOf>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut commands: Commands,
+) {
+    use bevy::mesh::PrimitiveTopology;
+    let Ok(MergedCover(inst)) = cover.get(ready.entity) else { return };
+    for e in children.iter_descendants(ready.entity) {
+        let Ok(Mesh3d(h)) = mesh_q.get(e) else { continue };
+        let Some(src) = meshes.get(h) else { continue };
+        if src.primitive_topology() != PrimitiveTopology::TriangleList {
+            continue;
+        }
+        // the node's place in the scene (the chain up to the root entity) is baked into the vertices too
+        let mut up = Transform::IDENTITY;
+        let mut cur = parent_q.get(e).ok().map(|c| c.parent());
+        while let Some(p) = cur.filter(|p| *p != ready.entity) {
+            up = tf_q.get(p).copied().unwrap_or_default() * up;
+            cur = parent_q.get(p).ok().map(|c| c.parent());
+        }
+        let local = up * tf_q.get(e).copied().unwrap_or_default();
+        let Some((out, lo, hi)) = merge_mesh(src, inst, local) else { continue };
+        // the merged mesh lives in the render world only, so its bounds are set here (calculate_bounds can't read it)
+        let up_inv = Transform::from_matrix(up.to_matrix().inverse());
+        commands.entity(e).insert((
+            Mesh3d(meshes.add(out)),
+            up_inv,
+            bevy::camera::primitives::Aabb::from_min_max(lo, hi),
+        ));
+    }
+}
+
+/// `src` once per instance (each placed by `instance * local`) as one triangle-list mesh, with its bounds; None for an
+/// attribute type it can't repeat.
+fn merge_mesh(src: &Mesh, inst: &[Transform], local: Transform) -> Option<(Mesh, Vec3, Vec3)> {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as V};
+    let nv = src.count_vertices();
+    let idx: Vec<u32> = match src.indices() {
+        Some(Indices::U32(i)) => i.clone(),
+        Some(Indices::U16(i)) => i.iter().map(|&x| x as u32).collect(),
+        None => (0..nv as u32).collect(),
+    };
+    let mut out = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+    let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    let mut ok = true;
+    for (attr, vals) in src.attributes() {
+        let id = attr.id;
+        let merged = match vals {
+            V::Float32x3(v) if id == Mesh::ATTRIBUTE_POSITION.id => {
+                let mut o = Vec::with_capacity(v.len() * inst.len());
+                for t in inst {
+                    let m = (*t * local).to_matrix();
+                    for p in v {
+                        let q = m.transform_point3(Vec3::from(*p));
+                        (lo, hi) = (lo.min(q), hi.max(q));
+                        o.push(q.to_array());
+                    }
+                }
+                V::Float32x3(o)
+            }
+            V::Float32x3(v) if id == Mesh::ATTRIBUTE_NORMAL.id => {
+                let mut o = Vec::with_capacity(v.len() * inst.len());
+                for t in inst {
+                    let n = (*t * local).to_matrix().inverse().transpose();
+                    o.extend(v.iter().map(|p| n.transform_vector3(Vec3::from(*p)).normalize_or_zero().to_array()));
+                }
+                V::Float32x3(o)
+            }
+            V::Float32x4(v) if id == Mesh::ATTRIBUTE_TANGENT.id => {
+                let mut o = Vec::with_capacity(v.len() * inst.len());
+                for t in inst {
+                    let m = (*t * local).to_matrix();
+                    o.extend(v.iter().map(|p| {
+                        let d = m.transform_vector3(Vec3::new(p[0], p[1], p[2])).normalize_or_zero();
+                        [d.x, d.y, d.z, p[3]]
+                    }));
+                }
+                V::Float32x4(o)
+            }
+            V::Float32x2(v) => V::Float32x2(v.repeat(inst.len())),
+            V::Float32x3(v) => V::Float32x3(v.repeat(inst.len())),
+            V::Float32x4(v) => V::Float32x4(v.repeat(inst.len())),
+            _ => {
+                ok = false;
+                break;
+            }
+        };
+        out.insert_attribute(attr.clone(), merged);
+    }
+    if !ok || inst.is_empty() {
+        return None;
+    }
+    let mut all = Vec::with_capacity(idx.len() * inst.len());
+    for k in 0..inst.len() as u32 {
+        all.extend(idx.iter().map(|i| i + k * nv as u32));
+    }
+    out.insert_indices(Indices::U32(all));
+    Some((out, lo, hi))
+}
+
 fn box_dist(p: Vec2, lo: Vec2, size: f32) -> f32 {
     let d = (lo - p).max(p - (lo + Vec2::splat(size))).max(Vec2::ZERO);
     d.length()
@@ -230,6 +348,7 @@ pub(super) fn stream_scatter(
     map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
     camera: Query<&GlobalTransform, With<WorldCamera>>,
     assets: Res<AssetServer>,
+    grass: Option<Res<GrassSettings>>,
 ) {
     let (Some(layout), Some(map), Ok(cam)) = (layout, map, camera.single()) else {
         return;
@@ -269,6 +388,8 @@ pub(super) fn stream_scatter(
         }
     }
     let mut budget = SPAWN_BUDGET;
+    let merge_on = std::env::var_os("WOW_COVER_ENTITIES").is_none(); // A/B: one entity per tuft, as before
+    let density = grass.map_or(1.0, |g| g.density);
     let far: Vec<(i32, i32)> = st
         .tiles
         .keys()
@@ -289,6 +410,51 @@ pub(super) fn stream_scatter(
             let d = box_dist(eye, g.lo, g.size);
             if g.live.is_empty() && d < g.range && budget >= g.rows.len().min(SPAWN_BUDGET) {
                 budget = budget.saturating_sub(g.rows.len());
+                if merge_on && g.rows.first().is_some_and(|(mi, _)| is_cover(&t.models[*mi as usize].k)) {
+                    // ground cover: one scene per (cell, model) whose meshes become every row's instances merged
+                    let mut by_model: HashMap<u16, Vec<[f32; 5]>> = HashMap::new();
+                    for (mi, r) in &g.rows {
+                        by_model.entry(*mi).or_default().push(*r);
+                    }
+                    let centre = g.lo + Vec2::splat(g.size * 0.5);
+                    for (mi, rows) in by_model {
+                        let md = &t.models[mi as usize];
+                        let at = [centre.x, centre.y, rows[0][2]];
+                        let root = wrathplus_assets::coords::wow_to_bevy(at);
+                        let tfs = rows
+                            .iter()
+                            .filter(|r| {
+                                // the Settings density slider, per tuft (GroundCover's hash), applied when the cell spawns
+                                let h = (r[0] * 12.9898 + r[1] * 78.233).sin() * 43758.547;
+                                !md.m.contains("grass") || h - h.floor() < density
+                            })
+                            .map(|r| {
+                                Transform::from_translation(wrathplus_assets::coords::wow_to_bevy([r[0], r[1], r[2]]) - root)
+                                    .with_rotation(Quat::from_rotation_y(r[3]))
+                                    .with_scale(Vec3::splat(r[4]))
+                            })
+                            .collect::<Vec<_>>();
+                        if tfs.is_empty() {
+                            continue;
+                        }
+                        let p = Prop {
+                            model: md.m.clone(),
+                            flame: None,
+                            pos: at,
+                            yaw: 0.0,
+                            scale: 1.0,
+                            radius: 0.0,
+                            kind: format!("scatter_{}", md.k),
+                            room: None,
+                            map: Some(map.0),
+                            glow: Some(0.0),
+                        };
+                        let e = spawn_prop(&mut commands, &assets, &layout.0, &p);
+                        commands.entity(e).remove::<GroundCover>().insert(MergedCover(tfs)).observe(merge_cover);
+                        g.live.push(e);
+                    }
+                    continue;
+                }
                 for (mi, r) in &g.rows {
                     let md = &t.models[*mi as usize];
                     let p = Prop {
@@ -318,6 +484,24 @@ pub(super) fn stream_scatter(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merged_cover_repeats_the_mesh_per_instance() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::mesh::{Indices, PrimitiveTopology};
+        let mut tri = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+        tri.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        tri.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 3]);
+        tri.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+        tri.insert_indices(Indices::U16(vec![0, 1, 2]));
+        let inst = [Transform::IDENTITY, Transform::from_xyz(10.0, 0.0, 0.0).with_scale(Vec3::splat(2.0))];
+        let (m, lo, hi) = merge_mesh(&tri, &inst, Transform::IDENTITY).unwrap();
+        assert_eq!(m.count_vertices(), 6);
+        let Some(Indices::U32(i)) = m.indices() else { panic!("u32 indices") };
+        assert_eq!(i, &vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!((lo, hi), (Vec3::ZERO, Vec3::new(12.0, 2.0, 0.0)));
+        assert!(merge_mesh(&tri, &[], Transform::IDENTITY).is_none());
+    }
 
     #[test]
     fn tiles_and_cells_follow_the_generator() {
