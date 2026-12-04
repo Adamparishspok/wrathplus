@@ -142,7 +142,11 @@ fn point_light_sum(P: vec3<f32>, N: vec3<f32>, anchor: vec3<f32>) -> vec3<f32> {
         let pos_range = wow_light.points[2u * sel[s]];
         let to_light = pos_range.xyz - P;
         let d = length(to_light);
-        let atten = 1.0 / (0.7 * d + 0.03 * d * d);
+        // Our own lanterns and braziers (range < 20) fade out smoothly at their range: a warm pool on the ground, not a
+        // wash 30 yd wide (WoW torches carry range 48 and keep the reference's no-cutoff falloff).
+        let q = d / max(pos_range.w, 1e-3);
+        let pool = select(1.0, 1.7 * pow(clamp(1.0 - q * q, 0.0, 1.0), 2.0), pos_range.w < 20.0);
+        let atten = pool / (0.7 * d + 0.03 * d * d);
         let nl = max(dot(N, to_light / max(d, 1e-4)), 0.0);
         sum += wow_light.points[2u * sel[s] + 1u].rgb * (atten * nl);
     }

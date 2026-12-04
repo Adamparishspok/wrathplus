@@ -67,8 +67,8 @@ impl FlameSocket {
     /// `outdoor`: on the layout's own open-air map; only then may the light fade with daylight (night_only), never in crypts.
     pub(super) fn new(def: &FlameDef, outdoor: bool) -> Self {
         let mut d = def.clone();
-        // shortcut: outdoor lanterns/braziers/lamps are all < 20k lm; replace with the layout flag once layout.json carries it.
-        d.night_only = outdoor && (d.night_only || (d.intensity > 0.0 && d.intensity < 20_000.0));
+        // shortcut: outdoor lanterns/braziers/lamps are all < 40k lm (lantern post and lamp 36k: they lit the ground by day too); replace with the layout flag once layout.json carries it.
+        d.night_only = outdoor && (d.night_only || (d.intensity > 0.0 && d.intensity < 40_000.0));
         Self { def: Arc::new(d), fx: None, light: None }
     }
 }
