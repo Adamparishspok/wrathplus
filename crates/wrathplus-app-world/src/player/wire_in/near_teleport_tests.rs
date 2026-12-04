@@ -185,3 +185,62 @@ fn raw_near_teleport_reparents_by_packet_then_controller_carries_and_acks_once()
     assert!(rx.try_recv().is_err());
     assert!(app.world().resource::<Player>().ride.is_none());
 }
+
+/// An arena or battleground end freezes us with `SMSG_CLIENT_CONTROL_UPDATE (self, 0)`
+/// (AzerothCore `Battleground::BlockMovement`) and never sends `(self, 1)`: the far teleport home
+/// must give control back, or the player stands frozen after the match.
+#[test]
+fn leaving_an_arena_by_worldport_gives_control_back() {
+    let mut app = App::new();
+    app.add_plugins(crate::net::NetPlugin { connect: false });
+    app.init_resource::<crate::app_core::cooldowns::Cooldowns>();
+    app.world_mut().resource_mut::<crate::net::SelfGuid>().0 = Some(7);
+    app.insert_resource(Time::<()>::default());
+    app.insert_resource(Player {
+        active: true,
+        ..Default::default()
+    });
+    app.insert_resource(TestCamera(FlyCam {
+        yaw: 0.0,
+        pitch: -0.45,
+        speed: 1.0,
+    }));
+    let (tx, _rx) = crossbeam_channel::unbounded();
+    app.insert_resource(NetCommands(tx));
+
+    // The arena ends: the server freezes our own body.
+    app.world_mut().write_message(ClientControlMessage {
+        mover: 7,
+        allow_move: false,
+    });
+    tick(app.world_mut());
+    app.world_mut()
+        .resource_mut::<Messages<ClientControlMessage>>()
+        .clear();
+    assert!(app.world().resource::<Player>().control_lost, "frozen in the arena");
+
+    // Leave: the far teleport back to the origin map, no `(self, 1)` ever.
+    app.world_mut().write_message(WorldportMessage {
+        map_id: 13,
+        position: [-12.0, -12.0, 21.0],
+        orientation: 0.0,
+        needs_ack: true,
+        native_token: None,
+        transport_entry: None,
+    });
+    tick(app.world_mut());
+    app.world_mut()
+        .resource_mut::<Messages<WorldportMessage>>()
+        .clear();
+    let p = app.world().resource::<Player>();
+    assert!(!p.control_lost, "the worldport home must end the arena freeze");
+    assert!(p.settling, "and it is an ordinary far teleport otherwise");
+
+    // A server that still holds us (fear, charm) re-sends the freeze after the ACK; it holds.
+    app.world_mut().write_message(ClientControlMessage {
+        mover: 7,
+        allow_move: false,
+    });
+    tick(app.world_mut());
+    assert!(app.world().resource::<Player>().control_lost);
+}
