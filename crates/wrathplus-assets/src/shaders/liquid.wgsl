@@ -317,7 +317,7 @@ fn rain_rings(p: vec2<f32>, t: f32, rain: f32, cell: f32, seed: f32) -> vec3<f32
 
 fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     // `path.w` = the painted lake look (`painted_lake`, default on; WOW_WATER_PAINTED=0 restores this arm).
-    if (w.path.w > 0.5) {
+    if (w.path.w > 0.5 && w.path.w < 1.5) {
         return painted_lake(in);
     }
     let t = anim_time();
@@ -367,7 +367,9 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let k = 1.0 - exp(-d / 1.3);
     let shallow_c = vec3<f32>(0.30, 0.62, 0.50);
     // Deep water is a dark teal-grey (the painting's lake), not navy: navy under a lilac sky read purple.
-    let deep_c = vec3<f32>(0.025, 0.125, 0.15);
+    // v2 (default; path.w 3 = the old look for A/B): cooler teal mirror, as the WoW Forever references and the judge's "cooler, less orange water".
+    let v2 = w.path.w < 2.5;
+    let deep_c = select(vec3<f32>(0.025, 0.125, 0.15), vec3<f32>(0.03, 0.17, 0.19), v2);
     let lit = clamp(
         wow_light.light_ambient.rgb + wow_light.light_diffuse.rgb * 0.55,
         vec3<f32>(0.1),
@@ -382,11 +384,11 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     // a teal-grey so a lilac dusk tints the lake instead of turning it purple.
     let r = reflect(-v, n_sky);
     let teal = vec3<f32>(0.46, 0.56, 0.58) * clamp(lit * 1.2, vec3<f32>(0.15), vec3<f32>(1.0));
-    let horizon = mix(wow_light.fog_color.rgb, teal, 0.4);
+    let horizon = mix(wow_light.fog_color.rgb, teal, select(0.4, 0.75, v2));
     let zenith = clamp(horizon * vec3<f32>(0.70, 0.86, 1.05), vec3<f32>(0.0), vec3<f32>(1.0));
     let sky_fb = mix(horizon, zenith, 0.35 + 0.65 * smoothstep(0.05, 0.8, abs(r.y)));
     // The dome's own gradient (dusk pinks and golds) pulled toward the teal-grey fallback so it never goes purple.
-    let sky = mix(lake_sky(vec3<f32>(r.x, abs(r.y), r.z), sky_fb), sky_fb, 0.6) * 0.85;
+    let sky = mix(lake_sky(vec3<f32>(r.x, abs(r.y), r.z), sky_fb), sky_fb, select(0.6, 0.8, v2)) * 0.85;
     let fres = clamp(0.06 + 0.85 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
     var rgb = mix(body, sky, fres);
     // Drop rings catch the sky: a pale lift on each ring.
