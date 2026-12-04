@@ -36,6 +36,9 @@
 // `TerrainExtension`. params.x = layer tiling factor; params.y = 1 when `pbr_array` is real; zw unused.
 struct TerrainParams {
     params: vec4<f32>,
+    // Ground PBR look tuning (`ground_pbr::tune`): x relief gain, y blend contrast, z far mix, w albedo contrast.
+    tune: vec4<f32>,
+    tune2: vec4<f32>, // x albedo saturation
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var<uniform> t: TerrainParams;
 
@@ -255,13 +258,9 @@ fn classic_haze(world_pos: vec3<f32>) -> f32 {
 }
 
 // Ground PBR lane tuning. Layer weights are sharpened by the maps' height: w_i * exp(K * (h_i - 0.5)).
-const PBR_BLEND_CONTRAST: f32 = 0.6;
-const PBR_HEIGHT_K: f32 = PBR_BLEND_CONTRAST * 14.0;
-const PBR_RELIEF_GAIN: f32 = 1.0;   // strength of the detail normal's sun shading
 const PBR_ACTIVE: f32 = 0.002;      // a layer lighter than this is skipped (no map taps)
 const PBR_FAR_NEAR: f32 = 16.0;     // yd: the large rotated second albedo sample starts here
 const PBR_FAR_FULL: f32 = 70.0;     // yd: and is fully in by here
-const PBR_FAR_MIX: f32 = 0.6;       // its share of the colour at full distance
 const PBR_FAR_SCALE: f32 = 0.29;    // its tiling relative to the near one
 
 @fragment
@@ -326,11 +325,8 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         let ss = array<vec3<f32>, 4>(s0.rgb, s1.rgb, s2.rgb, s3.rgb);
         let lis = array<i32, 4>(li.x, li.y, li.z, li.w);
         // Anti-repeat: a larger, rotated second sample fades in with distance (matched layers only).
-        let far_f = smoothstep(PBR_FAR_NEAR, PBR_FAR_FULL, dist) * PBR_FAR_MIX;
+        let far_f = smoothstep(PBR_FAR_NEAR, PBR_FAR_FULL, dist) * t.tune.z;
         let rot = mat2x2<f32>(vec2<f32>(0.8, 0.6), vec2<f32>(-0.6, 0.8));
-        let far_uv = rot * tiled * PBR_FAR_SCALE + vec2<f32>(0.37, 0.71);
-        let far_dx = rot * gdx * PBR_FAR_SCALE;
-        let far_dy = rot * gdy * PBR_FAR_SCALE;
         var csum = vec3<f32>(0.0);
         var bsum = 0.0;
         var nxy = vec2<f32>(0.0);
@@ -339,25 +335,37 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         for (var k = 0; k < 4; k++) {
             let w = ws[k];
             if (w > PBR_ACTIVE) {
-                let m0 = textureSampleGrad(pbr_array, splat_samp, tiled, lis[k] * 2, gdx, gdy);
-                let m1 = textureSampleGrad(pbr_array, splat_samp, tiled, lis[k] * 2 + 1, gdx, gdy);
+                let m1 = textureSampleLevel(pbr_array, splat_samp, vec2<f32>(0.5), lis[k] * 2 + 1, 9.0); // flag and tile multiplier are flat: the smallest mip is enough
                 let flag = m1.b;
+                // Per-material tiling multiplier rides slice 1's alpha (64/255 = 1x); matched layers only.
+                let mul = select(1.0, m1.a * (255.0 / 64.0), flag > 0.5);
+                let uvk = tiled * mul;
+                let gxk = gdx * mul;
+                let gyk = gdy * mul;
+                let m0 = textureSampleGrad(pbr_array, splat_samp, uvk, lis[k] * 2, gxk, gyk);
+                let mk1 = textureSampleGrad(pbr_array, splat_samp, uvk, lis[k] * 2 + 1, gxk, gyk);
                 let h = mix(0.5, m0.b, flag);
-                let b = w * exp(PBR_HEIGHT_K * (h - 0.5));
+                let b = w * exp(t.tune.y * 14.0 * (h - 0.5));
                 var c = ss[k];
+                if (flag > 0.5 && mul != 1.0) {
+                    c = textureSampleGrad(layer_array, splat_samp, uvk, lis[k], gxk, gyk).rgb;
+                }
                 if (flag > 0.5 && far_f > 0.001) {
-                    let cf = textureSampleGrad(layer_array, splat_samp, far_uv, lis[k], far_dx, far_dy).rgb;
+                    let cf = textureSampleGrad(layer_array, splat_samp, rot * uvk * PBR_FAR_SCALE + vec2<f32>(0.37, 0.71), lis[k], rot * gxk * PBR_FAR_SCALE, rot * gyk * PBR_FAR_SCALE).rgb;
                     c = mix(c, cf, far_f);
                 }
                 csum += c * b;
                 bsum += b;
                 nxy += (m0.rg * 2.0 - 1.0) * (b * flag);
-                aosum += mix(1.0, m1.r, flag) * b;
-                glsum += (1.0 - m1.g) * (b * flag);
+                aosum += mix(1.0, mk1.r, flag) * b;
+                glsum += (1.0 - mk1.g) * (b * flag);
             }
         }
         let inv_b = 1.0 / max(bsum, 1e-5);
         color = csum * inv_b;
+        // Albedo trims (contrast about mid grey, saturation about luma); 1.0 = untouched.
+        let alum = dot(color, vec3<f32>(0.299, 0.587, 0.114));
+        color = (vec3<f32>(alum) + (color - vec3<f32>(alum)) * t.tune2.x - vec3<f32>(0.4)) * t.tune.w + vec3<f32>(0.4);
         pbr_ao = mix(1.0, aosum * inv_b, 0.9);
         pbr_gloss = glsum * inv_b;
         // Detail normal, faded to flat with distance and on steep faces (the triplanar path owns those).
@@ -425,7 +433,7 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
 
     // Ground PBR relief: the detail normal's sun N.L change scales the whole lit term, so it still shows
     // where the per-vertex sum is already clamped at white (bright daylight). Both factors are 1 elsewhere.
-    primary *= pbr_ao * clamp(1.0 + PBR_RELIEF_GAIN * pbr_relief * sun_visibility, 0.35, 1.5);
+    primary *= pbr_ao * clamp(1.0 + t.tune.x * pbr_relief * sun_visibility, 0.35, 1.5);
 
     // MCSH baked shadow. With `pixelShaders` and `specular` on, terrain is one pass through
     // `terrainp_s.bls`, which reads the MCSH bit from the blend texture's alpha (1 lit, 0 shadowed)

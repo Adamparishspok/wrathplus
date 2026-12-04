@@ -515,6 +515,12 @@ pub struct TerrainExtension {
     /// `x` = texture tiling factor (repeats per chunk); `y` = 1 when `pbr_array` is real.
     #[uniform(106)]
     pub params: Vec4,
+    /// Ground PBR look tuning (`ground_pbr::tune`): relief gain, blend contrast, far mix, albedo contrast.
+    #[uniform(106)]
+    pub tune: Vec4,
+    /// Albedo saturation in `x`; rest unused.
+    #[uniform(106)]
+    pub tune2: Vec4,
 
     /// The shared global light, rows 0-5 (light, fog, farclip).
     #[storage(90, read_only, buffer)]

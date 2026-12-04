@@ -10,7 +10,7 @@
 //! A tile's `pbr_array` is a `2d_array` of 2 slices per ground layer, so array layer `2i` and
 //! `2i + 1` belong to ground layer `i` (same index as `layer_array`):
 //!   slice 0  R = normal.x, G = normal.y (tangent space, OpenGL +Y), B = height, A = 1
-//!   slice 1  R = occlusion, G = roughness, B = 1 when the layer has maps (0 flat), A = 1
+//!   slice 1  R = occlusion, G = roughness, B = 1 when the layer has maps (0 flat), A = tile multiplier / 4 (64 = 1x)
 //! Unmatched layers and the fallback layer 0 hold flat values and a 0 flag.
 
 use std::collections::HashMap;
@@ -28,6 +28,43 @@ use bevy::render::render_resource::{
 pub(crate) fn disabled() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
     *OFF.get_or_init(|| std::env::var("WOW_NO_PBR_GROUND").as_deref() == Ok("1"))
+}
+
+/// Look tuning, read once. Defaults are the shipped look (docs/proof-1204/ground-tune-1 in the lab repo; the old look was 1.0,0.6,0.6); `WOW_PBR_TUNE` (comma list, any prefix, in this order)
+/// overrides for A/B work: relief gain, blend contrast, far-tap mix, albedo contrast, albedo saturation, grass tile multiplier
+/// (`WOW_PBR_GRASS_TILE` also sets the last one; it multiplies the tiling of materials whose json has `"surface": "grass"`).
+/// Returns (tune, tune2) for the shader's two uniform rows.
+pub fn tune() -> ([f32; 4], [f32; 4]) {
+    static T: OnceLock<([f32; 4], [f32; 4])> = OnceLock::new();
+    *T.get_or_init(|| {
+        let mut v = [0.5f32, 0.4, 0.65, 1.0, 1.0, 1.0];
+        if let Ok(s) = std::env::var("WOW_PBR_TUNE") {
+            for (i, x) in s.split(',').enumerate().take(6) {
+                if let Ok(f) = x.trim().parse::<f32>() {
+                    v[i] = f;
+                }
+            }
+        }
+        ([v[0], v[1], v[2], v[3]], [v[4], 0.0, 0.0, 0.0])
+    })
+}
+
+/// Tile multiplier for a material folder: `"tile_mul"` in material.json, times `WOW_PBR_GRASS_TILE` (or
+/// the 6th `WOW_PBR_TUNE` value) for grass surfaces. 1 = the zone's own tiling.
+fn tile_mul(json: &str) -> f32 {
+    let num = |key: &str| -> Option<f32> {
+        let at = json.find(&format!("\"{key}\""))?;
+        let rest = json[at + key.len() + 2..].trim_start().strip_prefix(':')?.trim_start();
+        let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(rest.len());
+        rest[..end].parse().ok()
+    };
+    let mut m = num("tile_mul").unwrap_or(1.0);
+    if json.contains("\"surface\": \"grass\"") {
+        let env = std::env::var("WOW_PBR_GRASS_TILE").ok().and_then(|v| v.parse::<f32>().ok());
+        let t6 = std::env::var("WOW_PBR_TUNE").ok().and_then(|s| s.split(',').nth(5).and_then(|x| x.trim().parse::<f32>().ok()));
+        m *= env.or(t6).unwrap_or(1.0);
+    }
+    m.clamp(0.25, 4.0)
 }
 
 fn map_size() -> u32 {
@@ -119,6 +156,8 @@ pub(crate) fn material_for(key: &str) -> Option<Arc<PbrMaterial>> {
 }
 
 fn build_material(dir: &std::path::Path) -> Option<PbrMaterial> {
+    let json = std::fs::read_to_string(dir.join("material.json")).unwrap_or_default();
+    let mul = tile_mul(&json);
     let normal = image::open(dir.join("normal.png")).ok()?.to_rgba8();
     let orm = image::open(dir.join("orm.png")).ok()?.to_rgba8();
     if normal.dimensions() != orm.dimensions() {
@@ -131,7 +170,7 @@ fn build_material(dir: &std::path::Path) -> Option<PbrMaterial> {
     for (x, y, p) in normal.enumerate_pixels() {
         let o = orm.get_pixel(x, y);
         s0.put_pixel(x, y, image::Rgba([p[0], p[1], o[3], 255]));
-        s1.put_pixel(x, y, image::Rgba([o[0], o[1], 255, 255]));
+        s1.put_pixel(x, y, image::Rgba([o[0], o[1], 255, (mul / 4.0 * 255.0).round().clamp(1.0, 255.0) as u8]));
     }
     Some(PbrMaterial {
         slice0: mip_chain(&s0),
@@ -202,7 +241,7 @@ pub(crate) fn tile_array(layers: &[Option<Arc<PbrMaterial>>]) -> Option<Image> {
         return None;
     }
     let flat0 = flat_chain([128, 128, 128, 255]);
-    let flat1 = flat_chain([255, 255, 0, 255]);
+    let flat1 = flat_chain([255, 255, 0, 64]);
     let mut data = Vec::new();
     data.extend_from_slice(&flat0);
     data.extend_from_slice(&flat1);
