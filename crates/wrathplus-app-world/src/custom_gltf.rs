@@ -41,6 +41,7 @@ mod flames;
 mod gameobjects;
 mod glass;
 mod glow;
+mod interior;
 pub(crate) mod npcs;
 mod scatter;
 mod spells;
@@ -161,7 +162,7 @@ impl Plugin for CustomGltfPlugin {
         app.add_plugins(crate::hero_look::HeroLookPlugin);
         app.init_resource::<ModelMaterials>();
         let gp = glow::GlowParams::from_env();
-        app.insert_resource(gp).init_resource::<glow::GlowMaterials>().init_resource::<glass::GlassPending>().add_systems(Update, (glass::bake_glass, glass::sky_env));
+        app.insert_resource(gp).init_resource::<glow::GlowMaterials>().init_resource::<glass::GlassPending>().init_resource::<glass::GlassKit>().add_systems(Update, (glass::bake_glass, glass::sky_env));
         if gp.enabled {
             app.add_systems(Startup, glow::init_halo)
                 .add_systems(Update, (glow::tend_glow, glow::build_halos, glow::face_halos));
@@ -197,6 +198,9 @@ impl Plugin for CustomGltfPlugin {
             app.init_resource::<tree_lod::LodCounts>().add_systems(Update, tree_lod::lod_stat);
             app.add_systems(Startup, flames::init_far);
             app.add_systems(Update, (flames::tend_flames, flames::flicker, flames::animate_far).chain());
+            if !glass::building_light_old() {
+                app.add_systems(Update, interior::tend_interior);
+            }
         }
         if dressing {
             app.init_resource::<PaperDollWanted>();
@@ -310,6 +314,10 @@ struct Prop {
     /// Window glow of this instance, 0 (dark house) to 1 (full); absent: houses pick 0, 0.6 or 1 from their position (~30% dark).
     #[serde(default)]
     glow: Option<f32>,
+    /// A building with nobody home (`false`): its hearth and room lights stay out and it gets no hearth flame. Absent: lit.
+    /// Written by the placement generator (tools/painting_place.py), never random.
+    #[serde(default)]
+    home: Option<bool>,
 }
 
 /// A prop spawned from the layout (or by [`SpawnProp`]).
@@ -536,6 +544,11 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
         }
     }
     if p.kind == "building" {
+        // The village shells (house_*, inn, church) only: crypt/interior pieces keep their own KHR lights.
+        if p.model.starts_with("gen/buildings/") {
+            e.insert(interior::HomeFlag(p.home.unwrap_or(true)));
+            e.observe(interior::tag_interior);
+        }
         // A walk-in glTF building: its floor, walls and roof are one trimesh, and its footprint
         // (square, half-width = radius) is the "indoors" test of [`indoors`].
         // The forge's fire and a dim ceiling fill, in the smithy's own frame (tools/smithy_shell.py: forge at Blender (1.68, 2.5)).
@@ -804,7 +817,7 @@ pub(crate) fn make_unlit(
     ready: On<SceneInstanceReady>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
-    (gains, prop_glow, mut capped, mut glass_set): (Query<&PropGain>, Query<&glow::PropGlow>, Local<std::collections::HashSet<AssetId<Image>>>, ResMut<glass::GlassPending>),
+    (gains, prop_glow, mut capped, mut glass_set, mut glass_kit): (Query<&PropGain>, Query<&glow::PropGlow>, Local<std::collections::HashSet<AssetId<Image>>>, ResMut<glass::GlassPending>, ResMut<glass::GlassKit>),
     tuning: Option<Res<crate::tuning::WorldTuning>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -843,7 +856,7 @@ pub(crate) fn make_unlit(
                 }
                 if !swirled && glass::enabled() {
                     if mname.is_some_and(glass::is_glass_name) {
-                        glass::whole(m);
+                        glass::whole(m, &mut glass_kit, &mut images);
                     } else if m.metallic_roughness_texture.is_some() {
                         m.metallic = 1.0; // baked glass map (the matte reset above would zero its metal)
                     } else if let Some(gm) = glass::mask_for(&h.0, &assets) {

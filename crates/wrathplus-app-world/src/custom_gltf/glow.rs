@@ -93,6 +93,11 @@ pub(crate) struct PropGlow(pub f32);
 
 /// Houses with no explicit `glow` vary by position: 0 (30%), 0.6 (30%), 1 (40%); only village/building houses.
 pub(super) fn auto_factor(model: &str, kind: &str, pos: [f32; 3]) -> Option<f32> {
+    // The position-hash lottery was the source of "random" lit windows (2026-12-04, user): off unless WOW_BUILDING_LIGHT=old.
+    // A house is lit or dark by its placement data now (`home` in the layout, see interior.rs), never by this hash.
+    if !super::glass::building_light_old() {
+        return None;
+    }
     if !model.contains("house") || !(kind == "building" || kind == "village") {
         return None;
     }

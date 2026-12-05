@@ -160,7 +160,7 @@ impl FlameSocket {
         let mut d = def.clone();
         // shortcut: outdoor lanterns/braziers/lamps are all < 40k lm (lantern post and lamp 36k: they lit the ground by day too); replace with the layout flag once layout.json carries it.
         // Dusk lights: every lit outdoor socket is a lamp (the 90k lantern post was always lit by day under the 40k test).
-        d.night_only = outdoor && (d.night_only || (d.intensity > 0.0 && (dusk_on() || d.intensity < 40_000.0)));
+        d.night_only = outdoor && (d.night_only || (d.intensity > 0.0 && (dusk_on() || d.intensity < 40_000.0)));  // a def can ask for night_only itself (intensity 0: a candle)
         Self { def: Arc::new(d), fx: None, light: None, far: None }
     }
 }
@@ -288,8 +288,15 @@ pub(super) fn tend_flames(
                 f.real = lights.contains(&i) && near_set.contains(&i);
             }
         }
+        // A candle with no light of its own (intensity 0, night_only: a building's candle, lit by interior.rs) burns at dusk and night only.
+        let candle_out = s.def.night_only && s.def.intensity <= 0.0 && lamp < 0.01;
+        if candle_out {
+            if let Some(fx) = s.fx.take() {
+                commands.entity(fx).despawn();
+            }
+        }
         if near_set.contains(&i) {
-            if s.fx.is_none() {
+            if s.fx.is_none() && !candle_out {
                 let path = format!("Spells\\Lab\\{}.vfx", s.def.vfx);
                 vfx.ensure(
                     &path,

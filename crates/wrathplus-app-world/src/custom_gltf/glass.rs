@@ -26,6 +26,13 @@ pub(crate) struct GlassPending {
     todo: Vec<(Handle<StandardMaterial>, Handle<Image>)>,
 }
 
+/// `WOW_BUILDING_LIGHT=old` restores the pre-2026-12-04 building light exactly (A/B): per-house random glow factor, mirror-metal opaque
+/// panes, and the glb's own always-on KHR room lights. Default: real glass, lights only from managed interior sources (interior.rs).
+pub(crate) fn building_light_old() -> bool {
+    static OLD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OLD.get_or_init(|| std::env::var("WOW_BUILDING_LIGHT").as_deref() == Ok("old"))
+}
+
 pub(crate) fn enabled() -> bool {
     std::env::var("WOW_GLASS").as_deref() != Ok("0")
 }
@@ -49,12 +56,69 @@ pub(super) fn mask_for(h: &Handle<StandardMaterial>, assets: &AssetServer) -> Op
         .map(|f| assets.load(format!("custom://{f}")))
 }
 
-/// A material that is glass all over (named `window*`).
-pub(super) fn whole(m: &mut StandardMaterial) {
-    m.base_color = Color::srgb(PANE[0], PANE[1], PANE[2]);
+/// A material that is glass all over (named `window*`): real glass. Premultiplied alpha, so the pane's specular (sky and
+/// surroundings by Fresnel: weak face-on, strong at grazing angles) is added in full while the room behind shows through
+/// the faint tint; a low-frequency normal map gives the slight unevenness of old leaded panes. No emissive.
+pub(super) fn whole(m: &mut StandardMaterial, kit: &mut GlassKit, images: &mut Assets<Image>) {
+    if building_light_old() {
+        m.base_color = Color::srgb(PANE[0], PANE[1], PANE[2]);
+        m.base_color_texture = None;
+        m.metallic = 1.0;
+        m.perceptual_roughness = ROUGH;
+        return;
+    }
+    // Premultiplied colour = the pane's own body (a faint green-blue haze); alpha = how much of the room it hides.
+    m.base_color = Color::linear_rgba(0.012, 0.022, 0.024, 0.34);
     m.base_color_texture = None;
-    m.metallic = 1.0;
-    m.perceptual_roughness = ROUGH;
+    m.alpha_mode = AlphaMode::Premultiplied;
+    m.metallic = 0.0;
+    m.reflectance = 0.62;
+    m.perceptual_roughness = 0.05;
+    m.double_sided = true;
+    m.cull_mode = None;
+    m.normal_map_texture = Some(kit.normal(images));
+    m.metallic_roughness_texture = None;
+    m.emissive = LinearRgba::BLACK;
+    m.emissive_texture = None;
+}
+
+/// The shared bumpy-glass normal map (built once).
+#[derive(Resource, Default)]
+pub(crate) struct GlassKit {
+    normal: Option<Handle<Image>>,
+}
+
+impl GlassKit {
+    fn normal(&mut self, images: &mut Assets<Image>) -> Handle<Image> {
+        self.normal
+            .get_or_insert_with(|| {
+                const N: usize = 64;
+                // sum of a few sines in x and y with window-sized period, wrapped so the tile repeats; slope -> normal
+                let h = |x: f32, y: f32| {
+                    let t = std::f32::consts::TAU;
+                    (x * t * 1.0 + 0.7).sin() * 0.5 + (y * t * 1.0 + 2.1).sin() * 0.5 + (x * t * 3.0 + y * t * 2.0).sin() * 0.25 + (x * t * 2.0 - y * t * 3.0 + 1.3).sin() * 0.25
+                };
+                let mut d = Vec::with_capacity(N * N * 4);
+                for j in 0..N {
+                    for i in 0..N {
+                        let (x, y) = (i as f32 / N as f32, j as f32 / N as f32);
+                        let e = 1.0 / N as f32;
+                        let (dx, dy) = ((h(x + e, y) - h(x - e, y)) / (2.0 * e), (h(x, y + e) - h(x, y - e)) / (2.0 * e));
+                        let n = Vec3::new(-dx * 0.012, -dy * 0.012, 1.0).normalize();
+                        d.extend([n.x, n.y, n.z].map(|v| ((v * 0.5 + 0.5) * 255.0) as u8));
+                        d.push(255);
+                    }
+                }
+                let mut img = Image::new(Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: 1 }, TextureDimension::D2, d, TextureFormat::Rgba8Unorm, RenderAssetUsages::default());
+                img.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+                    address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                    address_mode_v: bevy::image::ImageAddressMode::Repeat,
+                    ..default()
+                });
+                images.add(img)
+            })
+            .clone()
+    }
 }
 
 impl GlassPending {
@@ -105,13 +169,13 @@ pub(super) fn bake_glass(mut p: ResMut<GlassPending>, mut materials: ResMut<Asse
                     let i = (y * w + x) * 4;
                     for c in 0..3 {
                         let v = d[i + c] as f32 / 255.0;
-                        let g = PANE[c] * 0.5 + v * KEEP;
+                        let g = if building_light_old() { PANE[c] * 0.5 + v * KEEP } else { PANE[c] * 0.07 + v * KEEP };
                         d[i + c] = ((v + (g - v) * a).clamp(0.0, 1.0) * 255.0) as u8;
                     }
                     // glTF: G = roughness, B = metallic
                     mr[i] = 255;
                     mr[i + 1] = (255.0 + (ROUGH * 255.0 - 255.0) * a) as u8;
-                    mr[i + 2] = (a * 255.0) as u8;
+                    mr[i + 2] = if building_light_old() { (a * 255.0) as u8 } else { 0 }; // new: dielectric glass (Fresnel, not a face-on mirror)
                     mr[i + 3] = 255;
                 }
             }
@@ -126,7 +190,8 @@ pub(super) fn bake_glass(mut p: ResMut<GlassPending>, mut materials: ResMut<Asse
         let ih = images.add(img);
         if let Some(m) = materials.get_mut(&h) {
             m.metallic_roughness_texture = Some(ih);
-            m.metallic = 1.0;
+            m.metallic = if building_light_old() { 1.0 } else { 0.0 };
+            m.reflectance = if building_light_old() { m.reflectance } else { 0.5 };
             m.perceptual_roughness = 1.0;
         }
     }
