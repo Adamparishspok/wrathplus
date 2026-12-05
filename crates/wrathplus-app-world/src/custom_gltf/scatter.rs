@@ -240,14 +240,15 @@ fn is_cover(kind: &str) -> bool {
 
 /// The instances (relative to the entity) a merged cover scene draws: its meshes are swapped for all of them baked into one.
 #[derive(Component)]
-pub(super) struct MergedCover(Vec<Transform>);
+pub(super) struct MergedCover(pub(super) Vec<Transform>);
 
 /// Bake every instance of a cover scene's meshes into one mesh per mesh node: thousands of tuft entities (each a scene
 /// hierarchy, visibility check, draw and shadow draw) become a handful per cell. Per-tuft entities stay with
 /// `WOW_COVER_ENTITIES=1`.
-fn merge_cover(
+pub(super) fn merge_cover(
     ready: On<bevy::scene::SceneInstanceReady>,
     cover: Query<&MergedCover>,
+    fade: Query<&super::tree_lod::CoverFade>,
     children: Query<&Children>,
     mesh_q: Query<&Mesh3d>,
     tf_q: Query<&Transform>,
@@ -279,6 +280,10 @@ fn merge_cover(
             up_inv,
             bevy::camera::primitives::Aabb::from_min_max(lo, hi),
         ));
+        // tree_lod's layout clutter casts no shadow
+        if fade.get(ready.entity).is_ok() {
+            commands.entity(e).insert(bevy::light::NotShadowCaster);
+        }
     }
 }
 

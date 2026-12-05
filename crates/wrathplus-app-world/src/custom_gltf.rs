@@ -46,6 +46,7 @@ mod scatter;
 mod spells;
 mod swirl;
 mod texcap;
+mod tree_lod;
 
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::animation::AnimationTargetId;
@@ -185,7 +186,15 @@ impl Plugin for CustomGltfPlugin {
         if std::env::var_os(PROPS_ENV).is_some() {
             app.init_resource::<wrathplus_world::weather::ForcedIndoors>();
             app.init_resource::<GrassSettings>();
-            app.add_systems(Update, (place_props, scatter::stream_scatter, cull_far_props, indoors).chain());
+            if tree_lod::enabled() {
+                bevy::asset::embedded_asset!(app, "tree_card.wgsl");
+                app.add_plugins(MaterialPlugin::<tree_lod::TreeCardMaterial>::default());
+                app.add_systems(Update, (place_props, tree_lod::stream_lod, scatter::stream_scatter, cull_far_props, indoors).chain());
+            } else {
+                app.add_systems(Update, (place_props, scatter::stream_scatter, cull_far_props, indoors).chain());
+            }
+            // the TREELOD_STAT line (visible mesh counts) is logged with the feature off too, for the before numbers
+            app.init_resource::<tree_lod::LodCounts>().add_systems(Update, tree_lod::lod_stat);
             app.add_systems(Startup, flames::init_far);
             app.add_systems(Update, (flames::tend_flames, flames::flicker, flames::animate_far).chain());
         }
@@ -460,13 +469,16 @@ fn place_props(
             here.push(std::borrow::Cow::Owned(q));
         }
     }
-    if here.is_empty() {
+    // Trees and ground clutter stream by distance (tree_lod.rs); WOW_TREE_LOD=0 spawns them all here as before.
+    let (streamed, here): (Vec<_>, Vec<_>) = here.into_iter().partition(|p| tree_lod::streams(p));
+    commands.insert_resource(tree_lod::LodProps::new(streamed.iter().map(|p| p.clone().into_owned()).collect()));
+    if here.is_empty() && streamed.is_empty() {
         return;
     }
     for p in &here {
         spawn_prop(&mut commands, &assets, layout, p);
     }
-    info!("custom_gltf: placed {} props on map {}", here.len(), map.0);
+    info!("custom_gltf: placed {} props on map {} ({} more streamed by tree_lod)", here.len(), map.0, streamed.len());
 }
 
 /// One layout prop: its scene, flame socket, gain, glow, ambient clip, colliders and indoor box.
