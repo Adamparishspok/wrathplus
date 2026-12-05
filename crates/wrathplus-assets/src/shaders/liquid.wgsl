@@ -434,8 +434,8 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
         let pr = wow_light.points[2u * i];
         // Far lamps (dusk-lights, colour row w = 1): a long warm column on the water under each light, broken by the ripples.
         let far_lamp = wow_light.points[2u * i + 1u].w > 0.5;
-        // Past 110 yd a far lamp streaks long; nearer ones take the ordinary short streak below.
-        if (far_lamp && distance(pr.xyz, cam) > 110.0) {
+        // Far lamps: always the long narrow streak, fading in over 25-110 yd (the ordinary short streak below blobs up at that count).
+        if (far_lamp) {
             let flp = vec3<f32>(pr.x, 2.0 * world_pos.y - pr.y, pr.z);
             let fto = flp - cam;
             let fdist = length(fto);
@@ -448,15 +448,15 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
             }
             let fright = normalize(cross(fdl, vec3<f32>(0.0, 1.0, 0.0)));
             let fq = e - fdl;
-            let fay = fq.y + slope.y * 0.02;
+            let fay = fq.y + slope.y * 0.008;
             let rel = -fay; // below the mirrored light on screen = nearer the camera
             let sx = clamp(0.9 / fdist, 0.0022, 0.0055) * (1.0 + clamp(rel, 0.0, 0.1) * 8.0);
-            let fax = dot(fq, fright) + slope.x * 0.02;
+            let fax = dot(fq, fright) + slope.x * 0.006;
             let col_w = exp(-0.5 * fax * fax / (sx * sx));
             let len_l = 0.03 + 0.012 * clamp(cam_h * 0.2, 0.0, 2.0);
             let down = select(exp(-0.5 * rel * rel / (0.0035 * 0.0035)), (1.0 - exp(-rel / 0.0025)) * exp(-rel / len_l), rel > 0.0);
             let broken = mix(0.35, 1.0, smoothstep(-0.2, 0.6, sin(fay * 520.0 + slope.y * 70.0 + slope.x * 35.0)));
-            let fade = 1.0 - smoothstep(380.0, 600.0, fdist);
+            let fade = (1.0 - smoothstep(380.0, 600.0, fdist)) * smoothstep(40.0, 170.0, fdist);
             far_glow += wow_light.points[2u * i + 1u].rgb * (col_w * down * broken * fade);
             continue;
         }
@@ -765,7 +765,10 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
         var streak = exp(-0.5 * axp * axp / (sx * sx)) * exp(-0.5 * ayp * ayp / (sy * sy));
         streak = streak * (0.80 + 0.20 * sin(gd * 0.8 - t * 1.4 + f32(i)));
         // Far lamps (the village, 150-250 yd) stay readable as columns, as painted.
-        glow += amber(wow_light.points[2u * i + 1u].rgb) * streak * clamp(dist / 40.0, 1.0, 4.0);
+        // Dusk-lights far lamps (colour row w = 1): nothing inside 60 yd (the real flame and ground pool do that job; the boosted
+        // streak blobbed up there), full strength from 170 yd.
+        let near_fade = select(1.0, smoothstep(60.0, 170.0, dist), wow_light.points[2u * i + 1u].w > 0.5);
+        glow += amber(wow_light.points[2u * i + 1u].rgb) * streak * clamp(dist / 40.0, 1.0, 4.0) * near_fade;
     }
     rgb += (min(glow, vec3<f32>(1.5)) * 0.9 + min(smear, vec3<f32>(1.2)) * max(fres, 0.5) * 1.2) * 0.85;
 
