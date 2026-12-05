@@ -316,7 +316,11 @@ const WARM_SETTLE_SECS: f32 = 0.25;
 /// Rigs revealed per frame. On macOS the pipeline cache drains its whole backlog in one frame,
 /// inline, so this bounds each frame's compile batch to within one 43 ms audio device cycle.
 /// `$WOW_WARM_SLICE` overrides it; 0 means unpaced.
-const WARM_REVEAL_PER_FRAME: usize = 24;
+const WARM_REVEAL_PER_FRAME: usize = 8;
+/// Never fewer than this per frame, and the frame time (s) above which the slice halves / below which it grows back.
+const WARM_MIN_SLICE: usize = 4;
+const SLOW_FRAME: f32 = 0.060;
+const FAST_FRAME: f32 = 0.020;
 
 /// The pacing slice actually in force, `$WOW_WARM_SLICE` applied once.
 fn reveal_slice() -> usize {
@@ -365,6 +369,7 @@ fn run_warm_pass(
     mut gizmos: Gizmos,
     mut cache: Local<MaterialCache>,
     shared_light: Option<Res<wrathplus_world::lighting::SharedLightBuffer>>,
+    mut adaptive: Local<usize>,
 ) {
     if !cover.covering() {
         // No cover: a leftover menagerie despawns, and `done` keeps the gate open.
@@ -451,7 +456,23 @@ fn run_warm_pass(
             *vis = Visibility::Hidden;
         }
     }
-    let slice = reveal_slice();
+    // Adaptive: a frame that ran long (the last slice's compiles blocked the thread) halves the next slice, a quick one grows
+    // it back, so the cover keeps painting frames instead of one stall per big batch. `$WOW_WARM_SLICE` pins it.
+    let cap = reveal_slice();
+    if *adaptive == 0 {
+        *adaptive = cap.min(WARM_REVEAL_PER_FRAME);
+    }
+    let dt = time.delta_secs();
+    if cap == WARM_REVEAL_PER_FRAME {
+        if dt > SLOW_FRAME {
+            *adaptive = (*adaptive / 2).max(WARM_MIN_SLICE);
+        } else if dt < FAST_FRAME {
+            *adaptive = (*adaptive + 1).min(WARM_REVEAL_PER_FRAME);
+        }
+    } else {
+        *adaptive = cap;
+    }
+    let slice = *adaptive;
     for (e, mut vis, warmed) in &mut rig_vis {
         if warmed {
             continue;
