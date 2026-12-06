@@ -440,14 +440,16 @@ pub(super) fn attach_entity_visuals(
             let bake_center = dm.map(|d| d.bake_center_local).unwrap_or(Vec3::ZERO);
             // One ground-shade state per object (the reference's `[obj+0xe0]`), the same 2.5/0.5
             // MCSH chase for every kind; `insert_if_new` so a rebuild keeps the ramped state.
+            // `try_`: the server can remove the unit in the same frame (despawn queued before these), and a plain
+            // insert on a despawned entity is a command error (a panic by default; seen entering the world 2026-12-06).
             commands
                 .entity(entity)
-                .insert_if_new(wrathplus_world::entity_shade::GroundShade::default());
+                .try_insert_if_new(wrathplus_world::entity_shade::GroundShade::default());
             // Held items share the body's interior verdict (the reference aliases the wearer's
             // collector into each item, `0x718960`), so they fold at the body's centre.
             commands
                 .entity(entity)
-                .insert(wrathplus_world::interior::BodyBakeCenter(bake_center));
+                .try_insert(wrathplus_world::interior::BodyBakeCenter(bake_center));
             // The light node's attach mode (`[node+0x90]` bit 13, set from the TYPEMASK at
             // `0x613e10`/`0x670db0`, dispatched at `0x6a86d0`): a GameObject by containment at its
             // bounds centre (`0x6a8c10`), a unit by down-ray at its position (`0x6a8a20`).
@@ -455,14 +457,14 @@ pub(super) fn attach_entity_visuals(
                 EntityKind::GameObject => {
                     commands
                         .entity(entity)
-                        .insert(wrathplus_world::interior::ContainmentAttach);
+                        .try_insert(wrathplus_world::interior::ContainmentAttach);
                 }
                 _ => {
                     // Units only (players, creatures, NPCs): the character lighting lane.
                     commands
                         .entity(entity)
-                        .remove::<wrathplus_world::interior::ContainmentAttach>()
-                        .insert(wrathplus_world::entity_shade::CharacterLight);
+                        .try_remove::<wrathplus_world::interior::ContainmentAttach>()
+                        .try_insert(wrathplus_world::entity_shade::CharacterLight);
                 }
             }
             let object = WorldObject {
