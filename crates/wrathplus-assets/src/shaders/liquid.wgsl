@@ -430,74 +430,50 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let e = normalize(world_pos - cam);
     let cam_h = max(cam.y - world_pos.y, 0.5);
     let count = min(u32(wow_light.point_count.x), 255u);
-    var glow = vec3<f32>(0.0);
     var far_glow = vec3<f32>(0.0);
     for (var i = 0u; i < count; i = i + 1u) {
         let pr = wow_light.points[2u * i];
         // Far lamps (dusk-lights, colour row w = 1): a long warm column on the water under each light, broken by the ripples.
         let far_lamp = wow_light.points[2u * i + 1u].w > 0.5;
-        // Far lamps: always the long narrow streak, fading in over 25-110 yd (the ordinary short streak below blobs up at that count).
-        if (far_lamp) {
-            let flp = vec3<f32>(pr.x, 2.0 * world_pos.y - pr.y, pr.z);
-            let fto = flp - cam;
-            let fdist = length(fto);
-            if (fdist < 20.0 || fdist > 600.0) {
-                continue;
-            }
-            let fdl = fto / fdist;
-            if (dot(e, fdl) < 0.97) {
-                continue;
-            }
-            let fright = normalize(cross(fdl, vec3<f32>(0.0, 1.0, 0.0)));
-            let fq = e - fdl;
-            let fay = fq.y + slope.y * 0.008;
-            let rel = -fay; // below the mirrored light on screen = nearer the camera
-            let sx = clamp(0.9 / fdist, 0.0022, 0.0055) * (1.0 + clamp(rel, 0.0, 0.1) * 8.0);
-            let fax = dot(fq, fright) + slope.x * 0.006;
-            let col_w = exp(-0.5 * fax * fax / (sx * sx));
-            let len_l = 0.03 + 0.012 * clamp(cam_h * 0.2, 0.0, 2.0);
-            let down = select(exp(-0.5 * rel * rel / (0.0035 * 0.0035)), (1.0 - exp(-rel / 0.0025)) * exp(-rel / len_l), rel > 0.0);
-            let broken = mix(0.35, 1.0, smoothstep(-0.2, 0.6, sin(fay * 520.0 + slope.y * 70.0 + slope.x * 35.0)));
-            let fade = (1.0 - smoothstep(380.0, 600.0, fdist)) * smoothstep(40.0, 170.0, fdist);
-            far_glow += wow_light.points[2u * i + 1u].rgb * (col_w * down * broken * fade);
-            continue;
-        }
+        // Every lamp mirrors as one long narrow streak under the light, broken by the ripples and
+        // fading toward the camera. Near lamps (the first 48 rows) once had their own short soft
+        // streak: it was wider than tall from 35 yd out and drew fat yellow ovals brighter than the
+        // lamps themselves; they now share the far lamps' streak, thinner and at half strength.
         if (i >= 48u && !far_lamp) {
             continue;
         }
-        let lp = vec3<f32>(pr.x, 2.0 * world_pos.y - pr.y, pr.z);
-        let to_l = lp - cam;
-        let dist = length(to_l);
-        if (dist < 1.0 || distance(lp.xz, world_pos.xz) > 140.0) {
+        let flp = vec3<f32>(pr.x, 2.0 * world_pos.y - pr.y, pr.z);
+        let fto = flp - cam;
+        let fdist = length(fto);
+        if (fdist < select(5.0, 20.0, far_lamp) || fdist > select(170.0, 600.0, far_lamp)) {
             continue;
         }
-        let dl = to_l / dist;
-        // Only a view ray within ~10 degrees of the mirrored light: the streak below is under 2 degrees
-        // tall and under 1 wide, so every other pixel adds nothing (this test spares them the
-        // projection and the two exponentials: the loop was most of the water's frame cost).
-        if (dot(e, dl) < 0.985) {
+        let fdl = fto / fdist;
+        // Within ~14 degrees of the mirrored light: the streak is far narrower and shorter.
+        if (dot(e, fdl) < 0.97) {
             continue;
         }
-        let lc = position_world_to_clip(pr.xyz);
-        let lndc = lc.xy / max(lc.w, 1e-4);
-        if (lc.w <= 0.0 || abs(lndc.x) > 1.05 || abs(lndc.y) > 1.2) {
-            continue;
-        }
-        let right = normalize(cross(dl, vec3<f32>(0.0, 1.0, 0.0)));
-        let q = e - dl;
-        // Short soft streak: about 3 yd long either side of the mirrored light, fading with distance.
-        let gd0 = max(distance(cam.xz, world_pos.xz), 1.0); // `gd` is defined further down: using it here broke the whole liquid shader (no water at all)
-        // A lamp on rippled water mirrors as a narrow upright streak. The old width (1.2 yd at any
-        // distance, against a height that shrinks with gd squared) made it wider than tall from
-        // about 35 yd out: the big yellow blobs. Now ~0.35 yd wide and never less than 2.5x as tall.
-        let sx = clamp(0.35 / dist, 0.0015, 0.012);
-        let sy = max(clamp(3.0 * cam_h / (gd0 * gd0), 0.004, 0.03), 2.5 * sx);
-        let ax = dot(q, right) + slope.x * 0.012;
-        let ay = q.y + slope.y * 0.01;
-        let streak = exp(-0.5 * ax * ax / (sx * sx)) * exp(-0.5 * ay * ay / (sy * sy)) * (1.0 - smoothstep(60.0, 170.0, dist));
-        glow += wow_light.points[2u * i + 1u].rgb * streak;
+        let fright = normalize(cross(fdl, vec3<f32>(0.0, 1.0, 0.0)));
+        let fq = e - fdl;
+        let fay = fq.y + slope.y * 0.008;
+        let rel = -fay; // below the mirrored light on screen = nearer the camera
+        let width = select(clamp(0.25 / fdist, 0.0016, 0.0040), clamp(0.9 / fdist, 0.0022, 0.0055), far_lamp);
+        let sx = width * (1.0 + clamp(rel, 0.0, 0.1) * 8.0);
+        let fax = dot(fq, fright) + slope.x * select(0.012, 0.006, far_lamp);
+        let col_w = exp(-0.5 * fax * fax / (sx * sx));
+        let len_l = select(0.045, 0.03, far_lamp) + 0.012 * clamp(cam_h * 0.2, 0.0, 2.0);
+        let down = select(exp(-0.5 * rel * rel / (0.0035 * 0.0035)), (1.0 - exp(-rel / 0.0025)) * exp(-rel / len_l), rel > 0.0);
+        // Dashes: the wave slope breaks the column; a near streak is larger on screen, so its
+        // dashes are spaced wider and cut deeper.
+        let dash = select(190.0, 520.0, far_lamp);
+        let broken = mix(select(0.12, 0.35, far_lamp), 1.0, smoothstep(-0.2, 0.6, sin(fay * dash + slope.y * 70.0 + slope.x * 35.0)));
+        let fade = select(
+            smoothstep(5.0, 18.0, fdist) * (1.0 - smoothstep(90.0, 170.0, fdist)) * 0.5,
+            (1.0 - smoothstep(380.0, 600.0, fdist)) * smoothstep(40.0, 170.0, fdist),
+            far_lamp,
+        );
+        far_glow += wow_light.points[2u * i + 1u].rgb * (col_w * down * broken * fade);
     }
-    rgb += min(glow, vec3<f32>(1.0)) * 0.6;
     rgb += min(far_glow * 0.30, vec3<f32>(0.9)); // FARGLOW
 
     // Opacity: clear shallows, solid depths, more mirror-like at grazing angles.

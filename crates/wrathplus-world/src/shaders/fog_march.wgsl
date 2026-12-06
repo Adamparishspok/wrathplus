@@ -29,6 +29,15 @@ struct FogMarchParams {
     // x frame jitter 0..1, y share of the fog body that needs no sun (ambient), z max opacity,
     // w share of the new frame in the temporal blend (1 = no history)
     misc: vec4<f32>,
+    // Ground mist, a thin white layer lying at the base height: x density per yard at the base,
+    // y falloff per yard above it, z noise cells per yard, w how broken it is (0 a sheet, 1 patches)
+    mist: vec4<f32>,
+    // rgb colour of the mist and spray body, a unused
+    mist_color: vec4<f32>,
+    // x number of spray volumes, y their density per yard at the centre
+    spray_info: vec4<f32>,
+    // Spray volumes (waterfall feet): xyz centre, w radius (yd); half again as tall as wide
+    spray: array<vec4<f32>, 4>,
     // Last frame's clip_from_world, to find where a fog sample was on screen then.
     prev_clip_from_world: mat4x4<f32>,
 }
@@ -112,24 +121,46 @@ fn interleaved_noise(pixel: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
 }
 
-// Fog density per yard at a world point.
-fn density_at(world: vec3<f32>) -> f32 {
+// Fog density per yard at a world point: x the haze (fog-coloured), y the mist and spray (white).
+fn density_at(world: vec3<f32>) -> vec2<f32> {
     let height = world.y - params.shape.x;
-    if height > params.march.w {
-        return 0.0;
+    var haze = 0.0;
+    if height <= params.march.w {
+        let ceiling_fade = clamp((params.march.w - height) / max(params.march.w * 0.25, 1.0), 0.0, 1.0);
+        let layer = exp(-max(height, -8.0) * params.shape.y);
+        var shaped = 1.0;
+        if params.shape.w > 0.0 {
+            let p = world * params.drift.w + params.drift.xyz;
+            let coarse = textureSampleLevel(noise_tex, noise_sampler, p, 0.0).r;
+            let fine = textureSampleLevel(noise_tex, noise_sampler, p * 3.1 + vec3<f32>(0.37, 0.11, 0.73), 0.0).r;
+            let n = coarse * 0.7 + fine * 0.3;
+            // Banks: clear air between them, up to twice the even density inside.
+            shaped = mix(1.0, smoothstep(0.35, 0.75, n) * 2.0, params.shape.w);
+        }
+        haze = params.fog.a * layer * shaped * ceiling_fade;
     }
-    let ceiling_fade = clamp((params.march.w - height) / max(params.march.w * 0.25, 1.0), 0.0, 1.0);
-    let layer = exp(-max(height, -8.0) * params.shape.y);
-    var shaped = 1.0;
-    if params.shape.w > 0.0 {
-        let p = world * params.drift.w + params.drift.xyz;
-        let coarse = textureSampleLevel(noise_tex, noise_sampler, p, 0.0).r;
-        let fine = textureSampleLevel(noise_tex, noise_sampler, p * 3.1 + vec3<f32>(0.37, 0.11, 0.73), 0.0).r;
-        let n = coarse * 0.7 + fine * 0.3;
-        // Banks: clear air between them, up to twice the even density inside.
-        shaped = mix(1.0, smoothstep(0.35, 0.75, n) * 2.0, params.shape.w);
+    var white = 0.0;
+    // Ground mist: only the few yards over the base are worth a noise sample.
+    if params.mist.x > 0.0 && height * params.mist.y < 5.0 {
+        let p = vec3<f32>(world.x, world.y * 2.5, world.z) * params.mist.z + params.drift.xyz * 1.7;
+        let wide = textureSampleLevel(noise_tex, noise_sampler, p * 0.31 + vec3<f32>(0.5, 0.2, 0.1), 0.0).r;
+        let wisp = textureSampleLevel(noise_tex, noise_sampler, p, 0.0).r;
+        let n = wide * 0.65 + wisp * 0.35;
+        let patches = mix(1.0, smoothstep(0.38, 0.62, n) * 1.8, params.mist.w);
+        white += params.mist.x * exp(-max(height, 0.0) * params.mist.y) * patches;
     }
-    return params.fog.a * layer * shaped * ceiling_fade;
+    let sprays = i32(params.spray_info.x);
+    for (var i = 0; i < sprays; i++) {
+        let volume = params.spray[i];
+        let q = (world - volume.xyz) * vec3<f32>(1.0, 0.66, 1.0);
+        let d = length(q) / max(volume.w, 1.0);
+        if d < 1.0 {
+            let billow = textureSampleLevel(noise_tex, noise_sampler, world * 0.06 + vec3<f32>(0.0, -params.drift.x * 6.0, 0.0), 0.0).r;
+            let fall = 1.0 - d;
+            white += params.spray_info.y * fall * fall * (0.4 + 1.2 * billow);
+        }
+    }
+    return vec2<f32>(haze, white);
 }
 
 fn phase(cos_theta: f32, g: f32) -> f32 {
@@ -178,7 +209,8 @@ fn march(pixel: vec2<f32>, depth: f32) -> Marched {
         let dt = t1 - t0;
         let world = eye + ray * (t0 + dt * jitter);
         t0 = t1;
-        let sigma = density_at(world);
+        let parts = density_at(world);
+        let sigma = parts.x + parts.y;
         var visible = 1.0;
         if has_sun {
             visible = sun_visibility(sun_id, world, dot(world - eye, forward));
@@ -188,7 +220,7 @@ fn march(pixel: vec2<f32>, depth: f32) -> Marched {
             continue;
         }
         let through = exp(-sigma * dt);
-        let body = params.fog.rgb * params.misc.y;
+        let body = mix(params.fog.rgb, params.mist_color.rgb, parts.y / sigma) * params.misc.y;
         let sunlit = params.sun.rgb * visible * (1.0 - params.misc.y) * clamp(0.15 + params.sun.a * glow, 0.0, 1.0);
         acc.light += acc.left * (1.0 - through) * (body + sunlit);
         acc.left *= through;

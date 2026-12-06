@@ -74,8 +74,24 @@ pub struct FogMarch {
     pub ambient: f32,
     /// The most the fog may hide of the scene (0..1).
     pub max_opacity: f32,
+    /// Ground mist: a thin layer lying at `base_y`, in `mist_color` (whiter than the haze). Density
+    /// per yard at the base, 0 for none.
+    pub mist_density: f32,
+    /// The mist falls by e every `1 / mist_falloff` yd above the base (0.25 = a 4 yd layer).
+    pub mist_falloff: f32,
+    /// Noise cells per yard for the mist's patches, and how broken it is (0 a sheet, 1 patches).
+    pub mist_scale: f32,
+    pub mist_patches: f32,
+    pub mist_color: [f32; 3],
+    /// Spray volumes, as at a waterfall's foot: centre (world) and radius in yards; at most 4.
+    pub spray: [Vec4; MAX_SPRAY],
+    pub spray_count: u32,
+    /// Spray density per yard at a volume's centre.
+    pub spray_density: f32,
     pub debug: FogMarchDebug,
 }
+
+pub const MAX_SPRAY: usize = 4;
 
 /// A debug view in place of the frame, to prove the pass's inputs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -108,6 +124,14 @@ impl Default for FogMarch {
             forward: 0.6,
             ambient: 0.5,
             max_opacity: 0.85,
+            mist_density: 0.0,
+            mist_falloff: 0.25,
+            mist_scale: 1.0 / 45.0,
+            mist_patches: 0.7,
+            mist_color: [0.85, 0.88, 0.9],
+            spray: [Vec4::ZERO; MAX_SPRAY],
+            spray_count: 0,
+            spray_density: 0.0,
             debug: FogMarchDebug::Off,
         }
     }
@@ -131,14 +155,24 @@ impl FogMarch {
             self.steps.clamp(4, 64) as f32, debug, self.forward.clamp(0.0, 0.95), self.ceiling.max(1.0),
             jitter, self.ambient.clamp(0.0, 1.0), self.max_opacity.clamp(0.0, 1.0), blend,
         ];
+        let [mr, mg, mb] = self.mist_color;
+        let mist = [
+            self.mist_density.max(0.0), self.mist_falloff.max(0.01), self.mist_scale, self.mist_patches.clamp(0.0, 1.0),
+            mr, mg, mb, 0.0,
+            self.spray_count.min(MAX_SPRAY as u32) as f32, self.spray_density.max(0.0), 0.0, 0.0,
+        ];
         let mut out = [0.0; UNIFORM_FLOATS];
         out[..24].copy_from_slice(&head);
-        out[24..].copy_from_slice(&prev_clip_from_world.to_cols_array());
+        out[24..36].copy_from_slice(&mist);
+        for (i, volume) in self.spray.iter().enumerate() {
+            out[36 + i * 4..40 + i * 4].copy_from_slice(&volume.to_array());
+        }
+        out[52..].copy_from_slice(&prev_clip_from_world.to_cols_array());
         out
     }
 }
 
-const UNIFORM_FLOATS: usize = 24 + 16;
+const UNIFORM_FLOATS: usize = 24 + 12 + 4 * MAX_SPRAY + 16;
 const UNIFORM_BYTES: u64 = UNIFORM_FLOATS as u64 * 4;
 /// The new frame's share of the temporal blend: about eight frames of memory.
 const TEMPORAL_BLEND: f32 = 0.12;
