@@ -68,6 +68,8 @@ pub struct FogMarch {
     pub drift: Vec3,
     /// Samples per ray.
     pub steps: u32,
+    /// The march target is 1 / `scale` of the view's size each way: 2 half, 4 quarter (1..=4).
+    pub scale: u32,
     /// How strongly the fog scatters forward (0 even, toward 1 a tight glow round the sun).
     pub forward: f32,
     /// Share of the body colour that shows without sun (0 the fog is black in shadow, 1 no shafts).
@@ -88,10 +90,16 @@ pub struct FogMarch {
     pub spray_count: u32,
     /// Spray density per yard at a volume's centre.
     pub spray_density: f32,
+    /// Lamps that glow in the fog: xyz world position, w strength (0 off); at most 16, nearest first.
+    pub lamps: [Vec4; MAX_LAMPS],
+    pub lamp_count: u32,
+    /// The colour of that glow.
+    pub lamp_color: [f32; 3],
     pub debug: FogMarchDebug,
 }
 
 pub const MAX_SPRAY: usize = 4;
+pub const MAX_LAMPS: usize = 16;
 
 /// A debug view in place of the frame, to prove the pass's inputs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -121,6 +129,7 @@ impl Default for FogMarch {
             noise_scale: 1.0 / 60.0,
             drift: Vec3::ZERO,
             steps: 24,
+            scale: 2,
             forward: 0.6,
             ambient: 0.5,
             max_opacity: 0.85,
@@ -132,6 +141,9 @@ impl Default for FogMarch {
             spray: [Vec4::ZERO; MAX_SPRAY],
             spray_count: 0,
             spray_density: 0.0,
+            lamps: [Vec4::ZERO; MAX_LAMPS],
+            lamp_count: 0,
+            lamp_color: [1.0, 0.72, 0.38],
             debug: FogMarchDebug::Off,
         }
     }
@@ -159,7 +171,7 @@ impl FogMarch {
         let mist = [
             self.mist_density.max(0.0), self.mist_falloff.max(0.01), self.mist_scale, self.mist_patches.clamp(0.0, 1.0),
             mr, mg, mb, 0.0,
-            self.spray_count.min(MAX_SPRAY as u32) as f32, self.spray_density.max(0.0), 0.0, 0.0,
+            self.spray_count.min(MAX_SPRAY as u32) as f32, self.spray_density.max(0.0), self.scale.clamp(1, 4) as f32, 0.0,
         ];
         let mut out = [0.0; UNIFORM_FLOATS];
         out[..24].copy_from_slice(&head);
@@ -167,12 +179,17 @@ impl FogMarch {
         for (i, volume) in self.spray.iter().enumerate() {
             out[36 + i * 4..40 + i * 4].copy_from_slice(&volume.to_array());
         }
-        out[52..].copy_from_slice(&prev_clip_from_world.to_cols_array());
+        out[52..68].copy_from_slice(&prev_clip_from_world.to_cols_array());
+        let [lr, lg, lb] = self.lamp_color;
+        out[68..72].copy_from_slice(&[lr, lg, lb, self.lamp_count.min(MAX_LAMPS as u32) as f32]);
+        for (i, lamp) in self.lamps.iter().enumerate() {
+            out[72 + i * 4..76 + i * 4].copy_from_slice(&lamp.to_array());
+        }
         out
     }
 }
 
-const UNIFORM_FLOATS: usize = 24 + 12 + 4 * MAX_SPRAY + 16;
+const UNIFORM_FLOATS: usize = 24 + 12 + 4 * MAX_SPRAY + 16 + 4 + 4 * MAX_LAMPS;
 const UNIFORM_BYTES: u64 = UNIFORM_FLOATS as u64 * 4;
 /// The new frame's share of the temporal blend: about eight frames of memory.
 const TEMPORAL_BLEND: f32 = 0.12;
@@ -453,8 +470,8 @@ fn prepare_views(
     for (entity, target, view, fog, msaa, existing) in &mut views {
         let full = target.main_texture().size();
         let size = Extent3d {
-            width: full.width.div_ceil(2).max(1),
-            height: full.height.div_ceil(2).max(1),
+            width: full.width.div_ceil(fog.scale.clamp(1, 4)).max(1),
+            height: full.height.div_ceil(fog.scale.clamp(1, 4)).max(1),
             depth_or_array_layers: 1,
         };
         let descriptor = |label| TextureDescriptor {

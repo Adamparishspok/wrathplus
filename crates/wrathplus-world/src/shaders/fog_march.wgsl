@@ -1,5 +1,5 @@
 // Marched fog with sun shafts (`fog_march.rs`). Two entries:
-//   fs_march      half resolution: steps along the view ray to the scene depth, adds up the fog's
+//   fs_march      half or quarter resolution (`spray_info.z`): steps along the view ray to the scene depth, adds up the fog's
 //                 density (height falloff x drifting 3D noise) and the light it sends to the camera;
 //                 each step asks the sun's cascaded shadow map whether the sun reaches it, which is
 //                 what makes the shafts. Output rgb = light added, a = how much of the scene is left.
@@ -34,12 +34,16 @@ struct FogMarchParams {
     mist: vec4<f32>,
     // rgb colour of the mist and spray body, a unused
     mist_color: vec4<f32>,
-    // x number of spray volumes, y their density per yard at the centre
+    // x number of spray volumes, y their density per yard at the centre, z the march target's divisor (2 or 4)
     spray_info: vec4<f32>,
     // Spray volumes (waterfall feet): xyz centre, w radius (yd); half again as tall as wide
     spray: array<vec4<f32>, 4>,
     // Last frame's clip_from_world, to find where a fog sample was on screen then.
     prev_clip_from_world: mat4x4<f32>,
+    // rgb colour of the lamp glow, a number of lamps
+    lamp_color: vec4<f32>,
+    // Lamps: xyz world position, w strength
+    lamps: array<vec4<f32>, 16>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -121,46 +125,124 @@ fn interleaved_noise(pixel: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
 }
 
-// Fog density per yard at a world point: x the haze (fog-coloured), y the mist and spray (white).
-fn density_at(world: vec3<f32>) -> vec2<f32> {
+// The march target's divisor: one of its texels stands on every `scale`-th scene pixel.
+fn target_scale() -> f32 {
+    return max(params.spray_info.z, 1.0);
+}
+
+// Haze density per yard at a world point (the marched part of the fog).
+fn density_at(world: vec3<f32>) -> f32 {
     let height = world.y - params.shape.x;
-    var haze = 0.0;
-    if height <= params.march.w {
-        let ceiling_fade = clamp((params.march.w - height) / max(params.march.w * 0.25, 1.0), 0.0, 1.0);
-        let layer = exp(-max(height, -8.0) * params.shape.y);
-        var shaped = 1.0;
-        if params.shape.w > 0.0 {
-            let p = world * params.drift.w + params.drift.xyz;
-            let coarse = textureSampleLevel(noise_tex, noise_sampler, p, 0.0).r;
-            let fine = textureSampleLevel(noise_tex, noise_sampler, p * 3.1 + vec3<f32>(0.37, 0.11, 0.73), 0.0).r;
-            let n = coarse * 0.7 + fine * 0.3;
-            // Banks: clear air between them, up to twice the even density inside.
-            shaped = mix(1.0, smoothstep(0.35, 0.75, n) * 2.0, params.shape.w);
-        }
-        haze = params.fog.a * layer * shaped * ceiling_fade;
+    if height > params.march.w {
+        return 0.0;
     }
-    var white = 0.0;
-    // Ground mist: only the few yards over the base are worth a noise sample.
-    if params.mist.x > 0.0 && height * params.mist.y < 5.0 {
-        let p = vec3<f32>(world.x, world.y * 2.5, world.z) * params.mist.z + params.drift.xyz * 1.7;
-        let wide = textureSampleLevel(noise_tex, noise_sampler, p * 0.31 + vec3<f32>(0.5, 0.2, 0.1), 0.0).r;
-        let wisp = textureSampleLevel(noise_tex, noise_sampler, p, 0.0).r;
-        let n = wide * 0.65 + wisp * 0.35;
-        let patches = mix(1.0, smoothstep(0.38, 0.62, n) * 1.8, params.mist.w);
-        white += params.mist.x * exp(-max(height, 0.0) * params.mist.y) * patches;
+    let ceiling_fade = clamp((params.march.w - height) / max(params.march.w * 0.25, 1.0), 0.0, 1.0);
+    let layer = exp(-max(height, -8.0) * params.shape.y);
+    var shaped = 1.0;
+    if params.shape.w > 0.0 {
+        let p = world * params.drift.w + params.drift.xyz;
+        let n = textureSampleLevel(noise_tex, noise_sampler, p, 0.0).r;
+        // Banks: clear air between them, up to twice the even density inside.
+        shaped = mix(1.0, smoothstep(0.35, 0.75, n) * 2.0, params.shape.w);
     }
+    return params.fog.a * layer * shaped * ceiling_fade;
+}
+
+// Ground mist along a ray, in closed form: the layer's density is `mist.x * exp(-mist.y * height)`,
+// which integrates along a straight ray without stepping. Two noise taps break it into patches.
+// Returns the optical depth (x) and a point in the layer to ask the sun about (yzw).
+fn mist_along(eye: vec3<f32>, ray: vec3<f32>, reach: f32) -> vec4<f32> {
+    let k = params.mist.y;
+    let h0 = max(eye.y - params.shape.x, 0.0);
+    var length_in = reach;
+    // A ray going down stops counting at the base height (the lake surface).
+    if ray.y < -1e-4 {
+        length_in = min(reach, h0 / -ray.y);
+    }
+    let slope = k * ray.y;
+    var column = length_in;
+    if abs(slope * length_in) > 1e-3 {
+        column = (1.0 - exp(-slope * length_in)) / slope;
+    }
+    let even = params.mist.x * exp(-k * h0) * column;
+    if even < 1e-3 {
+        return vec4<f32>(0.0, eye);
+    }
+    // Where most of that mist lies: where the ray is within a layer depth of the base, or its far end.
+    var t_mid = length_in * 0.7;
+    if ray.y > 1e-4 {
+        t_mid = min(length_in, 1.0 / slope) * 0.5;
+    }
+    let point = eye + ray * t_mid;
+    let ground = vec3<f32>(point.x, params.shape.x * 2.5, point.z) * params.mist.z + params.drift.xyz * 1.7;
+    let wide = textureSampleLevel(noise_tex, noise_sampler, ground * 0.31 + vec3<f32>(0.5, 0.2, 0.1), 0.0).r;
+    let wisp = textureSampleLevel(noise_tex, noise_sampler, ground, 0.0).r;
+    let n = wide * 0.65 + wisp * 0.35;
+    let patches = mix(1.0, smoothstep(0.38, 0.62, n) * 1.8, params.mist.w);
+    return vec4<f32>(even * patches, point);
+}
+
+// Spray volumes along a ray: each is an ellipsoid (half again as tall as wide), cut by the ray and
+// sampled at three points inside the cut. Returns the optical depth.
+fn spray_along(eye: vec3<f32>, ray: vec3<f32>, reach: f32) -> f32 {
+    let squash = vec3<f32>(1.0, 0.66, 1.0);
+    var depth = 0.0;
     let sprays = i32(params.spray_info.x);
     for (var i = 0; i < sprays; i++) {
         let volume = params.spray[i];
-        let q = (world - volume.xyz) * vec3<f32>(1.0, 0.66, 1.0);
-        let d = length(q) / max(volume.w, 1.0);
-        if d < 1.0 {
-            let billow = textureSampleLevel(noise_tex, noise_sampler, world * 0.06 + vec3<f32>(0.0, -params.drift.x * 6.0, 0.0), 0.0).r;
-            let fall = 1.0 - d;
-            white += params.spray_info.y * fall * fall * (0.4 + 1.2 * billow);
+        let radius = max(volume.w, 1.0);
+        let o = (eye - volume.xyz) * squash;
+        let d = ray * squash;
+        let a = dot(d, d);
+        let half_b = dot(o, d);
+        let c = dot(o, o) - radius * radius;
+        let disc = half_b * half_b - a * c;
+        if disc <= 0.0 {
+            continue;
         }
+        let root = sqrt(disc);
+        let t_in = max((-half_b - root) / a, 0.0);
+        let t_out = min((-half_b + root) / a, reach);
+        if t_out <= t_in {
+            continue;
+        }
+        let span = t_out - t_in;
+        let middle = eye + ray * (t_in + span * 0.5);
+        let billow = textureSampleLevel(noise_tex, noise_sampler, middle * 0.06 + vec3<f32>(0.0, -params.drift.x * 6.0, 0.0), 0.0).r;
+        var sum = 0.0;
+        for (var j = 0; j < 3; j++) {
+            let q = (eye + ray * (t_in + span * (f32(j) + 0.5) / 3.0) - volume.xyz) * squash;
+            let fall = max(1.0 - length(q) / radius, 0.0);
+            sum += fall * fall;
+        }
+        depth += params.spray_info.y * (sum / 3.0) * span * (0.4 + 1.2 * billow);
     }
-    return vec2<f32>(haze, white);
+    return depth;
+}
+
+// Lamp glow in the fog along a ray, in closed form: a point light's 1/d^2 falloff integrates along a
+// straight ray to an arctangent, so each lamp costs a few operations and no steps. The fog's density is
+// taken at the lamp (haze plus ground mist). No shadowing: the ray stops at the scene, which hides
+// lamps behind walls.
+fn lamp_glow(eye: vec3<f32>, ray: vec3<f32>, reach: f32) -> vec3<f32> {
+    var sum = 0.0;
+    let lamps = i32(params.lamp_color.a);
+    for (var i = 0; i < lamps; i++) {
+        let lamp = params.lamps[i];
+        if lamp.w <= 0.0 {
+            continue;
+        }
+        let v = lamp.xyz - eye;
+        let along = dot(v, ray);
+        // Not closer than 0.7 yd: a lamp's own pixel does not burn out, and a quarter-size target holds it.
+        let miss = sqrt(max(dot(v, v) - along * along, 0.49));
+        let column = (atan((reach - along) / miss) - atan(-along / miss)) / miss;
+        let height = lamp.y - params.shape.x;
+        let air = params.fog.a * exp(-max(height, -8.0) * params.shape.y)
+            + params.mist.x * exp(-params.mist.y * max(height, 0.0));
+        sum += lamp.w * air * column;
+    }
+    return params.lamp_color.rgb * min(sum, 0.6);
 }
 
 fn phase(cos_theta: f32, g: f32) -> f32 {
@@ -183,6 +265,21 @@ fn march(pixel: vec2<f32>, depth: f32) -> Marched {
     let reach = length(ray);
     ray /= max(reach, 1e-4);
     let range = select(min(reach, params.shape.z), params.shape.z, depth <= 0.0);
+    // The haze lies in a slab (8 yd under the base to the ceiling): spend the steps only on the part
+    // of the ray inside it.
+    var t_first = 0.0;
+    var t_last = range;
+    let low = params.shape.x - 8.0;
+    let high = params.shape.x + params.march.w;
+    if abs(ray.y) > 1e-4 {
+        let ta = (low - eye.y) / ray.y;
+        let tb = (high - eye.y) / ray.y;
+        t_first = max(t_first, min(ta, tb));
+        t_last = min(t_last, max(ta, tb));
+    } else if eye.y < low || eye.y > high {
+        t_last = 0.0;
+    }
+    let span = max(t_last - t_first, 0.0);
     let forward = normalize((view.world_from_clip * vec4<f32>(0.0, 0.0, 1.0, 1.0)).xyz
         / (view.world_from_clip * vec4<f32>(0.0, 0.0, 1.0, 1.0)).w - eye);
 
@@ -201,29 +298,58 @@ fn march(pixel: vec2<f32>, depth: f32) -> Marched {
     acc.light = vec3<f32>(0.0);
     acc.left = 1.0;
     acc.lit = 0.0;
+    let debug_sun = i32(params.march.y) == 2;
+    let lit_gain = (1.0 - params.misc.y) * clamp(0.15 + params.sun.a * glow, 0.0, 1.0);
     var t0 = 0.0;
     for (var i = 0; i < steps; i++) {
+        if span <= 0.0 || (acc.left < 0.03 && !debug_sun) {
+            break;
+        }
         // Steps grow with distance: most samples lie near the camera, where shafts are sharpest.
         let f1 = f32(i + 1) / f32(steps);
-        let t1 = range * f1 * f1;
+        let t1 = span * f1 * f1;
         let dt = t1 - t0;
-        let world = eye + ray * (t0 + dt * jitter);
+        let world = eye + ray * (t_first + t0 + dt * jitter);
         t0 = t1;
-        let parts = density_at(world);
-        let sigma = parts.x + parts.y;
+        let sigma = density_at(world);
+        // The shadow map is only asked where there is fog to light (or for the debug view).
+        if sigma * dt < 1e-4 && !debug_sun {
+            continue;
+        }
         var visible = 1.0;
         if has_sun {
             visible = sun_visibility(sun_id, world, dot(world - eye, forward));
         }
         acc.lit += visible / f32(steps);
-        if sigma <= 0.0 {
-            continue;
-        }
         let through = exp(-sigma * dt);
-        let body = mix(params.fog.rgb, params.mist_color.rgb, parts.y / sigma) * params.misc.y;
-        let sunlit = params.sun.rgb * visible * (1.0 - params.misc.y) * clamp(0.15 + params.sun.a * glow, 0.0, 1.0);
-        acc.light += acc.left * (1.0 - through) * (body + sunlit);
+        acc.light += acc.left * (1.0 - through) * (params.fog.rgb * params.misc.y + params.sun.rgb * visible * lit_gain);
         acc.left *= through;
+    }
+    // Ground mist and spray, white: no stepping, one closed-form column each, laid behind the haze
+    // (they lie low and far, the haze is everywhere).
+    var white = spray_along(eye, ray, range);
+    var ask = eye + ray * min(range, 60.0);
+    if params.mist.x > 0.0 {
+        let mist = mist_along(eye, ray, range);
+        white += mist.x;
+        if mist.x > 0.0 {
+            ask = mist.yzw;
+        }
+    }
+    if white > 1e-3 && acc.left > 0.03 {
+        var visible = 1.0;
+        if has_sun {
+            visible = sun_visibility(sun_id, ask, dot(ask - eye, forward));
+        }
+        let through = exp(-white);
+        // White vapour shows more of its own colour in shade than the haze does: it is lit by the
+        // whole sky, and at 0.3 it read as a dark veil at the falls.
+        let own = max(params.misc.y, 0.65);
+        acc.light += acc.left * (1.0 - through) * (params.mist_color.rgb * own + params.sun.rgb * visible * lit_gain * (1.0 - own) / max(1.0 - params.misc.y, 1e-3));
+        acc.left *= through;
+    }
+    if params.lamp_color.a > 0.0 {
+        acc.light += lamp_glow(eye, ray, range);
     }
     // The fog never hides the scene completely.
     let floor_left = 1.0 - params.misc.z;
@@ -238,8 +364,8 @@ fn march(pixel: vec2<f32>, depth: f32) -> Marched {
 #ifdef MARCH
 @fragment
 fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    // This target is half the scene's size: its pixel (x, y) stands on scene pixel (2x, 2y).
-    let pixel = floor(in.position.xy) * 2.0;
+    // This target is 1/scale of the scene's size: its pixel (x, y) stands on scene pixel (x, y) * scale.
+    let pixel = floor(in.position.xy) * target_scale();
     let depth = load_depth(vec2<i32>(pixel));
     let m = march(pixel + vec2<f32>(0.5), depth);
     let debug = i32(params.march.y);
@@ -261,10 +387,11 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let reach = length(world_at(vec2<f32>(pixel) + vec2<f32>(0.5), max(depth, 1e-7)) - view.world_position);
         return vec4<f32>(vec3<f32>(select(clamp(reach / 500.0, 0.0, 1.0), 1.0, depth <= 0.0)), 0.0);
     }
-    // The four half-resolution texels around this pixel, each weighed by how close its own
+    // The four low-resolution texels around this pixel, each weighed by how close its own
     // scene depth is to this pixel's, so fog does not bleed across a silhouette.
     let half_size = vec2<i32>(textureDimensions(fog_tex));
-    let at = (vec2<f32>(pixel) - vec2<f32>(0.5)) * 0.5;
+    let scale = i32(target_scale());
+    let at = vec2<f32>(pixel) / target_scale();
     let base = vec2<i32>(floor(at));
     let frac = at - floor(at);
     var sum = vec4<f32>(0.0);
@@ -272,7 +399,7 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     for (var j = 0; j < 2; j++) {
         for (var i = 0; i < 2; i++) {
             let tap = clamp(base + vec2<i32>(i, j), vec2<i32>(0), half_size - vec2<i32>(1));
-            let tap_depth = load_depth(tap * 2);
+            let tap_depth = load_depth(tap * scale);
             let bilinear = mix(1.0 - frac.x, frac.x, f32(i)) * mix(1.0 - frac.y, frac.y, f32(j));
             // Reverse-z depth is near/distance: compare as a ratio.
             let ratio = min(depth, tap_depth) / max(max(depth, tap_depth), 1e-7);
@@ -304,8 +431,9 @@ fn fs_resolve(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     // Where was this fog last frame? Fog has no one depth: take a point on the ray at the scene,
     // or 80 yd out where the scene is farther, which is where most of the visible fog lies.
-    let pixel = vec2<f32>(at * 2) + vec2<f32>(0.5);
-    let depth = load_depth(at * 2);
+    let scale = i32(target_scale());
+    let pixel = vec2<f32>(at * scale) + vec2<f32>(0.5);
+    let depth = load_depth(at * scale);
     let eye = view.world_position;
     var ray = world_at(pixel, max(depth, 1e-7)) - eye;
     let reach = length(ray);

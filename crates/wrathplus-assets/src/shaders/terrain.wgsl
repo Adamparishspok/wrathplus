@@ -144,7 +144,10 @@ fn point_light_sum(P: vec3<f32>, N: vec3<f32>, anchor: vec3<f32>) -> vec3<f32> {
         n = min(n + 1u, 4u);
     }
     var sum = vec3<f32>(0.0);
-    for (var s = n - min(n, 3u); s < n; s = s + 1u) {
+    // All four gathered lights are summed. The reference seats only three and drops the NEAREST of four,
+    // which left a lit fire's own ground dark wherever three other lamps stood within reach of its chunk
+    // centre (map 451, 266.5 220.2: docs/proof-1206/night-road-slope-light-1).
+    for (var s = 0u; s < n; s = s + 1u) {
         let pos_range = wow_light.points[2u * sel[s]];
         let to_light = pos_range.xyz - P;
         let d = length(to_light);
