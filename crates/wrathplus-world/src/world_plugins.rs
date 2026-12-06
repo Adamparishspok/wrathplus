@@ -116,6 +116,8 @@ impl PluginGroup for WorldPlugins {
             // Water foam decals (`CWater0Ripple`): wake, ring and step-in splash.
             .add(crate::water_fx::WaterFxPlugin)
             .add(crate::ffx_glow::FfxGlowPlugin)
+            // Marched fog with sun shafts, between the world and the glow; off without `FogMarch`.
+            .add(crate::fog_march::FogMarchPlugin)
             .add(crate::ribbons::RibbonPlugin)
             .add(crate::light_anim::LightAnimPlugin)
             // Stuck-modifier reconciliation: macOS system shortcuts (⇧⌘5) swallow modifier

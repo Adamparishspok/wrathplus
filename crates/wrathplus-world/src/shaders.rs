@@ -16,6 +16,7 @@ pub(crate) fn plugin(app: &mut App) {
     bevy::asset::embedded_asset!(app, "shaders/celestial.wgsl");
     bevy::asset::embedded_asset!(app, "shaders/ffx_glow.wgsl");
     bevy::asset::embedded_asset!(app, "shaders/ffx_plus.wgsl");
+    bevy::asset::embedded_asset!(app, "shaders/fog_march.wgsl");
     bevy::asset::embedded_asset!(app, "shaders/wow_effect.wgsl");
     bevy::asset::embedded_asset!(app, "shaders/static_gx.wgsl");
 }
@@ -54,7 +55,7 @@ pub(crate) mod tests {
             );
         }
         // One per `embedded_asset!` line in `plugin`.
-        assert_eq!(found, 9, "the engine's shader set changed size");
+        assert_eq!(found, 10, "the engine's shader set changed size");
     }
 
     /// Use the same composer/import resolution as the renderer, but never create a GPU module.
