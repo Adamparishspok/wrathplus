@@ -341,8 +341,10 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let gdist = distance(view.world_position.xyz, world_pos);
     let roll = open_k * (1.0 - 0.7 * smoothstep(60.0, 420.0, gdist));
     let swell = swell_slope(world_pos.xz, t) * roll;
-    let s_big = (m1.xy - 0.5) * 0.9 + swell;
-    let s_fine = (m2.xy - 0.5) * 1.1;
+    // A lake is calmer than the sea: less chop, so the shore mirror stays clean (WoW Forever refs).
+    let lake_calm = select(vec2<f32>(0.7, 0.6), vec2<f32>(1.0), w.kind.y > 0.5);
+    let s_big = (m1.xy - 0.5) * 0.9 * lake_calm.x + swell;
+    let s_fine = (m2.xy - 0.5) * 1.1 * lake_calm.y;
     // Rain: rings on the surface, driven by `anim.x` (the weather state's rain density).
     var rain_ring = 0.0;
     var rain_slope = vec2<f32>(0.0);
@@ -470,9 +472,10 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
             continue;
         }
         let dl = to_l / dist;
-        // Only a light the camera looks toward and that is inside the frame: the matching below also
-        // fires for a view ray pointing straight away from the mirrored light.
-        if (dot(e, dl) < 0.5) {
+        // Only a view ray within ~10 degrees of the mirrored light: the streak below is under 2 degrees
+        // tall and under 1 wide, so every other pixel adds nothing (this test spares them the
+        // projection and the two exponentials: the loop was most of the water's frame cost).
+        if (dot(e, dl) < 0.985) {
             continue;
         }
         let lc = position_world_to_clip(pr.xyz);
@@ -484,8 +487,11 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
         let q = e - dl;
         // Short soft streak: about 3 yd long either side of the mirrored light, fading with distance.
         let gd0 = max(distance(cam.xz, world_pos.xz), 1.0); // `gd` is defined further down: using it here broke the whole liquid shader (no water at all)
-        let sy = clamp(3.0 * cam_h / (gd0 * gd0), 0.004, 0.03);
-        let sx = clamp(1.2 / dist, 0.004, 0.03);
+        // A lamp on rippled water mirrors as a narrow upright streak. The old width (1.2 yd at any
+        // distance, against a height that shrinks with gd squared) made it wider than tall from
+        // about 35 yd out: the big yellow blobs. Now ~0.35 yd wide and never less than 2.5x as tall.
+        let sx = clamp(0.35 / dist, 0.0015, 0.012);
+        let sy = max(clamp(3.0 * cam_h / (gd0 * gd0), 0.004, 0.03), 2.5 * sx);
         let ax = dot(q, right) + slope.x * 0.012;
         let ay = q.y + slope.y * 0.01;
         let streak = exp(-0.5 * ax * ax / (sx * sx)) * exp(-0.5 * ay * ay / (sy * sy)) * (1.0 - smoothstep(60.0, 170.0, dist));

@@ -3,7 +3,10 @@
 //                 density (height falloff x drifting 3D noise) and the light it sends to the camera;
 //                 each step asks the sun's cascaded shadow map whether the sun reaches it, which is
 //                 what makes the shafts. Output rgb = light added, a = how much of the scene is left.
-//   fs_composite  full resolution: depth-aware 4-tap upsample of that target, blended over the
+//   fs_resolve    half resolution: blends the new march into last frame's result, found by
+//                 re-projecting a point on the ray with last frame's camera and clamped to the new
+//                 frame's 3x3 neighbourhood, so the per-frame jitter averages out without trails.
+//   fs_composite  full resolution: depth-aware 4-tap upsample of the resolved target, blended over the
 //                 frame as `scene * a + rgb` by the pipeline's blend state (One, SrcAlpha).
 // Colours are raw gamma values, like every Classic world shader's output.
 
@@ -23,8 +26,11 @@ struct FogMarchParams {
     // x step count, y debug view (0 none, 1 depth, 2 sun visibility, 3 fog only), z forward-scatter g,
     // w ceiling above the base (yd): no fog over it
     march: vec4<f32>,
-    // x frame jitter 0..1, y share of the fog body that needs no sun (ambient), z max opacity, w unused
+    // x frame jitter 0..1, y share of the fog body that needs no sun (ambient), z max opacity,
+    // w share of the new frame in the temporal blend (1 = no history)
     misc: vec4<f32>,
+    // Last frame's clip_from_world, to find where a fog sample was on screen then.
+    prev_clip_from_world: mat4x4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -41,6 +47,11 @@ struct FogMarchParams {
 @group(0) @binding(7) var noise_sampler: sampler;
 #ifdef COMPOSITE
 @group(0) @binding(8) var fog_tex: texture_2d<f32>;
+#endif
+#ifdef RESOLVE
+@group(0) @binding(8) var raw_tex: texture_2d<f32>;
+@group(0) @binding(9) var history_tex: texture_2d<f32>;
+@group(0) @binding(10) var history_sampler: sampler;
 #endif
 
 fn load_depth(pixel: vec2<i32>) -> f32 {
@@ -178,7 +189,7 @@ fn march(pixel: vec2<f32>, depth: f32) -> Marched {
         }
         let through = exp(-sigma * dt);
         let body = params.fog.rgb * params.misc.y;
-        let sunlit = params.sun.rgb * visible * (1.0 - params.misc.y) * clamp(0.3 + params.sun.a * glow, 0.0, 1.0);
+        let sunlit = params.sun.rgb * visible * (1.0 - params.misc.y) * clamp(0.15 + params.sun.a * glow, 0.0, 1.0);
         acc.light += acc.left * (1.0 - through) * (body + sunlit);
         acc.left *= through;
     }
@@ -192,7 +203,7 @@ fn march(pixel: vec2<f32>, depth: f32) -> Marched {
     return acc;
 }
 
-#ifndef COMPOSITE
+#ifdef MARCH
 @fragment
 fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // This target is half the scene's size: its pixel (x, y) stands on scene pixel (2x, 2y).
@@ -247,5 +258,45 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(fog.rgb + vec3<f32>(0.5) * fog.a, 0.0);
     }
     return fog;
+}
+#endif
+
+#ifdef RESOLVE
+@fragment
+fn fs_resolve(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(floor(in.position.xy));
+    let size = vec2<i32>(textureDimensions(raw_tex));
+    let raw = textureLoad(raw_tex, at, 0);
+    if params.misc.w >= 1.0 {
+        return raw;
+    }
+    // Where was this fog last frame? Fog has no one depth: take a point on the ray at the scene,
+    // or 80 yd out where the scene is farther, which is where most of the visible fog lies.
+    let pixel = vec2<f32>(at * 2) + vec2<f32>(0.5);
+    let depth = load_depth(at * 2);
+    let eye = view.world_position;
+    var ray = world_at(pixel, max(depth, 1e-7)) - eye;
+    let reach = length(ray);
+    ray /= max(reach, 1e-4);
+    let point = eye + ray * select(min(reach, 80.0), 80.0, depth <= 0.0);
+    let before = params.prev_clip_from_world * vec4<f32>(point, 1.0);
+    if before.w <= 0.0 {
+        return raw;
+    }
+    let uv = before.xy / before.w * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
+        return raw;
+    }
+    var lo = raw;
+    var hi = raw;
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let near = textureLoad(raw_tex, clamp(at + vec2<i32>(i, j), vec2<i32>(0), size - vec2<i32>(1)), 0);
+            lo = min(lo, near);
+            hi = max(hi, near);
+        }
+    }
+    let history = clamp(textureSampleLevel(history_tex, history_sampler, uv, 0.0), lo, hi);
+    return mix(history, raw, params.misc.w);
 }
 #endif

@@ -1,4 +1,4 @@
-//! Marched fog with sun shafts: a real fog volume for the Classic frame, drawn as two full-screen
+//! Marched fog with sun shafts: a real fog volume for the Classic frame, drawn as three full-screen
 //! passes between the world and the FFXGlow combine ([`crate::ffx_glow`]).
 //!
 //! 1. March, at half resolution: for each pixel, step along the view ray to the scene depth and
@@ -6,7 +6,10 @@
 //!    and the light it sends to the camera. Each step samples the sun's cascaded shadow map (the
 //!    Plus shadow sun, a Bevy `DirectionalLight`), so trees, cliffs and buildings cut shafts into
 //!    the lit fog, also from a sun outside the picture.
-//! 2. Composite, at full resolution: a depth-aware upsample blended over the frame as
+//! 2. Resolve, at half resolution: blend the new march into last frame's result (re-projected with
+//!    last frame's camera, clamped to the new neighbourhood), so the per-frame step jitter
+//!    averages out instead of showing as grain.
+//! 3. Composite, at full resolution: a depth-aware upsample blended over the frame as
 //!    `scene * left + light`.
 //!
 //! Off unless the world camera carries [`FogMarch`]; the app decides where (`mmo-bevy-lab` turns
@@ -35,7 +38,7 @@ use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::texture::{CachedTexture, TextureCache};
 use bevy::render::view::{
-    Msaa, ViewDepthTexture, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms,
+    ExtractedView, Msaa, ViewDepthTexture, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms,
 };
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::ShaderDefVal;
@@ -111,7 +114,7 @@ impl Default for FogMarch {
 }
 
 impl FogMarch {
-    fn uniform(&self) -> [f32; 24] {
+    fn uniform(&self, jitter: f32, blend: f32, prev_clip_from_world: Mat4) -> [f32; UNIFORM_FLOATS] {
         let debug = match self.debug {
             FogMarchDebug::Off => 0.0,
             FogMarchDebug::Depth => 1.0,
@@ -120,18 +123,25 @@ impl FogMarch {
         };
         let [r, g, b] = self.color;
         let [sr, sg, sb] = self.sun_color;
-        [
+        let head = [
             r, g, b, self.density.max(0.0),
             sr, sg, sb, self.shafts.max(0.0),
             self.base_y, self.falloff.max(0.0), self.range.max(1.0), self.banks.clamp(0.0, 1.0),
             self.drift.x, self.drift.y, self.drift.z, self.noise_scale,
             self.steps.clamp(4, 64) as f32, debug, self.forward.clamp(0.0, 0.95), self.ceiling.max(1.0),
-            0.0, self.ambient.clamp(0.0, 1.0), self.max_opacity.clamp(0.0, 1.0), 0.0,
-        ]
+            jitter, self.ambient.clamp(0.0, 1.0), self.max_opacity.clamp(0.0, 1.0), blend,
+        ];
+        let mut out = [0.0; UNIFORM_FLOATS];
+        out[..24].copy_from_slice(&head);
+        out[24..].copy_from_slice(&prev_clip_from_world.to_cols_array());
+        out
     }
 }
 
-const UNIFORM_BYTES: u64 = 24 * 4;
+const UNIFORM_FLOATS: usize = 24 + 16;
+const UNIFORM_BYTES: u64 = UNIFORM_FLOATS as u64 * 4;
+/// The new frame's share of the temporal blend: about eight frames of memory.
+const TEMPORAL_BLEND: f32 = 0.12;
 const NOISE_EDGE: u32 = 32;
 
 /// A tiling 32³ value noise, smooth enough to be read at any scale through a repeating linear
@@ -179,14 +189,22 @@ struct FogMarchPipelines {
     fullscreen: FullscreenShader,
     noise_view: TextureView,
     noise_sampler: Sampler,
+    history_sampler: Sampler,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Stage {
+    March,
+    Resolve,
+    /// Into the view's main texture, in its format.
+    Composite(TextureFormat),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct FogMarchKey {
     /// The scene depth is multisampled.
     multisampled: bool,
-    /// The composite's target format; `None` is the march into its half-resolution target.
-    composite: Option<TextureFormat>,
+    stage: Stage,
 }
 
 const MARCH_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
@@ -207,8 +225,31 @@ fn layout(key: FogMarchKey) -> BindGroupLayoutDescriptor {
         texture_3d(TextureSampleType::Float { filterable: true }),
         sampler(SamplerBindingType::Filtering),
     );
-    if key.composite.is_some() {
-        BindGroupLayoutDescriptor::new(
+    match key.stage {
+        Stage::March => BindGroupLayoutDescriptor::new(
+            "fog_march_layout",
+            &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, shared),
+        ),
+        Stage::Resolve => BindGroupLayoutDescriptor::new(
+            "fog_march_resolve_layout",
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::FRAGMENT,
+                (
+                    shared.0,
+                    shared.1,
+                    shared.2,
+                    shared.3,
+                    shared.4,
+                    shared.5,
+                    shared.6,
+                    shared.7,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                    sampler(SamplerBindingType::Filtering),
+                ),
+            ),
+        ),
+        Stage::Composite(_) => BindGroupLayoutDescriptor::new(
             "fog_march_composite_layout",
             &BindGroupLayoutEntries::sequential(
                 ShaderStages::FRAGMENT,
@@ -221,15 +262,10 @@ fn layout(key: FogMarchKey) -> BindGroupLayoutDescriptor {
                     shared.5,
                     shared.6,
                     shared.7,
-                    texture_2d(TextureSampleType::Float { filterable: false }),
+                    texture_2d(TextureSampleType::Float { filterable: true }),
                 ),
             ),
-        )
-    } else {
-        BindGroupLayoutDescriptor::new(
-            "fog_march_layout",
-            &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, shared),
-        )
+        ),
     }
 }
 
@@ -244,8 +280,8 @@ impl SpecializedRenderPipeline for FogMarchPipelines {
         if key.multisampled {
             defs.push("MULTISAMPLED".into());
         }
-        let (label, entry, format, blend) = match key.composite {
-            Some(format) => {
+        let (label, entry, format, blend) = match key.stage {
+            Stage::Composite(format) => {
                 defs.push("COMPOSITE".into());
                 // scene * left + light
                 let add_over = BlendComponent {
@@ -268,7 +304,14 @@ impl SpecializedRenderPipeline for FogMarchPipelines {
                     }),
                 )
             }
-            None => ("fog_march", "fs_march", MARCH_FORMAT, None),
+            Stage::March => {
+                defs.push("MARCH".into());
+                ("fog_march", "fs_march", MARCH_FORMAT, None)
+            }
+            Stage::Resolve => {
+                defs.push("RESOLVE".into());
+                ("fog_march_resolve", "fs_resolve", MARCH_FORMAT, None)
+            }
         };
         RenderPipelineDescriptor {
             label: Some(label.into()),
@@ -330,7 +373,14 @@ fn init_pipelines(
         mag_filter: FilterMode::Linear,
         ..default()
     });
+    let history_sampler = render_device.create_sampler(&SamplerDescriptor {
+        label: Some("fog_march_history"),
+        min_filter: FilterMode::Linear,
+        mag_filter: FilterMode::Linear,
+        ..default()
+    });
     commands.insert_resource(FogMarchPipelines {
+        history_sampler,
         shader: asset_server.load("embedded://wrathplus_world/shaders/fog_march.wgsl"),
         fullscreen: fullscreen.clone(),
         noise_view: noise.create_view(&TextureViewDescriptor::default()),
@@ -338,13 +388,21 @@ fn init_pipelines(
     });
 }
 
-/// One view's half-resolution target, its parameter buffer and its two pipelines.
+/// One view's half-resolution targets, its parameter buffer and its pipelines.
 #[derive(Component)]
 struct FogMarchView {
-    half: CachedTexture,
+    /// This frame's march.
+    raw: CachedTexture,
+    /// The resolved fog, this frame's and last frame's by turns: `history[frame % 2]` is written.
+    history: [TextureView; 2],
+    size: Extent3d,
+    frame: u32,
+    /// Last frame's `clip_from_world`; `None` until one frame has been resolved.
+    prev_clip_from_world: Option<Mat4>,
     params: Buffer,
     key: FogMarchKey,
     march: CachedRenderPipelineId,
+    resolve: CachedRenderPipelineId,
     composite: CachedRenderPipelineId,
 }
 
@@ -356,59 +414,79 @@ fn prepare_views(
     pipeline_cache: Res<PipelineCache>,
     pipelines: Res<FogMarchPipelines>,
     mut specialized: ResMut<SpecializedRenderPipelines<FogMarchPipelines>>,
-    views: Query<(Entity, &ViewTarget, &FogMarch, &Msaa, Option<&FogMarchView>)>,
+    mut views: Query<(Entity, &ViewTarget, &ExtractedView, &FogMarch, &Msaa, Option<&mut FogMarchView>)>,
 ) {
-    for (entity, target, fog, msaa, existing) in &views {
-        let size = target.main_texture().size();
-        let half = texture_cache.get(
-            &render_device,
-            TextureDescriptor {
-                label: Some("fog_march_half"),
-                size: Extent3d {
-                    width: size.width.div_ceil(2).max(1),
-                    height: size.height.div_ceil(2).max(1),
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: MARCH_FORMAT,
-                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            },
-        );
+    for (entity, target, view, fog, msaa, existing) in &mut views {
+        let full = target.main_texture().size();
+        let size = Extent3d {
+            width: full.width.div_ceil(2).max(1),
+            height: full.height.div_ceil(2).max(1),
+            depth_or_array_layers: 1,
+        };
+        let descriptor = |label| TextureDescriptor {
+            label: Some(label),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: MARCH_FORMAT,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        };
+        let raw = texture_cache.get(&render_device, descriptor("fog_march_raw"));
         let key = FogMarchKey {
             multisampled: msaa.samples() > 1,
-            composite: Some(target.main_texture_format()),
+            stage: Stage::Composite(target.main_texture_format()),
         };
-        let params = match existing {
-            Some(view) => view.params.clone(),
-            None => render_device.create_buffer(&BufferDescriptor {
-                label: Some("fog_march_params"),
-                size: UNIFORM_BYTES,
-                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-        };
-        render_queue.write_buffer(&params, 0, bytemuck::cast_slice(&fog.uniform()));
-        if existing.is_some_and(|v| v.key == key && v.half.texture.id() == half.texture.id()) {
-            continue;
+        let clip_from_world = view.clip_from_view * Mat4::from(view.world_from_view.affine()).inverse();
+        if let Some(mut state) = existing {
+            if state.key == key && state.size == size {
+                state.frame = state.frame.wrapping_add(1);
+                // The golden ratio walks the step offset through 0..1 without repeating soon.
+                let jitter = (state.frame as f32 * 0.618_034).fract();
+                let (blend, before) = match state.prev_clip_from_world {
+                    Some(before) => (TEMPORAL_BLEND, before),
+                    None => (1.0, clip_from_world),
+                };
+                render_queue.write_buffer(
+                    &state.params,
+                    0,
+                    bytemuck::cast_slice(&fog.uniform(jitter, blend, before)),
+                );
+                state.prev_clip_from_world = Some(clip_from_world);
+                state.raw = raw;
+                continue;
+            }
         }
-        let march = specialized.specialize(
-            &pipeline_cache,
-            &pipelines,
-            FogMarchKey {
-                composite: None,
-                ..key
-            },
+        let params = render_device.create_buffer(&BufferDescriptor {
+            label: Some("fog_march_params"),
+            size: UNIFORM_BYTES,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        render_queue.write_buffer(
+            &params,
+            0,
+            bytemuck::cast_slice(&fog.uniform(0.0, 1.0, clip_from_world)),
         );
-        let composite = specialized.specialize(&pipeline_cache, &pipelines, key);
+        // Kept by this view, not the per-frame cache: last frame's fog must still be there.
+        let history = ["fog_march_history_a", "fog_march_history_b"].map(|label| {
+            render_device
+                .create_texture(&descriptor(label))
+                .create_view(&TextureViewDescriptor::default())
+        });
+        let mut stage = |stage| specialized.specialize(&pipeline_cache, &pipelines, FogMarchKey { stage, ..key });
         commands.entity(entity).insert(FogMarchView {
-            half,
+            raw,
+            history,
+            size,
+            frame: 0,
+            prev_clip_from_world: None,
             params,
             key,
-            march,
-            composite,
+            march: stage(Stage::March),
+            resolve: stage(Stage::Resolve),
+            composite: stage(key.stage),
         });
     }
 }
@@ -435,8 +513,9 @@ impl ViewNode for FogMarchNode {
     ) -> Result<(), NodeRunError> {
         let pipelines = world.resource::<FogMarchPipelines>();
         let pipeline_cache = world.resource::<PipelineCache>();
-        let (Some(march), Some(composite)) = (
+        let (Some(march), Some(resolve), Some(composite)) = (
             pipeline_cache.get_render_pipeline(fog.march),
+            pipeline_cache.get_render_pipeline(fog.resolve),
             pipeline_cache.get_render_pipeline(fog.composite),
         ) else {
             return Ok(()); // still compiling: the frame draws without the fog
@@ -461,8 +540,17 @@ impl ViewNode for FogMarchNode {
         let offsets = [view_offset.offset, lights_offset.offset];
 
         let march_key = FogMarchKey {
-            composite: None,
+            stage: Stage::March,
             ..fog.key
+        };
+        let resolve_key = FogMarchKey {
+            stage: Stage::Resolve,
+            ..fog.key
+        };
+        let (now, before) = if fog.frame % 2 == 0 {
+            (&fog.history[0], &fog.history[1])
+        } else {
+            (&fog.history[1], &fog.history[0])
         };
         let march_bind = render_device.create_bind_group(
             "fog_march",
@@ -484,7 +572,7 @@ impl ViewNode for FogMarchNode {
                 .begin_render_pass(&RenderPassDescriptor {
                     label: Some("fog_march"),
                     color_attachments: &[Some(RenderPassColorAttachment {
-                        view: &fog.half.default_view,
+                        view: &fog.raw.default_view,
                         depth_slice: None,
                         resolve_target: None,
                         ops: Operations::default(),
@@ -496,6 +584,45 @@ impl ViewNode for FogMarchNode {
             let span = diagnostics.pass_span(&mut pass, "fog_march");
             pass.set_pipeline(march);
             pass.set_bind_group(0, &march_bind, &offsets);
+            pass.draw(0..3, 0..1);
+            span.end(&mut pass);
+        }
+
+        let resolve_bind = render_device.create_bind_group(
+            "fog_march_resolve",
+            &pipeline_cache.get_bind_group_layout(&layout(resolve_key)),
+            &BindGroupEntries::sequential((
+                view_binding.clone(),
+                lights_binding.clone(),
+                &shadows.directional_light_depth_texture_view,
+                &samplers.directional_light_comparison_sampler,
+                &depth_view,
+                fog.params.as_entire_binding(),
+                &pipelines.noise_view,
+                &pipelines.noise_sampler,
+                &fog.raw.default_view,
+                before,
+                &pipelines.history_sampler,
+            )),
+        );
+        {
+            let mut pass = render_context
+                .command_encoder()
+                .begin_render_pass(&RenderPassDescriptor {
+                    label: Some("fog_march_resolve"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: now,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Operations::default(),
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+            let span = diagnostics.pass_span(&mut pass, "fog_march_resolve");
+            pass.set_pipeline(resolve);
+            pass.set_bind_group(0, &resolve_bind, &offsets);
             pass.draw(0..3, 0..1);
             span.end(&mut pass);
         }
@@ -512,7 +639,7 @@ impl ViewNode for FogMarchNode {
                 fog.params.as_entire_binding(),
                 &pipelines.noise_view,
                 &pipelines.noise_sampler,
-                &fog.half.default_view,
+                now,
             )),
         );
         let mut pass = render_context
@@ -595,6 +722,6 @@ mod tests {
 
     #[test]
     fn the_uniform_matches_the_shader_struct() {
-        assert_eq!(FogMarch::default().uniform().len() as u64 * 4, UNIFORM_BYTES);
+        assert_eq!(FogMarch::default().uniform(0.0, 1.0, Mat4::IDENTITY).len() as u64 * 4, UNIFORM_BYTES);
     }
 }
