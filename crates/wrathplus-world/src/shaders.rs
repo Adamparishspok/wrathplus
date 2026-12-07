@@ -19,6 +19,61 @@ pub(crate) fn plugin(app: &mut App) {
     bevy::asset::embedded_asset!(app, "shaders/fog_march.wgsl");
     bevy::asset::embedded_asset!(app, "shaders/wow_effect.wgsl");
     bevy::asset::embedded_asset!(app, "shaders/static_gx.wgsl");
+    if std::env::var("WOW_SHADER_WATCH").is_ok_and(|v| v != "0" && !v.is_empty()) {
+        info!("shader watch on: edits to the engine's .wgsl files on disk replace the embedded shaders live");
+        app.add_systems(Update, watch_sources);
+    }
+}
+
+/// The source folders the embedded shaders were built from, with the embedded prefix each is served under.
+const WATCHED: [(&str, &str); 2] = [
+    (concat!(env!("CARGO_MANIFEST_DIR"), "/src/shaders"), "embedded://wrathplus_world/shaders"),
+    (concat!(env!("CARGO_MANIFEST_DIR"), "/../wrathplus-assets/src/shaders"), "embedded://wrathplus_assets/shaders"),
+];
+
+/// Dev only (`WOW_SHADER_WATCH=1`): twice a second, any `.wgsl` in [`WATCHED`] whose modified time moved is read
+/// again and put in place of the embedded shader of the same name, so the pipelines using it recompile and the
+/// next frame draws with the edit. No build. A shader that fails to compile is reported by the renderer and
+/// keeps failing until the file is fixed. Shaders nothing has loaded yet are skipped.
+fn watch_sources(
+    time: Res<Time<Real>>,
+    mut next: Local<f32>,
+    mut seen: Local<std::collections::HashMap<std::path::PathBuf, std::time::SystemTime>>,
+    mut first: Local<bool>,
+    server: Res<AssetServer>,
+    mut shaders: ResMut<Assets<bevy::shader::Shader>>,
+) {
+    let now = time.elapsed_secs();
+    if now < *next {
+        return;
+    }
+    *next = now + 0.5;
+    let startup = !*first;
+    *first = true;
+    for (dir, prefix) in WATCHED {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|ext| ext != "wgsl") {
+                continue;
+            }
+            let Ok(stamp) = entry.metadata().and_then(|m| m.modified()) else { continue };
+            if seen.insert(path.clone(), stamp) == Some(stamp) || startup {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let asset_path = format!("{prefix}/{name}");
+            let Some(handle) = server.get_handle::<bevy::shader::Shader>(asset_path.clone()) else {
+                info!("shader watch: {name} changed but is not loaded; skipped");
+                continue;
+            };
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            match shaders.insert(handle.id(), bevy::shader::Shader::from_wgsl(text, asset_path)) {
+                Ok(()) => info!("shader watch: {name} reloaded from disk"),
+                Err(e) => warn!("shader watch: {name} not replaced ({e})"),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
