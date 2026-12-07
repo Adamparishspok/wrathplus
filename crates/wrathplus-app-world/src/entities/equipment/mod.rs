@@ -18,6 +18,8 @@ pub use resolve::DressKey;
 pub(super) use resolve::{resolve_corpse_equipment, resolve_equipment};
 mod spawn;
 pub(super) use spawn::attach_held_items;
+mod garment;
+pub(super) use garment::wear_garments;
 
 /// The held-item descriptor slots, in vmangos `WeaponAttackType` order: mainhand, offhand, ranged.
 const HELD_SLOTS: usize = 3;
@@ -190,6 +192,11 @@ pub(crate) enum ItemModelKind {
     Ammo,
     /// The worn ammo container (`0x479c50`), on the back while the ranged weapon is drawn.
     Quiver,
+    /// A worn garment's own file, fitted per body and skinned by its wearer's bones (`garment`).
+    Garment {
+        race: u8,
+        sex: u8,
+    },
 }
 
 /// A body model's attachment points and event markers, each a bone and a Bevy-space offset from
@@ -278,6 +285,8 @@ pub(in crate::entities) fn ensure_item_model(
             }
         }
         ItemModelKind::Quiver => ("Quiver", 0),
+        // Loaded by `garment::wear_garments` from its own table, never from the display row.
+        ItemModelKind::Garment { .. } => return,
     };
     let dir = format!("Item\\ObjectComponents\\{dir_name}");
     let dm = match held.catalog.get(display) {

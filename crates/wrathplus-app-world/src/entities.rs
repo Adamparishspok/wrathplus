@@ -42,7 +42,7 @@ use carried_light::spawn_carried_lights;
 
 /// Equipment from the descriptor and `ItemDisplayInfo`: armour, held items, helm and shoulders.
 mod equipment;
-use equipment::{attach_held_items, resolve_corpse_equipment, resolve_equipment};
+use equipment::{attach_held_items, resolve_corpse_equipment, resolve_equipment, wear_garments};
 
 /// Item and enchant glows, hung on the item's own attachment points.
 pub(crate) mod item_glow;
@@ -662,7 +662,7 @@ impl Plugin for EntitiesPlugin {
                 // A WMO GameObject's doodad props, spawned as each M2 lands.
                 resolve_wmo_gameobject_props,
                 spawn_wmo_gameobject_props,
-                attach_held_items,
+                (attach_held_items, wear_garments).chain(),
                 // Spell-kit effect models and held-item glows, after the item roots exist.
                 (attach_item_glows, attach_spell_fx),
                 (
