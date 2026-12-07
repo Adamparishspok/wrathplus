@@ -91,6 +91,8 @@ pub struct PaintedSky {
     pub aurora: f32,
     /// A fixed moon phase in [0, 1) (0 new, 0.5 full); `None` follows the game day count.
     pub moon_phase: Option<f32>,
+    /// Clouds marched through a slab with sun attenuation (cloud.wgsl's volumetric lane), not the flat deck.
+    pub volume: bool,
 }
 
 impl PaintedSky {

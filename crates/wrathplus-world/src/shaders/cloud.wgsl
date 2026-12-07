@@ -59,6 +59,21 @@ fn fbm(p_in: vec2<f32>, octaves: i32) -> f32 {
     return s / norm;
 }
 
+// Volumetric lane: cloud density at deck position `q` and height `hn` (0 base, 1 top) in the slab. Flat base,
+// tops that thin with height (a higher threshold), edges eaten by a finer noise.
+fn vol_dens(q: vec2<f32>, hn: f32, thr: f32, oct: i32) -> f32 {
+    if hn < 0.0 || hn > 1.0 {
+        return 0.0;
+    }
+    let n = fbm(q, oct);
+    let t = thr + 0.075 + 0.13 * hn * hn;
+    var d = smoothstep(t, t + 0.06, n) * smoothstep(0.0, 0.08, hn);
+    if d > 0.0 && oct > 3 {
+        d = clamp(d - 0.9 * (1.0 - d) * fbm(q * 5.1 + vec2<f32>(hn * 3.0, 1.7), 3), 0.0, 1.0);
+    }
+    return d;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let texel = textureSample(cloud_tex, cloud_samp, in.uv);
@@ -88,8 +103,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // Edges soften toward the horizon, where the projection stretches the noise.
     let soft = select(0.0, 0.14 * (1.0 - smoothstep(0.0, 0.35, dir.y)), painted);
-    let body = smoothstep(thr, thr + 0.09 + soft, n); // crisp-ish billowy edge
-    let thick = smoothstep(thr, thr + 0.22, n); // 0 at the rim, 1 in the core
+    var body = smoothstep(thr, thr + 0.09 + soft, n); // crisp-ish billowy edge
+    var thick = smoothstep(thr, thr + 0.22, n); // 0 at the rim, 1 in the core
 
     // One tap toward the sun: thinner there means this is a sun-facing edge.
     var l = vec3<f32>(0.3, 0.8, 0.3);
@@ -98,7 +113,45 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let toward = normalize(l.xz + vec2<f32>(0.0001, 0.0001));
     let n_sun = fbm(p + toward * 0.10, 4);
-    let lit = clamp(0.55 + (n - n_sun) * 7.0, 0.0, 1.0) * (1.0 - 0.6 * thick);
+    var lit = clamp(0.55 + (n - n_sun) * 7.0, 0.0, 1.0) * (1.0 - 0.6 * thick);
+    // `weather.x` 2: the volumetric lane (`PaintedSky::volume`, the lab's `[look] cloud_volume`).
+    let vol = cw.weather.x > 1.5;
+    if vol {
+        // Several samples through the slab's depth; at each, three taps toward the sun attenuate its light.
+        let steps = i32(clamp(7.0 + 15.0 * (1.0 - dir.y), 7.0, 20.0));
+        const SLAB: f32 = 0.26; // slab thickness as a share of the base height
+        let pd = dir.xz / (dir.y * 0.85 + 0.10) * 1.9;
+        let ln = normalize(l);
+        let dq = ln.xz * 1.9 * 0.07;
+        let dh = ln.y * 0.07 / SLAB;
+        let jit = fract(52.9829189 * fract(dot(in.position.xy, vec2<f32>(0.06711056, 0.00583715))));
+        var acc = 0.0;
+        var light = 0.0;
+        var od_total = 0.0;
+        for (var i = 0; i < steps; i++) {
+            let hn = (f32(i) + jit) / f32(steps);
+            let q = pd * (1.0 + SLAB * hn) + drift;
+            let d = vol_dens(q, hn, thr, 5);
+            if d > 0.01 {
+                var od = 0.0;
+                for (var j = 1; j <= 3; j++) {
+                    od += vol_dens(q + dq * f32(j), hn + dh * f32(j), thr, 3);
+                }
+                let t_sun = exp(-od * 2.4);
+                let a_i = 1.0 - exp(-d * 12.0 / f32(steps));
+                // tops catch more sky light than bases
+                light += (1.0 - acc) * a_i * (t_sun * 0.9 + 0.10 * hn);
+                acc += (1.0 - acc) * a_i;
+                od_total += d * 8.0 / f32(steps);
+            }
+            if acc > 0.97 {
+                break;
+            }
+        }
+        body = acc;
+        lit = clamp(light / max(acc, 0.001), 0.0, 1.0);
+        thick = 1.0 - exp(-od_total * 0.55);
+    }
 
     // Kernel colour carries the hour's tint and glow; light it up or shade it down.
     let base = texel.rgb;
@@ -116,7 +169,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let lc = mix(cw.light.rgb, vec3<f32>(1.0, 0.99, 0.97), 0.7 * high);
         let top = mix(base, lc, 0.25);
         let under = base * mix(vec3<f32>(0.62, 0.66, 0.80), vec3<f32>(0.38, 0.40, 0.46), cw.weather.w);
-        col = mix(under, top, lit);
+        col = mix(under * select(1.0, 0.78, vol), top, select(lit, lit * lit * (3.0 - 2.0 * lit), vol));
         col += lc * (1.0 - thick) * 0.12 * (1.0 - 0.7 * cw.weather.w);
         col *= 1.0 - 0.35 * cw.weather.w * thick;
         // Internal billows, so a thick core is never one flat grey.

@@ -172,7 +172,7 @@ fn sync_cloud_weather(
         let lin = modern.is_some_and(|m| m.linear_hdr);
         let f = light.fog_color.map(|c| q(if lin { srgb_to_linear(c) } else { c }));
         (
-            Vec4::new(1.0, q(painted.cloud_cover), q(painted.flash), q(light.storm_bcc)),
+            Vec4::new(if painted.volume { 2.0 } else { 1.0 }, q(painted.cloud_cover), q(painted.flash), q(light.storm_bcc)),
             Vec4::new(q(t[0]), q(t[1]), q(t[2]), q(day)),
             Vec4::new(f[0], f[1], f[2], if crate::sky::sky_lever("WOW_SKY_DECK") { 1.0 } else { 0.0 }),
         )
