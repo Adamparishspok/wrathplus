@@ -42,6 +42,13 @@ pub(crate) struct TerrainRockExt {
     pub moss_normal: Option<Handle<Image>>,
     #[uniform(108)]
     pub params: Vec4,
+    /// The world's ambient and sun colour and the sun's travel direction (`WowLighting`), written each frame by `retune`.
+    #[uniform(109)]
+    pub ambient: Vec4,
+    #[uniform(110)]
+    pub diffuse: Vec4,
+    #[uniform(111)]
+    pub sun_travel: Vec4,
 }
 
 pub(super) fn params_of(t: &TerrainRockTuning) -> Vec4 {
@@ -79,8 +86,6 @@ impl TerrainRockKit {
                         perceptual_roughness: 0.9,
                         metallic: 0.0,
                         reflectance: 0.2,
-                        double_sided: true,
-                        cull_mode: None,
                         unlit: !lit,
                         ..default()
                     };
@@ -90,6 +95,9 @@ impl TerrainRockKit {
                         moss_albedo: Some(ma),
                         moss_normal: Some(mn),
                         params: params_of(tuning),
+                        ambient: Vec4::splat(0.5),
+                        diffuse: Vec4::splat(0.5),
+                        sun_travel: Vec4::new(0.0, -1.0, 0.0, 0.0),
                     };
                     self.material = Some(mats.add(TerrainRockMaterial { base, extension }));
                 }
@@ -144,20 +152,28 @@ fn tile_image(src: &image::RgbaImage) -> Image {
     img
 }
 
-/// Live tuning: write `[terrain_rock]` into the shared material's uniform when it changes.
+/// Live tuning and light: write `[terrain_rock]` and the world's ambient, sun colour and sun direction into the
+/// shared material when any of them changes.
 pub(super) fn retune(
     tuning: Option<Res<crate::tuning::WorldTuning>>,
+    lighting: Option<Res<wrathplus_world::lighting::WowLighting>>,
     kit: Res<TerrainRockKit>,
-    mut applied: Local<Option<TerrainRockTuning>>,
+    mut applied: Local<Option<[Vec4; 4]>>,
     mut mats: ResMut<Assets<TerrainRockMaterial>>,
 ) {
     let Some(h) = kit.material.as_ref() else { return };
     let t = crate::tuning::WorldTuning::get(&tuning).terrain_rock;
-    if *applied == Some(t) {
+    let (amb, dif, dir) = lighting.map_or(([0.5; 3], [0.5; 3], Vec3::NEG_Y), |l| (l.ambient, l.diffuse, l.sun_dir));
+    let dir = dir.try_normalize().unwrap_or(Vec3::NEG_Y);
+    let want = [params_of(&t), Vec3::from(amb).extend(0.0), Vec3::from(dif).extend(0.0), dir.extend(0.0)];
+    if *applied == Some(want) {
         return;
     }
     if let Some(m) = mats.get_mut(h) {
-        m.extension.params = params_of(&t);
-        *applied = Some(t);
+        m.extension.params = want[0];
+        m.extension.ambient = want[1];
+        m.extension.diffuse = want[2];
+        m.extension.sun_travel = want[3];
+        *applied = Some(want);
     }
 }

@@ -3,9 +3,10 @@
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_fragment::pbr_input_from_standard_material,
-    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+    pbr_functions::main_pass_post_lighting_processing,
 }
 #import bevy_pbr::mesh_view_bindings::{lights, view}
+#import bevy_pbr::{shadows, mesh_view_types}
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var rock_albedo_t: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var rock_albedo_s: sampler;
@@ -17,6 +18,11 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(107) var moss_normal_s: sampler;
 // x = tile size (world units per repeat), y = moss start, z = moss full (up-normal), w = moss strength
 @group(#{MATERIAL_BIND_GROUP}) @binding(108) var<uniform> params: vec4<f32>;
+// The world's own light, as the terrain takes it: ambient and sun colour (gamma-space units, sum clamps at 1) and the
+// direction the sunlight travels.
+@group(#{MATERIAL_BIND_GROUP}) @binding(109) var<uniform> ambient: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(110) var<uniform> diffuse: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(111) var<uniform> sun_travel: vec4<f32>;
 
 fn unpack_normal(t: vec4<f32>) -> vec3<f32> {
     return vec3<f32>(t.xy * 2.0 - 1.0, t.z * 2.0 - 1.0);
@@ -27,7 +33,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let wp = in.world_position.xyz;
-    let n = normalize(pbr_input.world_normal);
+    // The interpolated mesh normal, turned to face the eye: these props' normals arrive pointing inward (tops read
+    // as undersides and took no sun), and `pbr_input.world_normal` only flips by the facing test, which did not fix it.
+    var n = normalize(in.world_normal);
+    if dot(n, view.world_position.xyz - in.world_position.xyz) < 0.0 {
+        n = -n;
+    }
     var w = pow(abs(n), vec3<f32>(4.0));
     w = w / max(w.x + w.y + w.z, 0.0001);
 
@@ -60,44 +71,29 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.base_color = vec4<f32>(colour, 1.0);
     pbr_input.world_normal = world_n;
     pbr_input.N = world_n;
-    // Debug views by the live `[terrain_rock] moss` value: 10 albedo, 11 blended normal, 12 geometric normal as colour,
-    // 13 lit with the geometric normal (no normal maps).
-    let dbg = params.w;
-    if dbg >= 15.5 && dbg < 16.5 {
-        pbr_input.flags = pbr_input.flags & ~(1u << 29u);
+
+    // The WoW doodad and terrain shading, `tex * min(ambient + diffuse * N.L, 1)`, not Bevy's PBR sum: the rock
+    // then takes exactly the light the ground beside it takes. The shadow sun's map still darkens the sun term.
+    var shadow = 1.0;
+    let view_z = dot(vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), in.world_position);
+    for (var i: u32 = 0u; i < lights.n_directional_lights; i = i + 1u) {
+        if (lights.directional_lights[i].flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+            shadow = min(shadow, shadows::fetch_directional_shadow(i, in.world_position, n, view_z));
+        }
     }
-    if dbg >= 12.5 && dbg < 13.5 {
-        pbr_input.world_normal = n;
-        pbr_input.N = n;
-    }
+    // The terrain's own sum (terrain.wgsl): ambient + sun N.L clamped, a steep face lit at least by the sky fill,
+    // and a flat 30% off in shadow.
+    let nl = max(dot(world_n, -sun_travel.xyz), 0.0);
+    var light = min(ambient.rgb + diffuse.rgb * nl, vec3<f32>(1.0));
+    let steep = 1.0 - clamp(n.y, 0.0, 1.0);
+    light = max(light, (ambient.rgb * 1.3 + diffuse.rgb * 0.25) * steep);
+    light *= 0.3 * shadow + 0.7;
 
     var out: FragmentOutput;
-    out.color = apply_pbr_lighting(pbr_input);
-    out.color = main_pass_post_lighting_processing(pbr_input, out.color);
-    if dbg >= 9.5 && dbg < 10.5 {
+    out.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(colour * light, 1.0));
+    // Debug by the live `[terrain_rock] moss` value: 10 shows the bare albedo.
+    if params.w >= 9.5 {
         out.color = vec4<f32>(colour, 1.0);
-    } else if dbg >= 10.5 && dbg < 11.5 {
-        out.color = vec4<f32>(world_n * 0.5 + 0.5, 1.0);
-    } else if dbg >= 11.5 && dbg < 12.5 {
-        out.color = vec4<f32>(n * 0.5 + 0.5, 1.0);
-    } else if dbg >= 13.5 && dbg < 14.5 {
-        // 14: N.L against the first directional light, and how many there are (red = none)
-        if lights.n_directional_lights == 0u {
-            out.color = vec4<f32>(1.0, 0.0, 0.0, 1.0);
-        } else {
-            let nl = max(dot(n, lights.directional_lights[0].direction_to_light), 0.0);
-            out.color = vec4<f32>(nl, f32(lights.n_directional_lights) * 0.25, max(n.y, 0.0), 1.0);
-        }
-    } else if dbg >= 14.5 && dbg < 15.5 {
-        // 15: the first directional light's colour (its illuminance scaled down), to see what the PBR path is given
-        out.color = vec4<f32>(lights.directional_lights[0].direction_to_light * 0.5 + 0.5, 1.0);
-    }
-    if dbg >= 16.5 && dbg < 17.5 {
-        var sum = vec3<f32>(0.0);
-        for (var i: u32 = 0u; i < lights.n_directional_lights; i = i + 1u) {
-            sum += lights.directional_lights[i].color.rgb * max(dot(n, lights.directional_lights[i].direction_to_light), 0.0);
-        }
-        out.color = vec4<f32>(colour * sum * view.exposure * 0.318, 1.0);
     }
     return out;
 }

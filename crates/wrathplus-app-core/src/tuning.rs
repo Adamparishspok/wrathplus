@@ -98,7 +98,7 @@ pub struct TerrainRockTuning {
 
 impl Default for TerrainRockTuning {
     fn default() -> Self {
-        Self { tile: 6.0, moss_start: 0.55, moss_full: 0.8, moss: 1.0 }
+        Self { tile: 6.0, moss_start: 0.25, moss_full: 0.7, moss: 1.0 }
     }
 }
 

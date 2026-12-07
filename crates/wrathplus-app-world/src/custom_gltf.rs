@@ -610,8 +610,8 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
         let h = (p.pos[0] * 12.9898 + p.pos[1] * 78.233).sin() * 43758.547;
         e.insert(GroundCover(h - h.floor()));
     }
-    // Not proven yet (build 40: the material takes no sun): the flag is honoured only with WOW_TERRAIN_ROCK=1.
-    if p.terrain_rock && std::env::var("WOW_TERRAIN_ROCK").as_deref() == Ok("1") {
+    // WOW_TERRAIN_ROCK=0 ignores the flag (A/B against the prop's own material).
+    if p.terrain_rock && std::env::var("WOW_TERRAIN_ROCK").as_deref() != Ok("0") {
         e.insert(terrain_rock::TerrainRock);
     }
     e.observe(make_unlit);
