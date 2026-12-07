@@ -128,6 +128,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = mix(col, vec3<f32>(0.85, 0.88, 1.0), cw.weather.z * 0.7);
     }
 
+    if painted {
+        // Backlit cloud (2026-12-07): round a low sun the whole cloud glowed pale yellow, one flat blob. Seen against
+        // the sun a thick core is in its own shade and only the thin rim is lit through.
+        let near = pow(max(dot(dir, normalize(l)), 0.0), 3.0) * (1.0 - smoothstep(0.30, 0.70, l.y)) * cw.light.w;
+        let g_core = dot(col, vec3<f32>(0.3, 0.5, 0.2));
+        let shade = mix(col * 0.62, vec3<f32>(g_core) * vec3<f32>(0.60, 0.61, 0.74), 0.65); // a cool slate, not a brown
+        col = mix(col, shade, near * thick * 0.7);
+        col += cw.light.rgb * near * (1.0 - thick) * 0.22;
+    }
+
     // Overcast lane: heavy cover drops the kernel texels (128 px, near-binary coverage, dark dense
     // cells: a black slab with stair-step edges) for one soft grey deck, the sky dome's own grey,
     // lighter to the horizon, with faint billows; fully opaque, so no gap opens under it.
