@@ -708,9 +708,28 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     // the cutout tests (ALPHAREF `detailDoodadAlpha` = 128).
     if (m.clutter_fade.w > 0.5) {
         let z_eye = -(view.view_from_world * vec4<f32>(in.world_position.xyz, 1.0)).z;
+        // Painted maps: ground plants dither out within about a yard of the eye, so a petal or blade against the
+        // camera never fills the screen (2026-12-07, a user frame was half flat purple petals).
+        if (wow_light.point_count.z > 0.5) {
+            let near_d = distance(view.world_position, in.world_position.xyz);
+            let near_n = fract(52.9829189 * fract(dot(floor(in.position.xy), vec2<f32>(0.06711056, 0.00583715))));
+            if (smoothstep(0.45, 1.3, near_d) < near_n * 0.98 + 0.01) {
+                discard;
+            }
+        }
         let u = (z_eye - m.clutter_fade.x) / max(m.clutter_fade.y - m.clutter_fade.x, 0.001);
         let ramp = clamp((254.0 - 256.0 * u) / 255.0, 0.0, 252.0 / 255.0);
-        base_color.a = base_color.a * ramp;
+        if (wow_light.point_count.z > 0.5) {
+            // Painted maps (2026-12-06): the ramp thinned tufts into see-through ghosts over bare earth at dusk. Here the
+            // tuft keeps its own alpha and whole pixels drop out by a screen-door pattern as the ramp falls, so what is
+            // left stays solid.
+            let n = fract(52.9829189 * fract(dot(floor(in.position.xy), vec2<f32>(0.06711056, 0.00583715))));
+            if (ramp < n * 0.98 + 0.01) {
+                discard;
+            }
+        } else {
+            base_color.a = base_color.a * ramp;
+        }
     }
 
     // The MeshTag (mesh_tag.rs): bit 31 = highlight, bit 30 = interior fog; payload bits 0-5 = the

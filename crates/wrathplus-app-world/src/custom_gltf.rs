@@ -49,6 +49,7 @@ mod spells;
 mod swirl;
 mod texcap;
 mod tree_lod;
+mod trunks;
 
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::animation::AnimationTargetId;
@@ -159,6 +160,8 @@ impl Plugin for CustomGltfPlugin {
             || player_source().is_some()
             || std::env::var_os(DISPLAYS_ENV).is_some();
         app.init_resource::<Brightened>();
+        // Prop texture cap and mips on the compute pool (texcap.rs); `finish` writes results back and unhides props.
+        app.init_resource::<texcap::CapJobs>().add_systems(Update, texcap::finish);
         // CPU mip chains for the `custom://` glTF textures (`WOW_MODEL_MIPS=0` to A/B).
         // (ModelMipsPlugin is not added: texcap already mips these; it also reached the sky domes)
         // `WRATHPLUS_CUSTOM_APPEARANCE`: the hero catalog and `HeroLook` (also the lab's camp heroes).
@@ -606,7 +609,13 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
             avian3d::prelude::ColliderConstructor::TrimeshFromMesh,
         ))
         .observe(own_static_bodies);
-    } else if p.radius > 0.0 {
+    } else if let Some(r) = trunks::layout_radius(p) {
+        // A tree: a cylinder round the trunk only (tools/tree_trunks.py's radius for the model, shared with the server),
+        // for every layout tree incl. the dressed and rim pines whose layout `radius` is 0. No canopy, no root drum.
+        e.with_children(|c| {
+            c.spawn(trunks::bundle(Vec3::ZERO, r, p.scale, true));
+        });
+    } else if p.radius > 0.0 && !trunks::never_blocks(p) {
         // A solid trunk or wall the body walks into; terrain still carries the ground.
         let h = (4.0 * p.scale).max(6.0); // tall enough that a jump never clears a scaled-up tree
                                           // The root flare: trees (scaled up past 2) splay roots well past the trunk; a wider, low
@@ -827,7 +836,7 @@ pub(crate) fn make_unlit(
     ready: On<SceneInstanceReady>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
-    (gains, prop_glow, mut capped, mut glass_set, mut glass_kit): (Query<&PropGain>, Query<&glow::PropGlow>, Local<std::collections::HashSet<AssetId<Image>>>, ResMut<glass::GlassPending>, ResMut<glass::GlassKit>),
+    (gains, prop_glow, mut capped, mut cap_jobs, root_vis, mut glass_set, mut glass_kit): (Query<&PropGain>, Query<&glow::PropGlow>, Local<std::collections::HashSet<AssetId<Image>>>, ResMut<texcap::CapJobs>, Query<&Visibility>, ResMut<glass::GlassPending>, ResMut<glass::GlassKit>),
     tuning: Option<Res<crate::tuning::WorldTuning>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -850,6 +859,8 @@ pub(crate) fn make_unlit(
     let gain = gains.get(ready.entity).map_or(1.0, |g| g.0);
     let lit = crate::tuning::WorldTuning::get(&tuning).model_light.lit && !lab_modern();
     let mut n = 0;
+    // Images of this prop whose cap is still running on the compute pool (texcap): the prop is hidden until they are back.
+    let mut cap_wait: Vec<AssetId<Image>> = Vec::new();
     for e in children.iter_descendants(ready.entity) {
         if let Ok(h) = handles.get(e) {
             if let Some(m) = materials.get_mut(&h.0) {
@@ -908,7 +919,17 @@ pub(crate) fn make_unlit(
                                 AlphaMode::Mask(c) if m.base_color_texture.as_ref().is_some_and(|b| b.id() == t.id()) => Some(c),
                                 _ => None,
                             };
-                            texcap::cap_image_cutout(img, cap, cutout);
+                            if texcap::async_on() {
+                                cap_jobs.queue(t.id(), img, cap, cutout);
+                            } else {
+                                texcap::cap_image_cutout(img, cap, cutout);
+                            }
+                        }
+                    }
+                    if cap_jobs.is_pending(t.id()) {
+                        cap_jobs.note_user(t.id(), h.0.id());
+                        if !cap_wait.contains(&t.id()) {
+                            cap_wait.push(t.id());
                         }
                     }
                 }
@@ -919,6 +940,13 @@ pub(crate) fn make_unlit(
                 }
                 n += 1;
             }
+        }
+    }
+    if !cap_wait.is_empty() {
+        let was = root_vis.get(ready.entity).copied().unwrap_or_default();
+        if was != Visibility::Hidden {
+            commands.entity(ready.entity).insert(Visibility::Hidden);
+            cap_jobs.hold(ready.entity, cap_wait, was);
         }
     }
     for (e, copy, base) in retarget {

@@ -21,21 +21,49 @@ pub(super) fn cap_image(img: &mut Image, max: u32) -> bool {
 /// see-through. `WOW_MODEL_MIPS=0` turns the correction off (A/B).
 pub(super) fn cap_image_cutout(img: &mut Image, max: u32, cutoff: Option<f32>) -> bool {
     let cutoff = cutoff.filter(|_| wrathplus_assets::model_mips::enabled());
+    if !eligible(img, max) {
+        return false;
+    }
+    let (ow, oh) = (img.texture_descriptor.size.width, img.texture_descriptor.size.height);
+    let Some(data) = img.data.take() else { return false };
+    match build(&data, ow, oh, max, cutoff) {
+        Some(out) => {
+            apply(img, out);
+            true
+        }
+        None => {
+            img.data = Some(data);
+            false
+        }
+    }
+}
+
+/// True when the cap would touch the image: on, RGBA8, one layer, no mips yet, bytes present and whole.
+fn eligible(img: &Image, max: u32) -> bool {
     let (ow, oh) = (img.texture_descriptor.size.width, img.texture_descriptor.size.height);
     let fmt_ok = matches!(img.texture_descriptor.format, TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb);
     let Some(data) = img.data.as_ref() else { return false };
-    if max == 0 || !fmt_ok || img.texture_descriptor.mip_level_count > 1 || img.texture_descriptor.size.depth_or_array_layers != 1 || ow == 0 || oh == 0 || data.len() != (ow * oh * 4) as usize {
-        return false;
-    }
+    !(max == 0 || !fmt_ok || img.texture_descriptor.mip_level_count > 1 || img.texture_descriptor.size.depth_or_array_layers != 1 || ow == 0 || oh == 0 || data.len() != (ow * oh * 4) as usize)
+}
+
+/// The capped bytes with their mip chain: no `Image`, no ECS, so it runs on a worker thread.
+pub(super) struct CapOut {
+    data: Vec<u8>,
+    w: u32,
+    h: u32,
+    levels: u32,
+}
+
+fn build(data: &[u8], ow: u32, oh: u32, max: u32, cutoff: Option<f32>) -> Option<CapOut> {
     let (mut w, mut h) = (ow, oh);
     let mut level = if ow.max(oh) > max {
         let s = max as f32 / ow.max(oh) as f32;
         w = ((ow as f32 * s).round() as u32).max(1);
         h = ((oh as f32 * s).round() as u32).max(1);
-        let Some(buf) = image::RgbaImage::from_raw(ow, oh, data.clone()) else { return false };
+        let buf = image::RgbaImage::from_raw(ow, oh, data.to_vec())?;
         image::imageops::resize(&buf, w, h, image::imageops::FilterType::Triangle).into_raw()
     } else {
-        data.clone()
+        data.to_vec()
     };
     let (fw, fh) = (w, h);
     let mut out = level.clone();
@@ -66,10 +94,14 @@ pub(super) fn cap_image_cutout(img: &mut Image, max: u32, cutoff: Option<f32>) -
         (w, h) = (nw, nh);
         levels += 1;
     }
-    img.texture_descriptor.size.width = fw;
-    img.texture_descriptor.size.height = fh;
-    img.texture_descriptor.mip_level_count = levels;
-    img.data = Some(out);
+    Some(CapOut { data: out, w: fw, h: fh, levels })
+}
+
+fn apply(img: &mut Image, out: CapOut) {
+    img.texture_descriptor.size.width = out.w;
+    img.texture_descriptor.size.height = out.h;
+    img.texture_descriptor.mip_level_count = out.levels;
+    img.data = Some(out.data);
     let mut d = match &img.sampler {
         ImageSampler::Descriptor(d) => d.clone(),
         _ => ImageSamplerDescriptor::default(),
@@ -79,7 +111,103 @@ pub(super) fn cap_image_cutout(img: &mut Image, max: u32, cutoff: Option<f32>) -
     d.mag_filter = ImageFilterMode::Linear;
     d.anisotropy_clamp = 8;
     img.sampler = ImageSampler::Descriptor(d);
-    true
+}
+
+// ── Off the main thread (2026-12-07) ─────────────────────────────────────────────────────────────
+// A village of props capped inside one `SceneInstanceReady` flush froze the client for 8 to 9 s on every map entry
+// (docs/proof-1206/map-swap-freeze-1 in the lab repo). `queue` takes the image's bytes (no copy; the GPU texture is
+// created empty), builds on the compute pool, and `finish` puts the result back a few images a frame. A prop whose
+// textures are still out is hidden by `hold` and shown again once they are all back. `WRATHPLUS_TEX_ASYNC=0`: inline.
+
+pub(super) fn async_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("WRATHPLUS_TEX_ASYNC").as_deref() != Ok("0"))
+}
+
+type CapTask = bevy::tasks::Task<(Option<CapOut>, Vec<u8>)>;
+
+#[derive(Resource, Default)]
+pub(crate) struct CapJobs {
+    tasks: Vec<(AssetId<Image>, CapTask)>,
+    pending: std::collections::HashSet<AssetId<Image>>,
+    waiting: Vec<(Entity, Vec<AssetId<Image>>, Visibility)>,
+    /// Materials that sample a pending image: touched when it is back, so their bind groups are rebuilt on the new texture.
+    users: std::collections::HashMap<AssetId<Image>, Vec<AssetId<StandardMaterial>>>,
+}
+
+impl CapJobs {
+    pub(super) fn is_pending(&self, id: AssetId<Image>) -> bool {
+        self.pending.contains(&id)
+    }
+
+    /// Start the cap for one image on the compute pool. False when the image is left alone.
+    pub(super) fn queue(&mut self, id: AssetId<Image>, img: &mut Image, max: u32, cutoff: Option<f32>) -> bool {
+        let cutoff = cutoff.filter(|_| wrathplus_assets::model_mips::enabled());
+        if !eligible(img, max) {
+            return false;
+        }
+        let (ow, oh) = (img.texture_descriptor.size.width, img.texture_descriptor.size.height);
+        let Some(data) = img.data.take() else { return false };
+        let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
+            let out = build(&data, ow, oh, max, cutoff);
+            (out, data)
+        });
+        self.tasks.push((id, task));
+        self.pending.insert(id);
+        true
+    }
+
+    pub(super) fn note_user(&mut self, image: AssetId<Image>, material: AssetId<StandardMaterial>) {
+        let v = self.users.entry(image).or_default();
+        if !v.contains(&material) {
+            v.push(material);
+        }
+    }
+
+    /// Hide `root` until every image in `ids` is back (call only with ids that are pending).
+    pub(super) fn hold(&mut self, root: Entity, ids: Vec<AssetId<Image>>, was: Visibility) {
+        self.waiting.push((root, ids, was));
+    }
+}
+
+/// Most finished images written back per frame: each one is a texture upload.
+const FINISH_PER_FRAME: usize = 12;
+
+pub(crate) fn finish(mut jobs: ResMut<CapJobs>, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<StandardMaterial>>, mut commands: Commands) {
+    if jobs.tasks.is_empty() && jobs.waiting.is_empty() {
+        return;
+    }
+    let jobs = &mut *jobs;
+    let mut done = 0;
+    let mut i = 0;
+    while i < jobs.tasks.len() && done < FINISH_PER_FRAME {
+        let Some((out, original)) = bevy::tasks::block_on(bevy::tasks::futures_lite::future::poll_once(&mut jobs.tasks[i].1)) else {
+            i += 1;
+            continue;
+        };
+        let (id, _) = jobs.tasks.swap_remove(i);
+        jobs.pending.remove(&id);
+        if let Some(img) = images.get_mut(id) {
+            match out {
+                Some(out) => apply(img, out),
+                None => img.data = Some(original),
+            }
+        }
+        for m in jobs.users.remove(&id).unwrap_or_default() {
+            let _ = materials.get_mut(m);
+        }
+        done += 1;
+    }
+    let pending = &jobs.pending;
+    jobs.waiting.retain(|(root, ids, was)| {
+        if ids.iter().any(|id| pending.contains(id)) {
+            return true;
+        }
+        if let Ok(mut e) = commands.get_entity(*root) {
+            e.insert(*was);
+        }
+        false
+    });
 }
 
 #[cfg(test)]

@@ -554,6 +554,16 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         }
         factor *= classic_haze(in.world_position.xyz);
         tuned = mix(wow_light.fog_color.xyz, tuned, factor);
+        // Far banks over the haze (painted maps, 2026-12-06, proof combined-build-5): past about 150 yd the haze takes most
+        // of the ground colour, so the variation under it never showed and far hillsides read as flat blue-grey sheets.
+        // The same slow noise, as light and shade on the hazed colour, strongest where the haze is.
+        if (wow_light.point_count.z > 0.5) {
+            let hw = in.world_position.xyz;
+            let hp = hw.xz + vec2<f32>(hw.y * 1.3, hw.y * 0.7);
+            let hb = tp_noise(hp / 150.0 + vec2<f32>(17.3, 5.1)) * 0.6 + tp_noise(hp / 45.0 + vec2<f32>(3.7, 41.9)) * 0.4 - 0.5;
+            let hk = smoothstep(70.0, 240.0, length(hw - view.world_position.xyz)) * (1.0 - factor * 0.5);
+            tuned = tuned * (1.0 + 0.34 * hb * hk);
+        }
     }
 
     // Raw gamma out: the framebuffer holds gamma bytes and blends in gamma like the reference's;

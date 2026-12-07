@@ -551,8 +551,11 @@ fn mirror_not_sky(c: vec3<f32>, dome: vec3<f32>) -> f32 {
     let lum = dot(c, vec3<f32>(0.30, 0.55, 0.15));
     let like_dome = 1.0 - smoothstep(0.10, 0.26, length(c - dome));
     let blue = smoothstep(0.10, 0.24, c.b - max(c.r, c.g)) * smoothstep(0.30, 0.50, lum);
-    let pale = smoothstep(0.62, 0.80, lum) * (1.0 - smoothstep(0.10, 0.25, max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))));
-    return 1.0 - max(like_dome, max(blue, pale * 0.8));
+    // water-pass-5: "pale" is judged against the dome's own brightness, so the pink dusk clouds (dimmer than a noon sky)
+    // count as sky too (combined-build-5: three pale patches left at dusk).
+    let dome_lum = max(dot(dome, vec3<f32>(0.30, 0.55, 0.15)), 0.25);
+    let pale = smoothstep(0.80, 0.98, lum / dome_lum) * (1.0 - smoothstep(0.14, 0.30, max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))));
+    return 1.0 - max(like_dome, max(blue, pale));
 }
 
 fn lake_refl_mirror(sky: vec3<f32>, world_pos: vec3<f32>, v: vec3<f32>, slope: vec2<f32>, gd: f32) -> vec3<f32> {
@@ -601,8 +604,16 @@ fn lake_refl_mirror(sky: vec3<f32>, world_pos: vec3<f32>, v: vec3<f32>, slope: v
         * smoothstep(0.0, 0.04, suv.y) * smoothstep(1.0, 0.96, suv.y)
         * smoothstep(0.0, 0.02, suv.x) * smoothstep(1.0, 0.98, suv.x)
         * select(0.0, 1.0, clip.w > 0.0 && r.y > 0.0);
+    // water-pass-6 (2026-12-07, proof combined-build-6): the colour test for mirrored sky is not reliable (the painted dome
+    // drifts, so patches came back at dusk and in threes at noon). Hue-free rule on top of it: nothing in the mirror may be
+    // much brighter than the lake's own toned sky, so a mirrored sky gap sinks into its surroundings whatever its colour.
+    // Lamps and windows keep their own streak path (`glow`), which is added outside this function.
+    let sky_l = dot(sky, vec3<f32>(0.30, 0.55, 0.15));
+    let sc_l = dot(scene_soft, vec3<f32>(0.30, 0.55, 0.15));
+    let cap = sky_l * 1.15 + 0.03;
+    let capped = mix(scene_soft, sky, smoothstep(cap, cap * 1.45 + 0.02, sc_l));
     // The far shore mirrors a touch darker than the world (the painting's inky reflections).
-    return mix(sky, scene_soft * vec3<f32>(0.85, 0.92, 0.97), w_scene * 0.9);
+    return mix(sky, capped * vec3<f32>(0.85, 0.92, 0.97), w_scene * 0.9);
 }
 
 fn shore_foam(uv: vec2<f32>, t: f32, d: f32) -> f32 {
