@@ -13,6 +13,7 @@ pub(crate) fn plugin(app: &mut App) {
     bevy::asset::embedded_asset!(app, "shaders/sky.wgsl");
     bevy::asset::embedded_asset!(app, "shaders/star.wgsl");
     bevy::asset::embedded_asset!(app, "shaders/cloud.wgsl");
+    bevy::asset::embedded_asset!(app, "shaders/cloud_march.wgsl");
     bevy::asset::embedded_asset!(app, "shaders/celestial.wgsl");
     bevy::asset::embedded_asset!(app, "shaders/ffx_glow.wgsl");
     bevy::asset::embedded_asset!(app, "shaders/ffx_plus.wgsl");

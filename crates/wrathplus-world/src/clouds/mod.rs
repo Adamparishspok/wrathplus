@@ -160,10 +160,18 @@ fn sync_cloud_weather(
     modern: Option<Res<crate::modern_lighting::ModernLighting>>,
     layer: Option<Res<layer::CloudLayer>>,
     mut materials: ResMut<Assets<layer::CloudMaterial>>,
+    mut image_events: MessageReader<AssetEvent<Image>>,
 ) {
+    // The half-resolution lane's image was replaced (sized to the view): touch the material, or its
+    // bind group keeps the old texture.
+    let march = crate::cloud_march::CLOUD_MARCH_IMAGE.id();
+    let march_moved = image_events.read().fold(false, |moved, e| moved || e.is_added(march) || e.is_modified(march));
     let Some(layer) = layer else {
         return;
     };
+    if march_moved {
+        materials.get_mut(&layer.material);
+    }
     let q = |v: f32| wrathplus_assets::quantize(v, 256.0);
     let (weather, tint, deck) = if painted.enabled {
         let t = light.celestial_tint;
@@ -172,7 +180,9 @@ fn sync_cloud_weather(
         let lin = modern.is_some_and(|m| m.linear_hdr);
         let f = light.fog_color.map(|c| q(if lin { srgb_to_linear(c) } else { c }));
         (
-            Vec4::new(if painted.volume { 2.0 } else { 1.0 }, q(painted.cloud_cover), q(painted.flash), q(light.storm_bcc)),
+            // 3 the volumetric lane marched at half resolution (`cloud_march`), 2 marched in the dome
+            // shader, 1 the flat painted deck.
+            Vec4::new(lane(&painted), q(painted.cloud_cover), q(painted.flash), q(light.storm_bcc)),
             Vec4::new(q(t[0]), q(t[1]), q(t[2]), q(day)),
             Vec4::new(f[0], f[1], f[2], if crate::sky::sky_lever("WOW_SKY_DECK") { 1.0 } else { 0.0 }),
         )
@@ -189,6 +199,14 @@ fn sync_cloud_weather(
             m.extension.deck = deck;
         },
     );
+}
+
+fn lane(painted: &crate::sky::PaintedSky) -> f32 {
+    match (painted.volume, painted.volume_lowres) {
+        (true, true) => 3.0,
+        (true, false) => 2.0,
+        _ => 1.0,
+    }
 }
 
 fn srgb_to_linear(c: f32) -> f32 {

@@ -93,6 +93,10 @@ pub struct PaintedSky {
     pub moon_phase: Option<f32>,
     /// Clouds marched through a slab with sun attenuation (cloud.wgsl's volumetric lane), not the flat deck.
     pub volume: bool,
+    /// With `volume`: march the slab at half resolution in its own pass ([`crate::cloud_march`]),
+    /// a new step offset each frame blended over about eight frames, and let the dome sample the
+    /// result. Off, the dome shader marches every sky pixel itself.
+    pub volume_lowres: bool,
 }
 
 impl PaintedSky {

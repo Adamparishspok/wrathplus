@@ -17,6 +17,10 @@ struct CloudWeather {
     deck: vec4<f32>, // the overcast deck: rgb the fog colour, w 1 on
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> cw: CloudWeather;
+// The half-resolution volumetric lane (`cloud_march.wgsl`), read when `weather.x` is 3:
+// r opacity, g lit share, b thickness, a cirrus.
+@group(#{MATERIAL_BIND_GROUP}) @binding(103) var march_tex: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(104) var march_samp: sampler;
 
 // Hue-preserving highlight shoulder on the brightest channel (the day sky and cloud tops clipped to 255: no cloud
 // detail, cyan horizon). Dark values pass through, so night and dusk are untouched.
@@ -135,7 +139,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // `weather.x` 2: the volumetric lane (`PaintedSky::volume`, the lab's `[look] cloud_volume`).
     let vol = cw.weather.x > 1.5;
     var cirrus = 0.0;
-    if vol {
+    // `weather.x` 3: the same lane, marched at half resolution and blended over frames in its own pass
+    // (`PaintedSky::volume_lowres`); one filtered read here in place of the march.
+    if vol && cw.weather.x > 2.5 {
+        let suv = (in.position.xy - view.viewport.xy) / view.viewport.zw;
+        let m = textureSampleLevel(march_tex, march_samp, suv, 0.0);
+        body = m.r;
+        lit = m.g;
+        thick = m.b;
+        cirrus = m.a;
+    } else if vol {
         // Several samples through the slab's depth; at each, three taps toward the sun attenuate its light.
         let steps = i32(clamp(8.0 + 22.0 * (1.0 - dir.y), 8.0, 28.0));
         const SLAB: f32 = 0.17; // slab thickness as a share of the base height

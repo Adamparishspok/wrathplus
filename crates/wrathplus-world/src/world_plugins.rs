@@ -118,6 +118,8 @@ impl PluginGroup for WorldPlugins {
             .add(crate::ffx_glow::FfxGlowPlugin)
             // Marched fog with sun shafts, between the world and the glow; off without `FogMarch`.
             .add(crate::fog_march::FogMarchPlugin)
+            // The volumetric cloud lane at half resolution, before the main pass draws the dome.
+            .add(crate::cloud_march::CloudMarchPlugin)
             .add(crate::ribbons::RibbonPlugin)
             .add(crate::light_anim::LightAnimPlugin)
             // Stuck-modifier reconciliation: macOS system shortcuts (⇧⌘5) swallow modifier
