@@ -53,13 +53,14 @@ pub struct GlassTuning {
     /// Bevy reflectance: 0.5 is real glass (4% of the light mirrored face-on). 0.7 (before 2026-12-07) mirrored the
     /// sky as a white rectangle at midday.
     pub reflectance: f32,
+    /// Default 0.5 (2026-12-07): at 0.25 a pane seen from indoors at noon was still a flat white rectangle.
     /// Perceptual roughness: 0.05 is a clean mirror, higher spreads and dims the reflection. `WOW_GLASS_ROUGH` wins when set.
     pub roughness: f32,
 }
 
 impl Default for GlassTuning {
     fn default() -> Self {
-        Self { reflectance: 0.5, roughness: 0.25 }
+        Self { reflectance: 0.5, roughness: 0.5 }
     }
 }
 
