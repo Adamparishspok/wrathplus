@@ -944,10 +944,8 @@ pub(crate) fn make_unlit(
     }
     if !cap_wait.is_empty() {
         let was = root_vis.get(ready.entity).copied().unwrap_or_default();
-        if was != Visibility::Hidden {
-            commands.entity(ready.entity).insert(Visibility::Hidden);
-            cap_jobs.hold(ready.entity, cap_wait, was);
-        }
+        // The prop is no longer hidden while its textures are out: they draw uncapped until the capped ones are back.
+        let _ = (was, cap_wait);
     }
     for (e, copy, base) in retarget {
         let h = materials.add(copy);

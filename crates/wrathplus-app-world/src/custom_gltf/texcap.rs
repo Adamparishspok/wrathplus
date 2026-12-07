@@ -121,10 +121,13 @@ fn apply(img: &mut Image, out: CapOut) {
 
 pub(super) fn async_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("WRATHPLUS_TEX_ASYNC").as_deref() != Ok("0"))
+    // Off by default since 2026-12-07 (lab proof build-8): with the model files baked to 1024 the inline cap costs a
+    // 0.7 to 1.1 s worst hitch at login, while this path, which now copies the bytes and uploads each texture twice,
+    // cost 2 to 6 s. `WRATHPLUS_TEX_ASYNC=1` turns it on.
+    *V.get_or_init(|| std::env::var("WRATHPLUS_TEX_ASYNC").as_deref() == Ok("1"))
 }
 
-type CapTask = bevy::tasks::Task<(Option<CapOut>, Vec<u8>)>;
+type CapTask = bevy::tasks::Task<Option<CapOut>>;
 
 #[derive(Resource, Default)]
 pub(crate) struct CapJobs {
@@ -147,11 +150,11 @@ impl CapJobs {
             return false;
         }
         let (ow, oh) = (img.texture_descriptor.size.width, img.texture_descriptor.size.height);
-        let Some(data) = img.data.take() else { return false };
-        let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
-            let out = build(&data, ow, oh, max, cutoff);
-            (out, data)
-        });
+        // v2 (2026-12-07): the image keeps its bytes and draws uncapped until the result is back. Taking the bytes left an
+        // empty texture behind, and any material copy that was not refreshed afterwards (cover copies, glow copies, glass)
+        // drew solid black for good; with the original left in place a missed refresh shows the uncapped texture instead.
+        let Some(data) = img.data.clone() else { return false };
+        let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { build(&data, ow, oh, max, cutoff) });
         self.tasks.push((id, task));
         self.pending.insert(id);
         true
@@ -173,30 +176,71 @@ impl CapJobs {
 /// Most finished images written back per frame: each one is a texture upload.
 const FINISH_PER_FRAME: usize = 12;
 
-pub(crate) fn finish(mut jobs: ResMut<CapJobs>, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<StandardMaterial>>, mut commands: Commands) {
+pub(crate) fn finish(
+    mut jobs: ResMut<CapJobs>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    cover_mats: Option<ResMut<Assets<super::cover_fx::CoverMaterial>>>,
+    mut commands: Commands,
+) {
     if jobs.tasks.is_empty() && jobs.waiting.is_empty() {
         return;
     }
     let jobs = &mut *jobs;
     let mut done = 0;
     let mut i = 0;
+    let mut back: Vec<AssetId<Image>> = Vec::new();
     while i < jobs.tasks.len() && done < FINISH_PER_FRAME {
-        let Some((out, original)) = bevy::tasks::block_on(bevy::tasks::futures_lite::future::poll_once(&mut jobs.tasks[i].1)) else {
+        let Some(out) = bevy::tasks::block_on(bevy::tasks::futures_lite::future::poll_once(&mut jobs.tasks[i].1)) else {
             i += 1;
             continue;
         };
         let (id, _) = jobs.tasks.swap_remove(i);
         jobs.pending.remove(&id);
         if let Some(img) = images.get_mut(id) {
-            match out {
-                Some(out) => apply(img, out),
-                None => img.data = Some(original),
+            if let Some(out) = out {
+                apply(img, out);
             }
         }
         for m in jobs.users.remove(&id).unwrap_or_default() {
             let _ = materials.get_mut(m);
         }
+        back.push(id);
         done += 1;
+    }
+    // Merged ground cover (`scatter::merge_cover`) swaps each model's material for a `CoverMaterial` COPY that nobody registered
+    // with `note_user`: it kept the bind group built while the image was still out (empty texture = solid black plants, seen
+    // 2026-12-07 pv9-slope-noon) until `update_push` happened to rewrite it. Touch every cover copy that samples a returned image.
+    if !back.is_empty() {
+        let hit: Vec<_> = materials
+            .iter()
+            .filter(|(_, b)| {
+                [&b.base_color_texture, &b.normal_map_texture, &b.metallic_roughness_texture, &b.emissive_texture, &b.occlusion_texture]
+                    .into_iter()
+                    .flatten()
+                    .any(|t| back.contains(&t.id()))
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for id in hit {
+            let _ = materials.get_mut(id);
+        }
+    }
+    if let (Some(mut cover), false) = (cover_mats, back.is_empty()) {
+        let hit: Vec<_> = cover
+            .iter()
+            .filter(|(_, m)| {
+                let b = &m.base;
+                [&b.base_color_texture, &b.normal_map_texture, &b.metallic_roughness_texture, &b.emissive_texture, &b.occlusion_texture]
+                    .into_iter()
+                    .flatten()
+                    .any(|t| back.contains(&t.id()))
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for id in hit {
+            let _ = cover.get_mut(id);
+        }
     }
     let pending = &jobs.pending;
     jobs.waiting.retain(|(root, ids, was)| {

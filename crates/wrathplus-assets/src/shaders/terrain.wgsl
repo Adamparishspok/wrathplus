@@ -452,6 +452,14 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     // Ground PBR relief: the detail normal's sun N.L change scales the whole lit term, so it still shows
     // where the per-vertex sum is already clamped at white (bright daylight). Both factors are 1 elsewhere.
     primary *= pbr_ao * clamp(1.0 + t.tune.x * pbr_relief * sun_visibility, 0.35, 1.5);
+    // Steep faces, painted lane (2026-12-07, proof far-hill-1): a near-vertical face gets almost no sun at noon and only
+    // the flat ambient, so with fog off the hillsides drew near black (slope-noon-nofog.png) and with fog on the fog
+    // colour filled them into one blue-grey sheet. Sky fill: a steep face is lit at least by the ambient lifted and a
+    // quarter of the sun's colour, as bounce and open sky do on a real cliff. Follows the light rows, so night stays dark.
+    if (wow_light.point_count.z > 0.5) {
+        let sky_fill = wow_light.light_ambient.rgb * 1.6 + wow_light.light_diffuse.rgb * 0.25;
+        primary = max(primary, sky_fill * steep);
+    }
 
     // MCSH baked shadow. With `pixelShaders` and `specular` on, terrain is one pass through
     // `terrainp_s.bls`, which reads the MCSH bit from the blend texture's alpha (1 lit, 0 shadowed)

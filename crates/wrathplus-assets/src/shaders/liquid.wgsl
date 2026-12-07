@@ -588,6 +588,8 @@ fn lake_refl_mirror(sky: vec3<f32>, world_pos: vec3<f32>, v: vec3<f32>, slope: v
     let p0 = smoothstep(0.001, 0.006, max(scene.r, max(scene.g, scene.b))) * mirror_not_sky(scene, dome);
     var ring_rgb = scene * p0;
     var ring_w = p0;
+    // water-pass-7: the darkest tap around the mirror point (see the cap below).
+    var ring_lo = mix(1.0, dot(scene, vec3<f32>(0.30, 0.55, 0.15)), smoothstep(0.001, 0.006, max(scene.r, max(scene.g, scene.b))));
     for (var i = 0; i < 8; i = i + 1) {
         let ang = f32(i) * 0.7853982 + 0.39;
         let rad = select(0.020, 0.045, (i & 1) == 1);
@@ -596,6 +598,8 @@ fn lake_refl_mirror(sky: vec3<f32>, world_pos: vec3<f32>, v: vec3<f32>, slope: v
         let pc = smoothstep(0.001, 0.006, max(c.r, max(c.g, c.b))) * mirror_not_sky(c, dome);
         ring_rgb += c * pc;
         ring_w += pc;
+        // empty texels (nothing drawn there) do not count as dark neighbours
+        ring_lo = min(ring_lo, mix(1.0, dot(c, vec3<f32>(0.30, 0.55, 0.15)), smoothstep(0.001, 0.006, max(c.r, max(c.g, c.b)))));
     }
     let cover = ring_w / 9.0;
     let ring_mean = ring_rgb / max(ring_w, 1e-3);
@@ -611,9 +615,17 @@ fn lake_refl_mirror(sky: vec3<f32>, world_pos: vec3<f32>, v: vec3<f32>, slope: v
     let sky_l = dot(sky, vec3<f32>(0.30, 0.55, 0.15));
     let sc_l = dot(scene_soft, vec3<f32>(0.30, 0.55, 0.15));
     let cap = sky_l * 1.15 + 0.03;
-    let capped = mix(scene_soft, sky, smoothstep(cap, cap * 1.45 + 0.02, sc_l));
-    // The far shore mirrors a touch darker than the world (the painting's inky reflections).
-    return mix(sky, capped * vec3<f32>(0.85, 0.92, 0.97), w_scene * 0.9);
+    let capped0 = mix(scene_soft, sky, smoothstep(cap, cap * 1.45 + 0.02, sc_l));
+    // water-pass-7 (2026-12-07, proof real-sky-1 water-dusk): at dusk the lake's own sky tone is bright, so the cap above
+    // lets a mirrored gap between dark hills through as a pale hard-edged patch. Second cap from the neighbourhood: a
+    // mirror texel may be at most about 2.4x its darkest neighbour within 4.5% of the screen; above that it is dimmed
+    // toward that level (not swapped for sky), so thin bright gaps sink into the dark mirror around them.
+    let capped = capped0;
+    let out0 = mix(sky, capped * vec3<f32>(0.85, 0.92, 0.97), w_scene * 0.9);
+    // Applied to the result, so it also holds where the patch is the sky fallback itself.
+    let o_l = dot(out0, vec3<f32>(0.30, 0.55, 0.15));
+    let cap2 = ring_lo * 2.4 + 0.035;
+    return out0 * min(1.0, mix(1.0, cap2 / max(o_l, 1e-3), smoothstep(cap2, cap2 * 1.5, o_l)));
 }
 
 fn shore_foam(uv: vec2<f32>, t: f32, d: f32) -> f32 {
