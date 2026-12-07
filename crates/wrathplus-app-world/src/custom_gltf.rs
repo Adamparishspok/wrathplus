@@ -137,6 +137,29 @@ fn display_source(display: Option<u32>) -> Option<(String, f32)> {
     (self::display() == Some(display)).then(|| (source_path(), UNIT_SCALE))
 }
 
+/// `<id>=<texture path>,...`: the unit-frame portrait of a dressed display, a texture in the
+/// packs (the booth can only draw the hidden base M2, never the overlay).
+const PORTRAITS_ENV: &str = "WRATHPLUS_CUSTOM_GLTF_PORTRAITS";
+
+/// The portrait image of a dressed display, if [`PORTRAITS_ENV`] names one.
+pub(crate) fn display_portrait(display: Option<u32>) -> Option<String> {
+    static TABLE: std::sync::OnceLock<std::collections::HashMap<u32, String>> =
+        std::sync::OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            std::env::var(PORTRAITS_ENV)
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|e| {
+                    let (id, file) = e.split_once('=')?;
+                    Some((id.trim().parse().ok()?, file.trim().to_owned()))
+                })
+                .collect()
+        })
+        .get(&display?)
+        .cloned()
+}
+
 fn source_path() -> String {
     let path = file().unwrap();
     let name = Path::new(&path)

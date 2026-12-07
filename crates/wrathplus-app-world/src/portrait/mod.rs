@@ -1536,6 +1536,17 @@ fn sync_portraits(
             }
             continue;
         };
+        // A display dressed by a glTF overlay with a portrait image of its own: the booth would
+        // draw the hidden base M2 (another creature's face), so the image stands in for the bake.
+        if let Some(file) = crate::custom_gltf::display_portrait(
+            ent_q.get(unit).ok().and_then(|n| n.display_id),
+        ) {
+            let src = PortraitSource::File(file);
+            if portraits.0.get(token) != Some(&src) {
+                portraits.0.insert(token.to_string(), src);
+            }
+            continue;
+        }
         let (parts, riders, billboards, effects) = look.collect(unit);
         if parts.is_empty() {
             // Not attached yet: a 2D stand-in. The reference blanks the widget (`0x519fcc`) and
