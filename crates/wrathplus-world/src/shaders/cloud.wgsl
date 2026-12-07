@@ -108,7 +108,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     col += base * (1.0 - thick) * 0.22; // thin rim glows
     if painted {
         // Lit by the sun or moon colour, silver-lined; heavy weather darkens the bellies to slate.
-        let lc = cw.light.rgb;
+        // 2026-12-07 (lab proof build-20): by day the kernel's cream tint read as tan, dirty clouds under a high sun.
+        // With the sun high the cloud's own colour goes most of the way to a neutral white; dawn and dusk keep theirs.
+        let high = smoothstep(0.22, 0.62, l.y) * cw.light.w;
+        let grey0 = dot(texel.rgb, vec3<f32>(0.3, 0.5, 0.2));
+        let base = mix(texel.rgb, vec3<f32>(min(grey0 * 1.12, 1.0)) * vec3<f32>(0.985, 0.995, 1.0), 0.75 * high);
+        let lc = mix(cw.light.rgb, vec3<f32>(1.0, 0.99, 0.97), 0.7 * high);
         let top = mix(base, lc, 0.25);
         let under = base * mix(vec3<f32>(0.62, 0.66, 0.80), vec3<f32>(0.38, 0.40, 0.46), cw.weather.w);
         col = mix(under, top, lit);

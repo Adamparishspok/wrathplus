@@ -205,7 +205,7 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     // 2026-12-07 (lab proof build-8 sky-noon-up): with the sun high the wide lobe turned half the sky toward it pale
     // gold-white (it was hidden under the painted domes until now). A high sun keeps a tighter, weaker glow; the low
     // sun's wide golden glow is unchanged.
-    let high = smoothstep(0.30, 0.80, sun.y);
+    let high = smoothstep(0.22, 0.62, sun.y); // was 0.30..0.80: the 10:00 sun kept the wide yellow glow (lab proof build-19)
     // 2026-12-07 (lab proof noon-sun-1): at noon the sun was a pale yellow blob 30 degrees wide with a pink edge and a
     // disc greyer than its own glow. A high sun now keeps only the tight aureole, in white rather than gold.
     let mie = pow(fwd, mix(6.0, 16.0, high)) * mix(0.30, 0.04, high) + pow(fwd, 40.0) * mix(0.35, 0.07, high) + pow(fwd, 400.0) * 0.35;
@@ -245,7 +245,7 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     {
         let by_sun = smoothstep(-0.12, 0.05, sun.y);
         let ldir = normalize(mix(moon, sun, by_sun));
-        let lcol = mix(vec3<f32>(0.20, 0.25, 0.36) * smoothstep(-0.05, 0.15, moon.y) * (0.3 + 0.7 * mix(0.5 - 0.5 * cos(sky.moon.w * 6.2831853), 1.0, 0.3)), sun_col * vec3<f32>(1.0, 0.92, 0.80) * 0.75, by_sun);
+        let lcol = mix(vec3<f32>(0.20, 0.25, 0.36) * smoothstep(-0.05, 0.15, moon.y) * (0.3 + 0.7 * mix(0.5 - 0.5 * cos(sky.moon.w * 6.2831853), 1.0, 0.3)), sun_col * mix(vec3<f32>(1.0, 0.92, 0.80), vec3<f32>(1.0, 0.99, 0.97), high) * mix(0.75, 0.82, high), by_sun); // high sun: white cloud tops, not tan (lab proof build-19)
         let amb = mix(vec3<f32>(0.018, 0.026, 0.05), col * 0.85 + vec3<f32>(0.10, 0.10, 0.12), by_sun);
         let cl = soft_clouds(dir, ldir, lcol, amb, max(0.18, cover) * 0.9 * (1.0 - storm));
         col = mix(col, cl.rgb, cl.a * (1.0 - 0.6 * heavy));
