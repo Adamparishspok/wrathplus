@@ -74,16 +74,54 @@ pub(super) fn whole(m: &mut StandardMaterial, kit: &mut GlassKit, images: &mut A
     m.uv_transform = bevy::math::Affine2::from_scale(Vec2::new(3.0, 4.0));
     m.alpha_mode = AlphaMode::Premultiplied;
     m.metallic = 0.0;
-    m.reflectance = 0.7; // F0 ~0.13: a clear sky mirror by day at most angles, ~1 at grazing
+    // Reflectance and roughness come from the tuning file (`[glass]`), applied here and re-applied live by `retune`.
+    let g = crate::tuning::GlassTuning::default();
+    m.reflectance = g.reflectance;
     // WOW_GLASS_ROUGH overrides (A/B). 0.35 was tried 2026-12-06 against the yellow strip on dusk/night windows and refuted
     // (build-2050-db-1): the strip is not a pane reflection, so the pane stays at 0.05.
-    m.perceptual_roughness = std::env::var("WOW_GLASS_ROUGH").ok().and_then(|v| v.parse().ok()).unwrap_or(0.05);
+    m.perceptual_roughness = rough_env().unwrap_or(g.roughness);
     m.double_sided = true;
     m.cull_mode = None;
     m.normal_map_texture = None; // the bumpy normal map shaded the pane's two triangles differently (tangent handedness): unevenness comes from the per-diamond opacity
     m.metallic_roughness_texture = None;
     m.emissive = LinearRgba::BLACK;
     m.emissive_texture = None;
+}
+
+fn rough_env() -> Option<f32> {
+    std::env::var("WOW_GLASS_ROUGH").ok().and_then(|v| v.parse().ok())
+}
+
+/// Live tuning: when `[glass]` changes (and once after panes first exist), set every pane material's reflectance and
+/// roughness. A pane is a material carrying the shared lattice texture.
+pub(super) fn retune(
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
+    kit: Res<GlassKit>,
+    time: Res<Time<Real>>,
+    mut next: Local<f32>,
+    mut applied: Local<Option<(crate::tuning::GlassTuning, usize)>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    // Twice a second is live enough, and the scan over every material stays off the frame.
+    let now = time.elapsed_secs();
+    if now < *next {
+        return;
+    }
+    *next = now + 0.5;
+    let Some(lattice) = kit.lattice.as_ref() else { return };
+    let g = crate::tuning::WorldTuning::get(&tuning).glass;
+    let panes: Vec<_> = materials.iter().filter(|(_, m)| m.base_color_texture.as_ref() == Some(lattice)).map(|(id, _)| id).collect();
+    if *applied == Some((g, panes.len())) {
+        return;
+    }
+    *applied = Some((g, panes.len()));
+    let rough = rough_env().unwrap_or(g.roughness).clamp(0.02, 1.0);
+    for id in panes {
+        if let Some(m) = materials.get_mut(id) {
+            m.reflectance = g.reflectance.clamp(0.0, 1.0);
+            m.perceptual_roughness = rough;
+        }
+    }
 }
 
 /// The shared bumpy-glass normal map (built once).

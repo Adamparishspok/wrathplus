@@ -168,7 +168,7 @@ impl Plugin for CustomGltfPlugin {
         app.add_plugins(crate::hero_look::HeroLookPlugin);
         app.init_resource::<ModelMaterials>();
         let gp = glow::GlowParams::from_env();
-        app.insert_resource(gp).init_resource::<glow::GlowMaterials>().init_resource::<glass::GlassPending>().init_resource::<glass::GlassKit>().add_systems(Update, (glass::bake_glass, glass::sky_env));
+        app.insert_resource(gp).init_resource::<glow::GlowMaterials>().init_resource::<glass::GlassPending>().init_resource::<glass::GlassKit>().add_systems(Update, (glass::bake_glass, glass::sky_env, glass::retune));
         if gp.enabled {
             app.add_systems(Startup, glow::init_halo)
                 .add_systems(Update, (glow::tend_glow, glow::build_halos, glow::face_halos));

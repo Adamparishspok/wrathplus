@@ -16,6 +16,7 @@ pub struct WorldTuning {
     pub creature: CreatureTuning,
     pub model_light: ModelLightTuning,
     pub flames: FlameTuning,
+    pub glass: GlassTuning,
 }
 
 impl WorldTuning {
@@ -42,6 +43,23 @@ pub struct FlameTuning {
 impl Default for FlameTuning {
     fn default() -> Self {
         Self { intensity: 1.0, range: 1.0, flicker: 1.0, tint: [1.0; 3], flicker_speed: 1.0 }
+    }
+}
+
+/// Window panes (`custom_gltf/glass.rs`). Live: a change re-applies to every pane.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GlassTuning {
+    /// Bevy reflectance: 0.5 is real glass (4% of the light mirrored face-on). 0.7 (before 2026-12-07) mirrored the
+    /// sky as a white rectangle at midday.
+    pub reflectance: f32,
+    /// Perceptual roughness: 0.05 is a clean mirror, higher spreads and dims the reflection. `WOW_GLASS_ROUGH` wins when set.
+    pub roughness: f32,
+}
+
+impl Default for GlassTuning {
+    fn default() -> Self {
+        Self { reflectance: 0.5, roughness: 0.25 }
     }
 }
 
