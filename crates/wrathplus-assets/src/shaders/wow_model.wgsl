@@ -1121,6 +1121,14 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         }
         if (!interior_fogged) { factor *= classic_haze(in.world_position.xyz); }
         var fog_rgb = fog_color.xyz;
+        // Same mid-distance haze tint as the ground (terrain.wgsl, painted maps): with the ground warm and the trees
+        // on it fogged blue, crowns at 200 to 300 yd read paler than the hill behind them (lab farface-9).
+        if (!interior_fogged && wow_light.point_count.z > 0.5) {
+            let hd = length(in.world_position.xyz - view.world_position.xyz);
+            let fl = dot(fog_rgb, vec3<f32>(0.30, 0.55, 0.15));
+            let warm = mix(fog_rgb, vec3<f32>(fl) * vec3<f32>(1.04, 1.07, 0.86), 0.7);
+            fog_rgb = mix(warm, fog_rgb, smoothstep(300.0, 650.0, hd));
+        }
         if (fog_policy == 1u) { fog_rgb = vec3<f32>(0.0); }
         else if (fog_policy == 2u) { fog_rgb = vec3<f32>(1.0); }
         else if (fog_policy == 3u) { fog_rgb = vec3<f32>(0.50196078); }
