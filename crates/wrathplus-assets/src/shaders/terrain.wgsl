@@ -457,7 +457,7 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     // colour filled them into one blue-grey sheet. Sky fill: a steep face is lit at least by the ambient lifted and a
     // quarter of the sun's colour, as bounce and open sky do on a real cliff. Follows the light rows, so night stays dark.
     if (wow_light.point_count.z > 0.5) {
-        let sky_fill = wow_light.light_ambient.rgb * 1.6 + wow_light.light_diffuse.rgb * 0.25;
+        let sky_fill = wow_light.light_ambient.rgb * 1.3 + wow_light.light_diffuse.rgb * 0.25;
         primary = max(primary, sky_fill * steep);
     }
 
@@ -561,7 +561,17 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
             factor = exp(-optical_depth);
         }
         factor *= classic_haze(in.world_position.xyz);
-        tuned = mix(wow_light.fog_color.xyz, tuned, factor);
+        // Mid-distance haze tint (painted maps, 2026-12-07, lab pv11-slope-noon): the blue fog colour washed hills at 150 to
+        // 400 yd to one blue-grey. Up to about 300 yd the haze is a warmer, paler green-grey at the fog's own brightness, so
+        // hills keep their hue; past about 650 yd it is the fog colour again (the far mountains keep their aerial blue).
+        var haze_col = wow_light.fog_color.xyz;
+        if (wow_light.point_count.z > 0.5) {
+            let hd = length(in.world_position.xyz - view.world_position.xyz);
+            let fl = dot(haze_col, vec3<f32>(0.30, 0.55, 0.15));
+            let warm = mix(haze_col, vec3<f32>(fl) * vec3<f32>(1.04, 1.07, 0.86), 0.7);
+            haze_col = mix(warm, haze_col, smoothstep(300.0, 650.0, hd));
+        }
+        tuned = mix(haze_col, tuned, factor);
         // Far banks over the haze (painted maps, 2026-12-06, proof combined-build-5): past about 150 yd the haze takes most
         // of the ground colour, so the variation under it never showed and far hillsides read as flat blue-grey sheets.
         // The same slow noise, as light and shade on the hazed colour, strongest where the haze is.

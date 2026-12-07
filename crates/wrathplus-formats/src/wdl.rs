@@ -52,6 +52,11 @@ fn tile_index(tile_x: u32, tile_y: u32) -> usize {
 
 impl WdlFile {
     /// Read and parse the map's `.wdl` off the patch chain (`World\Maps\<map>\<map>.wdl`).
+    /// A WDL with no tiles: for a map that has no `.wdl`.
+    pub fn empty() -> Self {
+        Self { tiles: (0..64 * 64).map(|_| None).collect() }
+    }
+
     pub fn load(chain: &mut Chain, map: &str) -> Result<Self> {
         let path = format!("World\\Maps\\{map}\\{map}.wdl");
         let bytes = chain

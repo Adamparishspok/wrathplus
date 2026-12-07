@@ -153,6 +153,9 @@ fn stream_wdl(
                     for (_, e) in streamer.loaded.drain() {
                         commands.entity(e).despawn();
                     }
+                    // The old map's heights must go too: kept, the ring was rebuilt from them at once and the
+                    // last map's far mountains stood round the instance (lab raid-902-pass-3, a tan peak over 902).
+                    streamer.wdl = WdlFile::empty();
                     streamer.map_id = map_id;
                 }
             }
