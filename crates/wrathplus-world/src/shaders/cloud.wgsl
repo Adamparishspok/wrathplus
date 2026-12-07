@@ -59,17 +59,35 @@ fn fbm(p_in: vec2<f32>, octaves: i32) -> f32 {
     return s / norm;
 }
 
+// Cellular (Worley) noise, 0 at a cell point to about 1 far from any: round lumps for cauliflower edges.
+fn worley(p: vec2<f32>) -> f32 {
+    let c = vec2<i32>(floor(p));
+    let f = fract(p);
+    var m = 1.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let o = vec2<i32>(x, y);
+            let pt = vec2<f32>(hash2(c + o), hash2(c + o + vec2<i32>(57, 113)));
+            let d = vec2<f32>(o) + pt - f;
+            m = min(m, dot(d, d));
+        }
+    }
+    return sqrt(m);
+}
+
 // Volumetric lane: cloud density at deck position `q` and height `hn` (0 base, 1 top) in the slab. Flat base,
-// tops that thin with height (a higher threshold), edges eaten by a finer noise.
+// tops that thin with height (a higher threshold), edges eaten into round lumps by cellular noise.
 fn vol_dens(q: vec2<f32>, hn: f32, thr: f32, oct: i32) -> f32 {
     if hn < 0.0 || hn > 1.0 {
         return 0.0;
     }
     let n = fbm(q, oct);
-    let t = thr + 0.075 + 0.13 * hn * hn;
-    var d = smoothstep(t, t + 0.06, n) * smoothstep(0.0, 0.08, hn);
-    if d > 0.0 && oct > 3 {
-        d = clamp(d - 0.9 * (1.0 - d) * fbm(q * 5.1 + vec2<f32>(hn * 3.0, 1.7), 3), 0.0, 1.0);
+    let t = thr + 0.05 + 0.15 * hn * hn;
+    var d = smoothstep(t, t + 0.05, n) * smoothstep(0.0, 0.06, hn);
+    if d > 0.0 && d < 0.999 && oct > 3 {
+        // lumps: more eaten higher up (cauliflower tops), almost none at the flat base
+        let w = worley(q * 5.5 + vec2<f32>(hn * 1.5, 0.0)) * 0.65 + worley(q * 12.0 + vec2<f32>(3.1, hn * 2.0)) * 0.35;
+        d = clamp(d - (1.0 - d) * w * (0.7 + 1.2 * hn), 0.0, 1.0);
     }
     return d;
 }
@@ -116,31 +134,32 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var lit = clamp(0.55 + (n - n_sun) * 7.0, 0.0, 1.0) * (1.0 - 0.6 * thick);
     // `weather.x` 2: the volumetric lane (`PaintedSky::volume`, the lab's `[look] cloud_volume`).
     let vol = cw.weather.x > 1.5;
+    var cirrus = 0.0;
     if vol {
         // Several samples through the slab's depth; at each, three taps toward the sun attenuate its light.
-        let steps = i32(clamp(7.0 + 15.0 * (1.0 - dir.y), 7.0, 20.0));
-        const SLAB: f32 = 0.26; // slab thickness as a share of the base height
-        let pd = dir.xz / (dir.y * 0.85 + 0.10) * 1.9;
+        let steps = i32(clamp(8.0 + 22.0 * (1.0 - dir.y), 8.0, 28.0));
+        const SLAB: f32 = 0.17; // slab thickness as a share of the base height
+        let pd = dir.xz / (dir.y * 0.85 + 0.10) * 1.9 * 2.4; // a higher deck: more, smaller clouds
         let ln = normalize(l);
-        let dq = ln.xz * 1.9 * 0.07;
-        let dh = ln.y * 0.07 / SLAB;
+        let dq = ln.xz * 1.9 * 2.4 * 0.045;
+        let dh = ln.y * 0.045 / SLAB;
         let jit = fract(52.9829189 * fract(dot(in.position.xy, vec2<f32>(0.06711056, 0.00583715))));
         var acc = 0.0;
         var light = 0.0;
         var od_total = 0.0;
         for (var i = 0; i < steps; i++) {
             let hn = (f32(i) + jit) / f32(steps);
-            let q = pd * (1.0 + SLAB * hn) + drift;
+            let q = pd * (1.0 + SLAB * hn) + drift * 2.4;
             let d = vol_dens(q, hn, thr, 5);
             if d > 0.01 {
                 var od = 0.0;
                 for (var j = 1; j <= 3; j++) {
                     od += vol_dens(q + dq * f32(j), hn + dh * f32(j), thr, 3);
                 }
-                let t_sun = exp(-od * 2.4);
+                let t_sun = exp(-od * 1.7);
                 let a_i = 1.0 - exp(-d * 12.0 / f32(steps));
                 // tops catch more sky light than bases
-                light += (1.0 - acc) * a_i * (t_sun * 0.9 + 0.10 * hn);
+                light += (1.0 - acc) * a_i * (t_sun * 0.70 + 0.30 * hn + 0.12) * (0.72 + 0.28 * smoothstep(0.0, 0.35, hn));
                 acc += (1.0 - acc) * a_i;
                 od_total += d * 8.0 / f32(steps);
             }
@@ -148,6 +167,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 break;
             }
         }
+        cirrus = smoothstep(thr - 0.02, thr + 0.22, fbm(vec2<f32>(p.x * 0.55 + p.y * 0.2, p.y * 1.5) + vec2<f32>(11.0, 4.0), 5)) * 0.34 * (1.0 - acc);
         body = acc;
         lit = clamp(light / max(acc, 0.001), 0.0, 1.0);
         thick = 1.0 - exp(-od_total * 0.55);
@@ -169,7 +189,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let lc = mix(cw.light.rgb, vec3<f32>(1.0, 0.99, 0.97), 0.7 * high);
         let top = mix(base, lc, 0.25);
         let under = base * mix(vec3<f32>(0.62, 0.66, 0.80), vec3<f32>(0.38, 0.40, 0.46), cw.weather.w);
-        col = mix(under * select(1.0, 0.78, vol), top, select(lit, lit * lit * (3.0 - 2.0 * lit), vol));
+        col = mix(under * select(1.0, 0.88, vol), top, select(lit, lit * lit * (3.0 - 2.0 * lit), vol));
         col += lc * (1.0 - thick) * 0.12 * (1.0 - 0.7 * cw.weather.w);
         col *= 1.0 - 0.35 * cw.weather.w * thick;
         // Internal billows, so a thick core is never one flat grey.
@@ -208,6 +228,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // An overcast deck is opaque, a fair-weather one keeps its soft edges.
         a = body * a_rim * horizon * mix(0.72 + 0.28 * thick, 1.0, cover);
         a = mix(a, a_rim * horizon, heavy);
+    }
+    if vol {
+        // Thin high cirrus behind the cumulus (the flat field, stretched), so the sky is not emptier with the lane on.
+        let ca = cirrus * a_rim * horizon * (1.0 - heavy) * (1.0 - a);
+        let ccol = mix(texel.rgb, vec3<f32>(1.0), 0.55) * mix(0.3, 1.0, cw.light.w);
+        return vec4<f32>(sky_shoulder(col) * a + sky_shoulder(ccol) * ca, a + ca);
     }
     return vec4<f32>(sky_shoulder(col) * a, a);
 }
