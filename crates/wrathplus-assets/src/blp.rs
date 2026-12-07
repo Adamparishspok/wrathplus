@@ -59,7 +59,15 @@ impl AssetLoader for BlpImageLoader {
         let to_io = |e: anyhow::Error| std::io::Error::other(format!("{e:#}"));
         Ok(match settings.variant {
             BlpVariant::WorldArt => world_art_image(
-                for_upload(blp_bytes_to_native_chain(&bytes).map_err(to_io)?),
+                {
+                    let chain = blp_bytes_to_native_chain(&bytes).map_err(to_io)?;
+                    // A skin-colour tint rides the path too (`crate::tinted_texture_url`): the plain
+                    // byte multiply the build tool used to bake into one file per colour.
+                    match crate::tint_of(&ctx.path().to_string()) {
+                        Some(tint) => for_upload(tinted(chain.into_rgba8(), tint)),
+                        None => for_upload(chain),
+                    }
+                },
                 // The address mode rides the asset path (`crate::texture_url`): one `.blp` can be
                 // uploaded under two samplers.
                 crate::sampler_mode_of(&ctx.path().to_string()),
@@ -89,6 +97,21 @@ impl AssetLoader for BlpImageLoader {
     fn extensions(&self) -> &[&str] {
         &["blp"]
     }
+}
+
+/// Every level's colour bytes times `tint / 128`, clamped; alpha kept. `chain` holds pixels.
+fn tinted(
+    mut chain: wrathplus_formats::BlpMipChain,
+    tint: [u8; 3],
+) -> wrathplus_formats::BlpMipChain {
+    for mip in &mut chain.mips {
+        for px in mip.chunks_exact_mut(4) {
+            for (c, t) in px[..3].iter_mut().zip(tint) {
+                *c = (u32::from(*c) * u32::from(t) / 128).min(255) as u8;
+            }
+        }
+    }
+    chain
 }
 
 /// The gamma lanes' uncompressed format: non-sRGB, so the GPU does not linearize on sample.
@@ -136,6 +159,19 @@ fn world_art_image(upload: UploadChain, wrap: (bool, bool)) -> Image {
         anisotropy_clamp: filter.anisotropy_clamp(),
         ..Default::default()
     });
+    // A BLP stored with one uncompressed level (no authored mips) gets a generated, coverage-
+    // preserving chain; authored chains and block-compressed uploads are left exactly as stored.
+    if levels == 1 && format == TextureFormat::Rgba8Unorm && crate::model_mips::enabled() {
+        let sampler = image.sampler.clone();
+        if crate::model_mips::add_mips(&mut image, crate::model_mips::DEFAULT_CUTOFF) {
+            // Keep the process filter policy's anisotropy; only the mip filter is forced above.
+            if let (ImageSampler::Descriptor(new), ImageSampler::Descriptor(old)) =
+                (&mut image.sampler, &sampler)
+            {
+                new.anisotropy_clamp = old.anisotropy_clamp;
+            }
+        }
+    }
     image
 }
 

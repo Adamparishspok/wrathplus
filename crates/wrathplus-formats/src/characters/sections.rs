@@ -15,6 +15,8 @@ const SECTION_FACE: u8 = 1;
 const SECTION_FACIAL_HAIR: u8 = 2;
 const SECTION_HAIR: u8 = 3;
 const SECTION_UNDERWEAR: u8 = 4;
+/// Ours: the head piece's own texture per face and skin colour (tools/head_piece.py).
+const SECTION_HEAD: u8 = 5;
 
 /// The hair variation the type-6 binder falls back to: a literal 1 at `0x478445` and `0x4786f2`.
 const HAIR_SUBSTITUTE_VARIATION: u8 = 1;
@@ -124,6 +126,33 @@ impl CharSections {
     /// only the fur races author it (tauren).
     pub fn skin_extra_texture(&self, race: u8, sex: u8, skin_color: u8) -> Option<&str> {
         self.tex(race, sex, SECTION_SKIN, 0, skin_color, 1)
+    }
+
+    /// The texture for M2 type 8 on a body whose head is its own piece: a head row's
+    /// (`sectionType 5`, ours; variation = face, colour = skin colour) `TextureName[0]`, one whole
+    /// head texture per face and skin colour, else [`Self::skin_extra_texture`].
+    pub fn head_or_skin_extra_texture(
+        &self,
+        race: u8,
+        sex: u8,
+        skin_color: u8,
+        face: u8,
+    ) -> Option<&str> {
+        self.tex(race, sex, SECTION_HEAD, face, skin_color, 0)
+            .or_else(|| self.skin_extra_texture(race, sex, skin_color))
+    }
+
+    /// The tint a head row asks for (`TextureName[1]` = `tint:RRGGBB`, 128 = x1.0): its
+    /// `TextureName[0]` is then one neutral sheet shared by every skin colour, multiplied at load.
+    pub fn head_tint(&self, race: u8, sex: u8, skin_color: u8, face: u8) -> Option<[u8; 3]> {
+        let hex = self
+            .tex(race, sex, SECTION_HEAD, face, skin_color, 1)?
+            .strip_prefix("tint:")?;
+        if hex.len() != 6 || !hex.is_ascii() {
+            return None;
+        }
+        let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+        Some([byte(0)?, byte(2)?, byte(4)?])
     }
 
     /// The hair row's `TextureName[0]`, colour baked in; meshes use [`Self::hair_mesh_texture`].

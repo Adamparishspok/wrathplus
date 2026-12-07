@@ -189,11 +189,41 @@ pub fn sampler_mode_of(path: &str) -> (bool, bool) {
     }
 }
 
-/// The archive path under a [`texture_url`] marker; `None` when unmarked.
+/// The archive path under a [`texture_url`] or [`tinted_texture_url`] marker; `None` when unmarked.
 fn strip_sampler_marker(path: &str) -> Option<String> {
     let (stem, ext) = path.rsplit_once('.')?;
     let (base, tag) = stem.rsplit_once(SAMPLER_MARKER)?;
-    matches!(tag, "rc" | "cr" | "cc").then(|| format!("{base}.{ext}"))
+    (matches!(tag, "rc" | "cr" | "cc") || parse_tint_tag(tag).is_some())
+        .then(|| format!("{base}.{ext}"))
+}
+
+/// The `mpq://` URL of a texture multiplied by `tint` when it is decoded (one neutral sheet per
+/// body, drawn in each skin colour: the head and own-texture body, `tools/build_models.py`). The
+/// tint rides the path, as the sampler mode does, because Bevy keys an `Image` to its path:
+/// `…/head@t80a0ff.blp`, one byte per channel, 128 = x1.0 (so up to x1.99).
+pub fn tinted_texture_url(internal: &str, tint: [u8; 3]) -> String {
+    let path = internal.replace('\\', "/").to_ascii_lowercase();
+    let [r, g, b] = tint;
+    match path.rsplit_once('.') {
+        Some((stem, ext)) => format!("mpq://{stem}{SAMPLER_MARKER}t{r:02x}{g:02x}{b:02x}.{ext}"),
+        None => format!("mpq://{path}{SAMPLER_MARKER}t{r:02x}{g:02x}{b:02x}"),
+    }
+}
+
+/// `tRRGGBB` (a [`tinted_texture_url`] tag) as its three bytes.
+pub fn parse_tint_tag(tag: &str) -> Option<[u8; 3]> {
+    let hex = tag.strip_prefix('t')?;
+    if hex.len() != 6 || !hex.is_ascii() {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
+/// The tint encoded in an asset path by [`tinted_texture_url`]; `None` when unmarked.
+pub fn tint_of(path: &str) -> Option<[u8; 3]> {
+    let (stem, _) = path.rsplit_once('.')?;
+    parse_tint_tag(stem.rsplit_once(SAMPLER_MARKER)?.1)
 }
 
 /// Immutable liquid metadata shared by WMO loaders, decoded once at source registration.

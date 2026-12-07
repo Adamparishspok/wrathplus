@@ -453,12 +453,18 @@ pub(super) fn build_char_skin_materials(
     // single-sided core and alpha-cut two-sided fringe cards, so one set per sidedness.
     let skin_extra = sections
         .tables
-        .skin_extra_texture(look.race, look.sex, look.skin)
+        .head_or_skin_extra_texture(look.race, look.sex, look.skin, look.face)
         .map_or((None, None), |path| {
-            let tex = asset_server.load::<Image>(format!(
-                "mpq://{}",
-                path.replace('\\', "/").to_ascii_lowercase()
-            ));
+            // A head row may share one neutral sheet between skin colours and name its tint.
+            let tex = asset_server.load::<Image>(
+                match sections
+                    .tables
+                    .head_tint(look.race, look.sex, look.skin, look.face)
+                {
+                    Some(tint) => wrathplus_assets::tinted_texture_url(path, tint),
+                    None => format!("mpq://{}", path.replace('\\', "/").to_ascii_lowercase()),
+                },
+            );
             let mut quint_for = |two_sided: bool| {
                 let part = parts.iter().find(|p| {
                     p.char_slot == Some(CharSkinSlot::SkinExtra) && p.two_sided == two_sided
