@@ -180,7 +180,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 break;
             }
         }
-        cirrus = smoothstep(thr - 0.02, thr + 0.22, fbm(vec2<f32>(p.x * 0.55 + p.y * 0.2, p.y * 1.5) + vec2<f32>(11.0, 4.0), 5)) * 0.34 * (1.0 - acc);
+        cirrus = smoothstep(thr + 0.08, thr + 0.34, fbm(vec2<f32>(p.x * 0.8 + p.y * 0.15, p.y * 1.25) + (vec2<f32>(fbm(p * 0.35 + vec2<f32>(3.0, 7.0), 3), fbm(p * 0.35 + vec2<f32>(9.0, 1.0), 3)) - 0.5) * 1.6 + vec2<f32>(11.0, 4.0), 5)) * 0.24 * (1.0 - acc);
         body = acc;
         lit = clamp(light / max(acc, 0.001), 0.0, 1.0);
         thick = 1.0 - exp(-od_total * 0.55);
