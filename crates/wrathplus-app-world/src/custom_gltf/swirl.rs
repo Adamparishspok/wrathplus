@@ -29,7 +29,8 @@ const VIOLET: [f32; 3] = [0.62, 0.35, 1.0];
 #[derive(Resource, Clone, Copy)]
 pub(crate) struct SwirlParams {
     pub enabled: bool,
-    strength: f32,
+    /// Set only by `WOW_PORTAL_SWIRL_STRENGTH`; otherwise the tuning file's `[swirl] strength`.
+    strength: Option<f32>,
     light: f32,
 }
 
@@ -38,7 +39,7 @@ impl SwirlParams {
         let f = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
         Self {
             enabled: std::env::var("WOW_PORTAL_SWIRL").as_deref() != Ok("0"),
-            strength: f("WOW_PORTAL_SWIRL_STRENGTH", 2.5),
+            strength: std::env::var("WOW_PORTAL_SWIRL_STRENGTH").ok().and_then(|v| v.parse().ok()),
             light: f("WOW_PORTAL_SWIRL_LIGHT", 12_000.0).max(0.0),
         }
     }
@@ -214,6 +215,7 @@ pub(super) fn tend_swirl(
     mut commands: Commands,
     time: Res<Time>,
     params: Res<SwirlParams>,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
     mut set: ResMut<SwirlSet>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -227,6 +229,10 @@ pub(super) fn tend_swirl(
     mut last_paint: Local<f32>,
 ) {
     let t = time.elapsed_secs();
+    let st = crate::tuning::WorldTuning::get(&tuning).swirl;
+    let strength = params.strength.unwrap_or(st.strength);
+    let w = st.white.clamp(0.0, 1.0);
+    let glow = LinearRgba::new(VIOLET[0] + (1.0 - VIOLET[0]) * w, VIOLET[1] + (1.0 - VIOLET[1]) * w, VIOLET[2] + (1.0 - VIOLET[2]) * w, 0.0);
     // Load: build each swirl's emissive image once its pictures are in.
     for s in set.0.iter_mut().filter(|s| s.built.is_none() && !s.failed) {
         match build(s, &images) {
@@ -247,7 +253,7 @@ pub(super) fn tend_swirl(
                 ));
                 if let Some(m) = materials.get_mut(s.mat) {
                     m.emissive_texture = Some(b.out.clone());
-                    m.emissive = LinearRgba::new(VIOLET[0], VIOLET[1], VIOLET[2], 0.0) * params.strength;
+                    m.emissive = glow * strength;
                 }
                 info!("swirl: {:?} {} px turning", s.mat, b.px.len());
                 s.built = Some(b);
@@ -262,7 +268,7 @@ pub(super) fn tend_swirl(
     for s in &set.0 {
         let Some(b) = &s.built else { continue };
         if let Some(m) = materials.get_mut(s.mat) {
-            m.emissive = LinearRgba::new(VIOLET[0], VIOLET[1], VIOLET[2], 0.0) * (params.strength * pulse);
+            m.emissive = glow * (strength * pulse);
         }
         if near && t - *last_paint > 1.0 / 15.0 {
             if let Some(d) = images.get_mut(&b.out).and_then(|i| i.data.as_mut()) {

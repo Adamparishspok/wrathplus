@@ -17,6 +17,7 @@ pub struct WorldTuning {
     pub model_light: ModelLightTuning,
     pub flames: FlameTuning,
     pub glass: GlassTuning,
+    pub swirl: SwirlTuning,
 }
 
 impl WorldTuning {
@@ -61,6 +62,23 @@ pub struct GlassTuning {
 impl Default for GlassTuning {
     fn default() -> Self {
         Self { reflectance: 0.5, roughness: 0.5 }
+    }
+}
+
+/// Portal swirl glow (`custom_gltf/swirl.rs`). Live.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SwirlTuning {
+    /// Emissive multiplier. 2.5 (before 2026-12-07) clipped to a flat magenta under the current exposure.
+    /// `WOW_PORTAL_SWIRL_STRENGTH` wins when set.
+    pub strength: f32,
+    /// Share of white in the glow colour, so a bright swirl goes pale and not to one saturated hue.
+    pub white: f32,
+}
+
+impl Default for SwirlTuning {
+    fn default() -> Self {
+        Self { strength: 0.6, white: 0.25 }
     }
 }
 
