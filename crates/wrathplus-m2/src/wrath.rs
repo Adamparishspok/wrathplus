@@ -1073,13 +1073,17 @@ pub fn parse_wrath_skin(bytes: &[u8]) -> Result<WrathSkin> {
     let mut submeshes = Vec::with_capacity(sections_arr.0);
     for i in 0..sections_arr.0 {
         let s = record(sections_raw, i, 48, "SKIN section")?;
-        let triangle_start = s
-            .u16_at(8)
-            .ok_or(WrathError::Truncated("SKIN section triangle start"))?;
+        let level = s
+            .u16_at(2)
+            .ok_or(WrathError::Truncated("SKIN section level"))?;
+        let triangle_start = u32::from(
+            s.u16_at(8)
+                .ok_or(WrathError::Truncated("SKIN section triangle start"))?,
+        ) | (u32::from(level) << 16);
         let triangle_count = s
             .u16_at(10)
             .ok_or(WrathError::Truncated("SKIN section triangle count"))?;
-        let end = usize::from(triangle_start)
+        let end = (triangle_start as usize)
             .checked_add(usize::from(triangle_count))
             .ok_or(WrathError::Truncated("SKIN section triangle range"))?;
         if end > triangles.len() {

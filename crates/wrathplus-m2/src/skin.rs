@@ -5,7 +5,9 @@ pub struct SkinSection {
     /// `skinSectionId`, the geoset id `group*100 + variant` that character geoset selection
     /// toggles; 0 on a single-geoset model.
     pub id: u16,
-    pub triangle_start: u16,
+    /// First index of the section in the skin's triangle table: the record's start (`+0x08`) with its
+    /// level (`+0x02`) as the high 16 bits, so a model may hold more than 65,535 triangle indices.
+    pub triangle_start: u32,
     pub triangle_count: u16,
 }
 

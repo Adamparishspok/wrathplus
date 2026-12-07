@@ -554,7 +554,7 @@ fn render_submeshes(
         )
     };
     let global_indices = |section: &wrathplus_m2::SkinSection| -> Result<Vec<u32>> {
-        let start = usize::from(section.triangle_start);
+        let start = section.triangle_start as usize;
         let end = start
             .checked_add(usize::from(section.triangle_count))
             .context("Wrath skin section triangle range overflow")?;
