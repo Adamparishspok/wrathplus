@@ -29,6 +29,46 @@ use super::char_skin::{
 use super::dress::{part_materials, spawn_group, DressedPart, PartDress};
 use super::merge::{self, DressedGroup, MergedFormsCache};
 
+/// How long a batch the new gear hides keeps drawing. The batches a re-dress reveals are new
+/// entities and reach the screen a frame or more after they spawn; with the old ones despawned at
+/// once the whole body blinked out on every gear change (only the head and held items drew).
+/// Zero under test: the fixtures count the standing parts in the frame of the re-dress.
+const HIDE_LINGER_SECS: f32 = if cfg!(test) { 0.0 } else { 0.25 };
+
+/// A batch the worn gear no longer shows, drawn until `until` ([`HIDE_LINGER_SECS`]) and no longer
+/// a standing part of its unit.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub(in crate::entities) struct HiddenLinger {
+    until: f32,
+}
+
+/// Despawn each lingering batch whose time has run.
+pub(in crate::entities) fn reap_hidden_lingers(
+    mut commands: Commands,
+    time: Res<Time>,
+    q: Query<(Entity, &HiddenLinger)>,
+) {
+    let now = time.elapsed_secs();
+    for (entity, linger) in &q {
+        if now >= linger.until {
+            if let Ok(mut ec) = commands.get_entity(entity) {
+                ec.despawn();
+            }
+        }
+    }
+}
+
+/// Retire a batch the new gear hides: at once with no linger, else after [`HIDE_LINGER_SECS`].
+fn retire_hidden(commands: &mut Commands, child: Entity, now: f32, linger: f32) {
+    if linger <= 0.0 {
+        commands.entity(child).despawn();
+    } else {
+        commands.entity(child).insert(HiddenLinger {
+            until: now + linger,
+        });
+    }
+}
+
 /// What a re-dress writes on a part: its material and its interior, fade and portrait records;
 /// all optional, since a billboard anchor carries a [`DressedPart`] and none of them.
 type PartWrites<'a> = (
@@ -63,17 +103,21 @@ pub(in crate::entities) fn redress_player_looks(
             Without<wrathplus_world::model_fade::DespawnFade>,
         ),
     >,
-    // The standing parts, found again by their batch index.
-    mut standing: Query<(
-        &DressedPart,
-        Option<&DressedGroup>,
-        Option<&mut MeshMaterial3d<WowModelMaterial>>,
-        Option<&mut InteriorLit>,
-        Option<&mut FadeMaterials>,
-        Option<&mut PortraitPart>,
-        Has<RenderFade>,
-        Has<PendingAppearFade>,
-    )>,
+    // The standing parts, found again by their batch index. A lingering hidden batch is no longer
+    // one: a second gear change inside its time must not re-point or keep it.
+    mut standing: Query<
+        (
+            &DressedPart,
+            Option<&DressedGroup>,
+            Option<&mut MeshMaterial3d<WowModelMaterial>>,
+            Option<&mut InteriorLit>,
+            Option<&mut FadeMaterials>,
+            Option<&mut PortraitPart>,
+            Has<RenderFade>,
+            Has<PendingAppearFade>,
+        ),
+        Without<HiddenLinger>,
+    >,
     stores: Query<&ObjectStore>,
     creatures: Option<Res<Creatures>>,
     displays: Option<Res<ItemDisplays>>,
@@ -205,7 +249,7 @@ pub(in crate::entities) fn redress_player_looks(
                         ec.despawn();
                     }
                 }
-                commands.entity(child).despawn();
+                retire_hidden(&mut commands, child, now, HIDE_LINGER_SECS);
                 hidden += 1;
                 continue;
             }
@@ -336,6 +380,31 @@ mod tests {
     use super::super::super::display::{empty_display, EntityPart};
     use super::super::super::{BoneAttach, Creatures};
     use super::*;
+
+    /// A hidden batch with a linger keeps drawing until its time, then is despawned; with none it
+    /// goes at once.
+    #[test]
+    fn a_hidden_batch_lingers_then_despawns() {
+        let mut app = App::new();
+        app.add_plugins(bevy::time::TimePlugin);
+        app.add_systems(Update, reap_hidden_lingers);
+        let (kept, gone) = {
+            let world = app.world_mut();
+            let kept = world.spawn_empty().id();
+            let gone = world.spawn_empty().id();
+            let mut commands = world.commands();
+            retire_hidden(&mut commands, kept, 0.0, 1.0e6);
+            retire_hidden(&mut commands, gone, 0.0, 0.0);
+            world.flush();
+            (kept, gone)
+        };
+        app.update();
+        assert!(app.world().get_entity(gone).is_err());
+        assert!(app.world().get::<HiddenLinger>(kept).is_some());
+        app.world_mut().get_mut::<HiddenLinger>(kept).unwrap().until = 0.0;
+        app.update();
+        assert!(app.world().get_entity(kept).is_err());
+    }
 
     /// One synthetic body batch at `geoset`.
     fn part(geoset: u16) -> EntityPart {

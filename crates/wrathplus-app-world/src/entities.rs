@@ -677,7 +677,11 @@ impl Plugin for EntitiesPlugin {
                 (spell_fx::fire_fx_anim_events, spell_fx::advance_fx_anim),
                 // A gear change re-dresses the standing visual in place, every attachment left
                 // alone as in the reference; a new corpse arms its Dead or Drowned pose.
-                (attach::redress_player_looks, corpse::pose_corpses),
+                (
+                    attach::redress_player_looks,
+                    attach::reap_hidden_lingers,
+                    corpse::pose_corpses,
+                ),
                 // A mount change re-seats the rig on the mount's attachment 0 or back, as the
                 // reference re-parents the body model (`0x712f70`, `0x713020`).
                 reseat_mounts,

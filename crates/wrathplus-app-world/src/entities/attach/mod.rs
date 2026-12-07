@@ -83,7 +83,7 @@ impl BodyPartsDesc<'_, '_> {
         rows.into_iter().map(|(_, l)| l).collect()
     }
 }
-pub(super) use redress::redress_player_looks;
+pub(super) use redress::{reap_hidden_lingers, redress_player_looks};
 
 /// Set up the skinned instance of a creature, player body or animated GameObject: the pose
 /// buffer, the palette slot and the global-sequence drive; the sequence clock is
