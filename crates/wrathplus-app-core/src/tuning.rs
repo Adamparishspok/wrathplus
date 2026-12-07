@@ -18,6 +18,7 @@ pub struct WorldTuning {
     pub flames: FlameTuning,
     pub glass: GlassTuning,
     pub swirl: SwirlTuning,
+    pub terrain_rock: TerrainRockTuning,
 }
 
 impl WorldTuning {
@@ -79,6 +80,25 @@ pub struct SwirlTuning {
 impl Default for SwirlTuning {
     fn default() -> Self {
         Self { strength: 0.6, white: 0.25 }
+    }
+}
+
+/// Rock props drawn with the terrain's own rock and moss tiles (`custom_gltf/terrain_rock.rs`). Live.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TerrainRockTuning {
+    /// World units per tile repeat: the larger, the bigger the rock grain.
+    pub tile: f32,
+    /// Up-facing share of the surface normal (0 to 1) where moss starts, and where it is full. Steeper faces stay bare rock.
+    pub moss_start: f32,
+    pub moss_full: f32,
+    /// Moss strength (x): 0 is bare rock everywhere, 1 the full cover.
+    pub moss: f32,
+}
+
+impl Default for TerrainRockTuning {
+    fn default() -> Self {
+        Self { tile: 6.0, moss_start: 0.55, moss_full: 0.8, moss: 1.0 }
     }
 }
 

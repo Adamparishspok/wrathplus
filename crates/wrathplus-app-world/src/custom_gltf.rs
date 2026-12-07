@@ -38,6 +38,7 @@ use std::path::Path;
 
 mod aura_models;
 mod cover_fx;
+mod terrain_rock;
 mod flames;
 mod gameobjects;
 mod glass;
@@ -200,6 +201,10 @@ impl Plugin for CustomGltfPlugin {
                     app.add_systems(Update, cover_fx::update_push);
                 }
             }
+            bevy::asset::embedded_asset!(app, "terrain_rock.wgsl");
+            app.add_plugins(MaterialPlugin::<terrain_rock::TerrainRockMaterial>::default())
+                .init_resource::<terrain_rock::TerrainRockKit>()
+                .add_systems(Update, terrain_rock::retune);
             if tree_lod::enabled() {
                 bevy::asset::embedded_asset!(app, "tree_card.wgsl");
                 app.add_plugins(MaterialPlugin::<tree_lod::TreeCardMaterial>::default());
@@ -335,6 +340,10 @@ struct Prop {
     /// (`atan2(dy, dx)` of the downhill side). The top moves that way, about the origin, after the yaw. Absent: upright.
     #[serde(default)]
     tilt: Option<[f32; 2]>,
+    /// The prop is drawn with the terrain's cliff rock and moss tiles (triplanar, world space), not its own texture, so it
+    /// blends with the ground (`terrain_rock.rs`). Absent: its own material.
+    #[serde(default)]
+    terrain_rock: bool,
 }
 
 impl Prop {
@@ -577,6 +586,10 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
     if p.model.contains("grass") {
         let h = (p.pos[0] * 12.9898 + p.pos[1] * 78.233).sin() * 43758.547;
         e.insert(GroundCover(h - h.floor()));
+    }
+    // Not proven yet (build 40: the material takes no sun): the flag is honoured only with WOW_TERRAIN_ROCK=1.
+    if p.terrain_rock && std::env::var("WOW_TERRAIN_ROCK").as_deref() == Ok("1") {
+        e.insert(terrain_rock::TerrainRock);
     }
     e.observe(make_unlit);
     if (p.kind == "rimcliff" || p.model.contains("cliff") || p.model.contains("rock_ledge")) && cliff_look_on() {
@@ -876,7 +889,7 @@ pub(crate) fn make_unlit(
     ready: On<SceneInstanceReady>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
-    (gains, prop_glow, mut capped, mut cap_jobs, root_vis, mut glass_set, mut glass_kit): (Query<&PropGain>, Query<&glow::PropGlow>, Local<std::collections::HashSet<AssetId<Image>>>, ResMut<texcap::CapJobs>, Query<&Visibility>, ResMut<glass::GlassPending>, ResMut<glass::GlassKit>),
+    (gains, prop_glow, mut capped, mut cap_jobs, root_vis, mut glass_set, mut glass_kit, rock_flag, mut rock_kit, mut rock_mats): (Query<&PropGain>, Query<&glow::PropGlow>, Local<std::collections::HashSet<AssetId<Image>>>, ResMut<texcap::CapJobs>, Query<&Visibility>, ResMut<glass::GlassPending>, ResMut<glass::GlassKit>, Query<(), With<terrain_rock::TerrainRock>>, ResMut<terrain_rock::TerrainRockKit>, ResMut<Assets<terrain_rock::TerrainRockMaterial>>),
     tuning: Option<Res<crate::tuning::WorldTuning>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -992,6 +1005,17 @@ pub(crate) fn make_unlit(
         glow_set.set_base(h.id(), base);
         lit_set.0.insert(h.id());
         commands.entity(e).insert(MeshMaterial3d(h));
+    }
+    // Terrain-rock props: last, so it wins over every per-material edit and copy above. One shared material for all of them.
+    if rock_flag.contains(ready.entity) {
+        let rock_tuning = crate::tuning::WorldTuning::get(&tuning).terrain_rock;
+        if let Some(rock) = rock_kit.material(&mut images, &mut rock_mats, &rock_tuning, lit) {
+            for e in children.iter_descendants(ready.entity) {
+                if handles.contains(e) {
+                    commands.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(rock.clone()));
+                }
+            }
+        }
     }
     if !swirl_meshes.is_empty() {
         commands.entity(ready.entity).insert(swirl::SwirlProp::new(swirl_meshes));

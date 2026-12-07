@@ -1,0 +1,163 @@
+//! Rock props drawn with the terrain's own rock and moss tiles, so they blend with the ground they sit on.
+//!
+//! A layout prop with `terrain_rock: true` ([`TerrainRock`] on its root) has every mesh's material swapped, once its scene is
+//! ready, for the one shared [`TerrainRockMaterial`]: the standard PBR material plus `terrain_rock.wgsl`'s fragment stage, which
+//! samples the cliff rock tile triplanar in world space (the grain never stretches on a steep face and runs on across touching
+//! rocks) and lays the moss tile over the up-facing parts. Sun, ambient, shadows and fog are the stock ones.
+//!
+//! The tiles are the terrain's: `$WOW_GROUND_MATERIALS/{cliff_rock,moss}/{albedo,normal}.png` (see `wrathplus-assets`
+//! `ground_pbr`). Missing folder or file: one warning, and flagged props keep their own material.
+
+use std::path::PathBuf;
+
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
+use bevy::shader::ShaderRef;
+
+use crate::tuning::TerrainRockTuning;
+
+/// On a prop root whose meshes take the terrain's rock look (the layout's `terrain_rock` flag).
+#[derive(Component)]
+pub(crate) struct TerrainRock;
+
+pub(crate) type TerrainRockMaterial = ExtendedMaterial<StandardMaterial, TerrainRockExt>;
+
+/// The four tiles and the look parameters (`params`: x tile size in world units, y moss start, z moss full, w moss strength).
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
+pub(crate) struct TerrainRockExt {
+    #[texture(100)]
+    #[sampler(101)]
+    pub rock_albedo: Option<Handle<Image>>,
+    #[texture(102)]
+    #[sampler(103)]
+    pub rock_normal: Option<Handle<Image>>,
+    #[texture(104)]
+    #[sampler(105)]
+    pub moss_albedo: Option<Handle<Image>>,
+    #[texture(106)]
+    #[sampler(107)]
+    pub moss_normal: Option<Handle<Image>>,
+    #[uniform(108)]
+    pub params: Vec4,
+}
+
+pub(super) fn params_of(t: &TerrainRockTuning) -> Vec4 {
+    Vec4::new(t.tile.max(0.1), t.moss_start, t.moss_full.max(t.moss_start + 0.01), t.moss.max(0.0))
+}
+
+impl MaterialExtension for TerrainRockExt {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://wrathplus_app_world/terrain_rock.wgsl".into()
+    }
+}
+
+/// The shared material, built on the first flagged prop; `tried` keeps a missing tile set to one warning.
+#[derive(Resource, Default)]
+pub(crate) struct TerrainRockKit {
+    tried: bool,
+    material: Option<Handle<TerrainRockMaterial>>,
+}
+
+impl TerrainRockKit {
+    /// The shared material, loading the tiles the first time. None when the tiles are unavailable.
+    pub(super) fn material(
+        &mut self,
+        images: &mut Assets<Image>,
+        mats: &mut Assets<TerrainRockMaterial>,
+        tuning: &TerrainRockTuning,
+        lit: bool,
+    ) -> Option<Handle<TerrainRockMaterial>> {
+        if !self.tried {
+            self.tried = true;
+            match load_tiles(images) {
+                Ok([ra, rn, ma, mn]) => {
+                    let base = StandardMaterial {
+                        base_color: Color::WHITE,
+                        perceptual_roughness: 0.9,
+                        metallic: 0.0,
+                        reflectance: 0.2,
+                        double_sided: true,
+                        cull_mode: None,
+                        unlit: !lit,
+                        ..default()
+                    };
+                    let extension = TerrainRockExt {
+                        rock_albedo: Some(ra),
+                        rock_normal: Some(rn),
+                        moss_albedo: Some(ma),
+                        moss_normal: Some(mn),
+                        params: params_of(tuning),
+                    };
+                    self.material = Some(mats.add(TerrainRockMaterial { base, extension }));
+                }
+                Err(why) => warn!("terrain_rock: {why}; flagged props keep their own material"),
+            }
+        }
+        self.material.clone()
+    }
+}
+
+fn load_tiles(images: &mut Assets<Image>) -> Result<[Handle<Image>; 4], String> {
+    let root = std::env::var_os("WOW_GROUND_MATERIALS").map(PathBuf::from).ok_or("WOW_GROUND_MATERIALS unset")?;
+    let mut one = |dir: &str, file: &str| -> Result<Handle<Image>, String> {
+        let path = root.join(dir).join(file);
+        let src = image::open(&path).map_err(|e| format!("{}: {e}", path.display()))?.to_rgba8();
+        Ok(images.add(tile_image(&src)))
+    };
+    // Albedo stays raw (Unorm), as every other prop's base colour does (see `make_unlit`); normal maps are linear data.
+    Ok([one("cliff_rock", "albedo.png")?, one("cliff_rock", "normal.png")?, one("moss", "albedo.png")?, one("moss", "normal.png")?])
+}
+
+/// A repeat-addressed Rgba8Unorm image with a full mip chain (box-ish filter via `imageops::resize`).
+fn tile_image(src: &image::RgbaImage) -> Image {
+    let (w, h) = src.dimensions();
+    let mut data = src.as_raw().clone();
+    let (mut cw, mut ch, mut levels) = (w, h, 1u32);
+    while cw > 1 || ch > 1 {
+        cw = (cw / 2).max(1);
+        ch = (ch / 2).max(1);
+        let level = image::imageops::resize(src, cw, ch, image::imageops::FilterType::Triangle);
+        data.extend_from_slice(level.as_raw());
+        levels += 1;
+    }
+    let mut img = Image::new(
+        Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.texture_descriptor.mip_level_count = levels;
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        address_mode_w: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..default()
+    });
+    img
+}
+
+/// Live tuning: write `[terrain_rock]` into the shared material's uniform when it changes.
+pub(super) fn retune(
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
+    kit: Res<TerrainRockKit>,
+    mut applied: Local<Option<TerrainRockTuning>>,
+    mut mats: ResMut<Assets<TerrainRockMaterial>>,
+) {
+    let Some(h) = kit.material.as_ref() else { return };
+    let t = crate::tuning::WorldTuning::get(&tuning).terrain_rock;
+    if *applied == Some(t) {
+        return;
+    }
+    if let Some(m) = mats.get_mut(h) {
+        m.extension.params = params_of(&t);
+        *applied = Some(t);
+    }
+}

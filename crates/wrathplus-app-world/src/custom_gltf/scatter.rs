@@ -533,6 +533,7 @@ pub(super) fn stream_scatter(
                             map: Some(map.0),
                             glow: Some(0.0),
                             home: None,
+                            terrain_rock: false,
                         };
                         let e = spawn_prop(&mut commands, &assets, &layout.0, &p);
                         commands.entity(e).remove::<GroundCover>().insert(MergedCover(tfs)).observe(merge_cover);
@@ -556,6 +557,7 @@ pub(super) fn stream_scatter(
                         map: Some(map.0),
                         glow: Some(0.0),
                         home: None,
+                        terrain_rock: false,
                     };
                     g.live.push(spawn_prop(&mut commands, &assets, &layout.0, &p));
                 }
