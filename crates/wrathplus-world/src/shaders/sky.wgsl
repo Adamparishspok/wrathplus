@@ -206,8 +206,10 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     // gold-white (it was hidden under the painted domes until now). A high sun keeps a tighter, weaker glow; the low
     // sun's wide golden glow is unchanged.
     let high = smoothstep(0.30, 0.80, sun.y);
-    let mie = pow(fwd, mix(6.0, 16.0, high)) * mix(0.30, 0.10, high) + pow(fwd, 40.0) * mix(0.35, 0.20, high) + pow(fwd, 400.0) * 0.35;
-    let gold = mix(sun_col, vec3<f32>(1.0, 0.80, 0.50), 0.5);
+    // 2026-12-07 (lab proof noon-sun-1): at noon the sun was a pale yellow blob 30 degrees wide with a pink edge and a
+    // disc greyer than its own glow. A high sun now keeps only the tight aureole, in white rather than gold.
+    let mie = pow(fwd, mix(6.0, 16.0, high)) * mix(0.30, 0.04, high) + pow(fwd, 40.0) * mix(0.35, 0.07, high) + pow(fwd, 400.0) * 0.35;
+    let gold = mix(mix(sun_col, vec3<f32>(1.0, 0.80, 0.50), 0.5), vec3<f32>(1.0, 0.98, 0.93), high * 0.85);
     col = mix(col, gold, clamp(mie, 0.0, 0.85) * smoothstep(-0.12, 0.02, sun.y) * (1.0 - 0.85 * storm));
     // Golden hour: the low sky warms on the sun's side and blushes rose opposite it.
     let az_sun = normalize(vec2<f32>(sun.x, sun.z) + vec2<f32>(1e-5, 0.0));
@@ -281,6 +283,9 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
 
     // The sun: a hot disc with a soft limb, a tight halo and bloom, warmer and larger when low.
     let sun_vis = smoothstep(-0.03, 0.02, sun.y) * (1.0 - 0.92 * storm);
+    // The disc is drawn after the highlight shoulder so it stays the brightest thing in the sky.
+    var disc_k = 0.0;
+    var disc_col = vec3<f32>(1.0);
     if (sun_vis > 0.0) {
         let r = radians(1.25) * mix(1.0, max(sky.weather.w, 1.0), 0.45);
         let ang = acos(clamp(cs, -1.0, 1.0));
@@ -289,12 +294,13 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
         let limb = 1.0 - 0.25 * pow(clamp(ang / r, 0.0, 1.0), 2.0);
         let halo = exp(-ang / (r * 1.4)) * 0.55 + exp(-ang / (r * 6.0)) * 0.22;
         col = mix(col, mix(gold, core, 0.5), clamp(halo, 0.0, 1.0) * sun_vis);
-        col = mix(col, core * limb * 1.15, disc * sun_vis);
+        disc_k = disc * sun_vis;
+        disc_col = min(core * (0.9 + 0.1 * limb) * 1.02, vec3<f32>(1.0));
     }
 
     // Lightning: the whole sky lights cold.
     col = mix(col, vec3<f32>(0.80, 0.85, 1.0), sky.weather.z * 0.55);
-    return sky_shoulder(col);
+    return mix(sky_shoulder(col), disc_col, disc_k);
 }
 
 @fragment
