@@ -134,6 +134,12 @@ pub struct ClutterConfig {
 }
 
 impl ClutterConfig {
+    /// The density for `map`: the same on every map.
+    pub fn density_on(&self, map: u32) -> f32 {
+        let _ = map; // per-map off switch tried and reverted 2026-12-06: clutter is the main cover on open slopes
+        self.density
+    }
+
     /// The ground cover as the reference's `frillDensity`, cells visited per chunk; the
     /// `WorldDetail` slider stops are 16/32/48 (`SetWorldDetail`, `0x488dd0`).
     pub fn frill_density(&self) -> f32 {

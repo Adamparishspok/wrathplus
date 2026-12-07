@@ -531,6 +531,10 @@ frame:SetScript("OnEvent", function(_, event, message)
       -- land. loot_kill closes it a second later if it is still open.
       for slot = GetNumLootItems(), 1, -1 do LootSlot(slot) end
       emptied_at = GetTime()
+    elseif not C.active then
+      -- No fight of ours: the window came from an interact (a quest gather node is a chest). Nothing took
+      -- its item before (play-through 2026-12-06: Oat Sheaf stayed 0/6 with the window open), so take it all.
+      for slot = GetNumLootItems(), 1, -1 do LootSlot(slot) end
     end
     return
   end

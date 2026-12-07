@@ -836,7 +836,7 @@ fn stream_terrain(
                 tx as u32,
                 ty as u32,
                 &clutter.catalog,
-                clutter_cfg.density,
+                clutter_cfg.density_on(map_id),
                 &mut clutter_ents,
             );
             tile.clutter = clutter_ents;
@@ -1131,6 +1131,7 @@ fn rescatter_clutter(
     adts: Res<Assets<AdtTile>>,
     clutter: Option<Res<GroundClutter>>,
     cfg: Res<ClutterConfig>,
+    current_map: Option<Res<CurrentMap>>,
     mut last: Local<Option<f32>>,
 ) {
     let prev = last.replace(cfg.density);
@@ -1157,7 +1158,7 @@ fn rescatter_clutter(
             tx as u32,
             ty as u32,
             &clutter.catalog,
-            cfg.density,
+            cfg.density_on(current_map.as_ref().map_or(0, |m| m.0)),
             &mut tile.clutter,
         );
         n += 1;
