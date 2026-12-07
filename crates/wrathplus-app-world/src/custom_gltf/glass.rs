@@ -68,15 +68,19 @@ pub(super) fn whole(m: &mut StandardMaterial, kit: &mut GlassKit, images: &mut A
         return;
     }
     // Premultiplied colour = the pane's own body (a faint green-blue haze); alpha = how much of the room it hides.
-    m.base_color = Color::linear_rgba(0.012, 0.022, 0.024, 0.34);
-    m.base_color_texture = None;
+    // The diamond lattice texture carries it: opaque dark lead lines over a tinted pane whose opacity varies a little diamond to diamond.
+    m.base_color = Color::WHITE;
+    m.base_color_texture = Some(kit.lattice(images));
+    m.uv_transform = bevy::math::Affine2::from_scale(Vec2::new(3.0, 4.0));
     m.alpha_mode = AlphaMode::Premultiplied;
     m.metallic = 0.0;
-    m.reflectance = 0.62;
-    m.perceptual_roughness = 0.05;
+    m.reflectance = 0.7; // F0 ~0.13: a clear sky mirror by day at most angles, ~1 at grazing
+    // WOW_GLASS_ROUGH overrides (A/B). 0.35 was tried 2026-12-06 against the yellow strip on dusk/night windows and refuted
+    // (build-2050-db-1): the strip is not a pane reflection, so the pane stays at 0.05.
+    m.perceptual_roughness = std::env::var("WOW_GLASS_ROUGH").ok().and_then(|v| v.parse().ok()).unwrap_or(0.05);
     m.double_sided = true;
     m.cull_mode = None;
-    m.normal_map_texture = Some(kit.normal(images));
+    m.normal_map_texture = None; // the bumpy normal map shaded the pane's two triangles differently (tangent handedness): unevenness comes from the per-diamond opacity
     m.metallic_roughness_texture = None;
     m.emissive = LinearRgba::BLACK;
     m.emissive_texture = None;
@@ -86,9 +90,54 @@ pub(super) fn whole(m: &mut StandardMaterial, kit: &mut GlassKit, images: &mut A
 #[derive(Resource, Default)]
 pub(crate) struct GlassKit {
     normal: Option<Handle<Image>>,
+    lattice: Option<Handle<Image>>,
 }
 
 impl GlassKit {
+    /// Leaded diamond lattice, premultiplied: a 128 px tile of 2 x 2 diamonds (tiled by `uv_transform`). Lead = opaque dark, pane = faint
+    /// blue-green tint at 0.40-0.58 opacity, a little different per diamond (hand-blown panes).
+    fn lattice(&mut self, images: &mut Assets<Image>) -> Handle<Image> {
+        self.lattice
+            .get_or_insert_with(|| {
+                const N: usize = 128;
+                let mut d = Vec::with_capacity(N * N * 4);
+                for j in 0..N {
+                    for i in 0..N {
+                        let (u, v) = (i as f32 / N as f32, j as f32 / N as f32);
+                        // diamond lattice: lines along u+v = k/2 and u-v = k/2 (period 0.5 = one diamond cell)
+                        let dist = |t: f32| {
+                            let f = (t * 2.0).rem_euclid(1.0);
+                            (f.min(1.0 - f)) / 2.0
+                        };
+                        let line = dist(u + v).min(dist(u - v));
+                        let lead = 1.0 - ((line - 0.012) / 0.012).clamp(0.0, 1.0);
+                        // per-diamond variation: cell id of the diamond containing the texel
+                        let (cu, cv) = (((u + v) * 2.0).floor() as i32, ((u - v) * 2.0).floor() as i32);
+                        let hsh = (((cu * 73 + cv * 151) as f32 * 12.9898).sin() * 43758.547).fract().abs();
+                        let a = 0.42 + 0.08 * hsh;
+                        let tint = [0.020 + 0.01 * hsh, 0.036, 0.040 - 0.008 * hsh];
+                        let glass = tint.map(|t| t * a);
+                        let lead_rgb = [0.030, 0.026, 0.024];
+                        let px = [0, 1, 2].map(|c| glass[c] * (1.0 - lead) + lead_rgb[c] * lead);
+                        let al = a * (1.0 - lead) + lead;
+                        d.extend(px.map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8));
+                        d.push((al.clamp(0.0, 1.0) * 255.0) as u8);
+                    }
+                }
+                let mut img = Image::new(Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: 1 }, TextureDimension::D2, d, TextureFormat::Rgba8Unorm, RenderAssetUsages::default());
+                img.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+                    address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                    address_mode_v: bevy::image::ImageAddressMode::Repeat,
+                    mag_filter: bevy::image::ImageFilterMode::Linear,
+                    min_filter: bevy::image::ImageFilterMode::Linear,
+                    mipmap_filter: bevy::image::ImageFilterMode::Linear,
+                    ..default()
+                });
+                images.add(img)
+            })
+            .clone()
+    }
+
     fn normal(&mut self, images: &mut Assets<Image>) -> Handle<Image> {
         self.normal
             .get_or_insert_with(|| {

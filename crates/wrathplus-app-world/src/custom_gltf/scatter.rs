@@ -254,10 +254,18 @@ pub(super) fn merge_cover(
     tf_q: Query<&Transform>,
     parent_q: Query<&ChildOf>,
     mut meshes: ResMut<Assets<Mesh>>,
+    std_mats: Res<Assets<StandardMaterial>>,
+    cover_mats: Option<ResMut<Assets<super::cover_fx::CoverMaterial>>>,
+    mat_q: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut swapped: Local<HashMap<AssetId<StandardMaterial>, Handle<super::cover_fx::CoverMaterial>>>,
     mut commands: Commands,
 ) {
     use bevy::mesh::PrimitiveTopology;
     let Ok(MergedCover(inst)) = cover.get(ready.entity) else { return };
+    // tree_lod's layout cells (CoverFade) never cast; the scatter cells cast with the stock material, as with WOW_COVER_FX=0
+    let no_cast = fade.get(ready.entity).is_ok() || !super::cover_fx::shadow();
+    let fx = super::cover_fx::enabled() && no_cast;
+    let mut cover_mats = cover_mats;
     for e in children.iter_descendants(ready.entity) {
         let Ok(Mesh3d(h)) = mesh_q.get(e) else { continue };
         let Some(src) = meshes.get(h) else { continue };
@@ -272,7 +280,7 @@ pub(super) fn merge_cover(
             cur = parent_q.get(p).ok().map(|c| c.parent());
         }
         let local = up * tf_q.get(e).copied().unwrap_or_default();
-        let Some((out, lo, hi)) = merge_mesh(src, inst, local) else { continue };
+        let Some((out, lo, hi)) = merge_mesh(src, inst, local, fx) else { continue };
         // the merged mesh lives in the render world only, so its bounds are set here (calculate_bounds can't read it)
         let up_inv = Transform::from_matrix(up.to_matrix().inverse());
         commands.entity(e).insert((
@@ -280,8 +288,24 @@ pub(super) fn merge_cover(
             up_inv,
             bevy::camera::primitives::Aabb::from_min_max(lo, hi),
         ));
-        // tree_lod's layout clutter casts no shadow
-        if fade.get(ready.entity).is_ok() {
+        // the bend/sway material: a copy of the model's own (already lit-adjusted) material plus the cover vertex stage
+        if fx {
+            if let (Ok(MeshMaterial3d(h)), Some(cover_mats)) = (mat_q.get(e), cover_mats.as_mut()) {
+                let id = h.id();
+                let nh = match swapped.get(&id) {
+                    Some(nh) => Some(nh.clone()),
+                    None => std_mats.get(h).map(|m| {
+                        let nh = cover_mats.add(super::cover_fx::CoverMaterial { base: m.clone(), extension: Default::default() });
+                        swapped.insert(id, nh.clone());
+                        nh
+                    }),
+                };
+                if let Some(nh) = nh {
+                    commands.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(nh));
+                }
+            }
+        }
+        if no_cast {
             commands.entity(e).insert(bevy::light::NotShadowCaster);
         }
     }
@@ -289,7 +313,7 @@ pub(super) fn merge_cover(
 
 /// `src` once per instance (each placed by `instance * local`) as one triangle-list mesh, with its bounds; None for an
 /// attribute type it can't repeat.
-fn merge_mesh(src: &Mesh, inst: &[Transform], local: Transform) -> Option<(Mesh, Vec3, Vec3)> {
+fn merge_mesh(src: &Mesh, inst: &[Transform], local: Transform, fx: bool) -> Option<(Mesh, Vec3, Vec3)> {
     use bevy::asset::RenderAssetUsages;
     use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as V};
     let nv = src.count_vertices();
@@ -303,6 +327,9 @@ fn merge_mesh(src: &Mesh, inst: &[Transform], local: Transform) -> Option<(Mesh,
     let mut ok = true;
     for (attr, vals) in src.attributes() {
         let id = attr.id;
+        if fx && id == Mesh::ATTRIBUTE_UV_1.id {
+            continue;
+        }
         let merged = match vals {
             V::Float32x3(v) if id == Mesh::ATTRIBUTE_POSITION.id => {
                 let mut o = Vec::with_capacity(v.len() * inst.len());
@@ -347,6 +374,20 @@ fn merge_mesh(src: &Mesh, inst: &[Transform], local: Transform) -> Option<(Mesh,
     }
     if !ok || inst.is_empty() {
         return None;
+    }
+    if fx {
+        // UV_1: each tuft's root (x, z) packed, and the vertex's height above the root (cover_fx.wgsl)
+        if let Some(V::Float32x3(pos)) = src.attribute(Mesh::ATTRIBUTE_POSITION) {
+            let mut o = Vec::with_capacity(pos.len() * inst.len());
+            for t in inst {
+                let m = (*t * local).to_matrix();
+                for p in pos {
+                    let q = m.transform_point3(Vec3::from(*p));
+                    o.push(super::cover_fx::pack(t.translation.x, t.translation.z, q.y - t.translation.y));
+                }
+            }
+            out.insert_attribute(Mesh::ATTRIBUTE_UV_1, V::Float32x2(o));
+        }
     }
     let mut all = Vec::with_capacity(idx.len() * inst.len());
     for k in 0..inst.len() as u32 {
@@ -527,12 +568,12 @@ mod tests {
         tri.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
         tri.insert_indices(Indices::U16(vec![0, 1, 2]));
         let inst = [Transform::IDENTITY, Transform::from_xyz(10.0, 0.0, 0.0).with_scale(Vec3::splat(2.0))];
-        let (m, lo, hi) = merge_mesh(&tri, &inst, Transform::IDENTITY).unwrap();
+        let (m, lo, hi) = merge_mesh(&tri, &inst, Transform::IDENTITY, false).unwrap();
         assert_eq!(m.count_vertices(), 6);
         let Some(Indices::U32(i)) = m.indices() else { panic!("u32 indices") };
         assert_eq!(i, &vec![0, 1, 2, 3, 4, 5]);
         assert_eq!((lo, hi), (Vec3::ZERO, Vec3::new(12.0, 2.0, 0.0)));
-        assert!(merge_mesh(&tri, &[], Transform::IDENTITY).is_none());
+        assert!(merge_mesh(&tri, &[], Transform::IDENTITY, false).is_none());
     }
 
     #[test]

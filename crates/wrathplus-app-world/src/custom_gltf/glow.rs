@@ -50,7 +50,7 @@ impl GlowParams {
         Self {
             enabled: std::env::var("WOW_WINDOW_GLOW").as_deref() != Ok("0"),
             strength: f("WOW_WINDOW_GLOW_STRENGTH", 1.5),
-            day_floor: f("WOW_WINDOW_GLOW_DAY", 0.15).clamp(0.0, 1.0),
+            day_floor: f("WOW_WINDOW_GLOW_DAY", 0.0).clamp(0.0, 1.0), // 2026-12-06: an unlit lamp is clear/smoky glass by day, no amber floor (was 0.15: salmon panes at noon)
             light: f("WOW_WINDOW_GLOW_LIGHT", 15_000.0).max(0.0),
         }
     }

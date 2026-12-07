@@ -37,6 +37,7 @@
 use std::path::Path;
 
 mod aura_models;
+mod cover_fx;
 mod flames;
 mod gameobjects;
 mod glass;
@@ -158,6 +159,8 @@ impl Plugin for CustomGltfPlugin {
             || player_source().is_some()
             || std::env::var_os(DISPLAYS_ENV).is_some();
         app.init_resource::<Brightened>();
+        // CPU mip chains for the `custom://` glTF textures (`WOW_MODEL_MIPS=0` to A/B).
+        // (ModelMipsPlugin is not added: texcap already mips these; it also reached the sky domes)
         // `WRATHPLUS_CUSTOM_APPEARANCE`: the hero catalog and `HeroLook` (also the lab's camp heroes).
         app.add_plugins(crate::hero_look::HeroLookPlugin);
         app.init_resource::<ModelMaterials>();
@@ -187,6 +190,13 @@ impl Plugin for CustomGltfPlugin {
         if std::env::var_os(PROPS_ENV).is_some() {
             app.init_resource::<wrathplus_world::weather::ForcedIndoors>();
             app.init_resource::<GrassSettings>();
+            if cover_fx::enabled() {
+                bevy::asset::embedded_asset!(app, "cover_fx.wgsl");
+                app.add_plugins(MaterialPlugin::<cover_fx::CoverMaterial>::default());
+                if cover_fx::push_on() {
+                    app.add_systems(Update, cover_fx::update_push);
+                }
+            }
             if tree_lod::enabled() {
                 bevy::asset::embedded_asset!(app, "tree_card.wgsl");
                 app.add_plugins(MaterialPlugin::<tree_lod::TreeCardMaterial>::default());
@@ -893,7 +903,12 @@ pub(crate) fn make_unlit(
                     if cap > 0 && !capped.contains(&t.id()) {
                         if let Some(img) = images.get_mut(t) {
                             capped.insert(t.id());
-                            texcap::cap_image(img, cap);
+                            // alpha-tested base colour (grass, leaves): keep its coverage down the mip chain
+                            let cutout = match m.alpha_mode {
+                                AlphaMode::Mask(c) if m.base_color_texture.as_ref().is_some_and(|b| b.id() == t.id()) => Some(c),
+                                _ => None,
+                            };
+                            texcap::cap_image_cutout(img, cap, cutout);
                         }
                     }
                 }
@@ -2534,6 +2549,8 @@ struct Skins {
     dirty: bool,
     base: Option<Handle<Image>>,
     mat: Option<Handle<StandardMaterial>>,
+    /// The skin tint baked into the painted texture (the material is then white), see `paint_skins`.
+    baked: Option<[f32; 3]>,
 }
 
 /// On a weapon part with glow points: the glow root currently hung on it and the visual it shows.
@@ -3164,6 +3181,17 @@ fn paint_skins(
                 h.0.clone()
             }
         };
+        // A painted body carries its skin tint in the texture and a white material. A look change puts the
+        // tint back on the material (`hero_look::apply_looks`): repaint with the new one.
+        let on_mat = s.mat.as_ref().and_then(|h| materials.get(h)).map(|m| {
+            let c = m.base_color.to_linear();
+            [c.red, c.green, c.blue]
+        });
+        let white = |c: [f32; 3]| c.iter().all(|v| (v - 1.0).abs() < 1e-3);
+        if s.baked.is_some() && on_mat.is_some_and(|c| !white(c)) {
+            s.baked = None;
+            s.dirty = true;
+        }
         if !s.dirty
             || f.player.is_none()
             || s.layers.values().any(|h| images.get(&pick(h)).is_none())
@@ -3194,22 +3222,33 @@ fn paint_skins(
         }
         s.dirty = false;
         let Some(base) = s.base.clone() else { continue };
-        let tex = if s.layers.is_empty() {
-            Some(base)
-        } else {
-            let picked: Vec<Handle<Image>> = s.layers.values().map(pick).collect();
-            // The body material multiplies the texture by the skin tint: divide it out of the clothes.
-            let t = s
-                .mat
+        // The body material multiplies the whole texture by the skin tint, which would darken the clothes too
+        // (and dividing it out of them clamps at white: a pale shirt came out skin-coloured on a dark skin,
+        // blue trousers green). So the tint goes into the skin pixels and the material turns white.
+        let t = s.baked.unwrap_or_else(|| {
+            s.mat
                 .as_ref()
                 .and_then(|h| materials.get(h))
                 .map_or([1.0; 3], |m| {
                     let c = m.base_color.to_linear();
                     [c.red, c.green, c.blue]
-                });
+                })
+        });
+        let tex = if s.layers.is_empty() {
+            Some(base)
+        } else {
+            let picked: Vec<Handle<Image>> = s.layers.values().map(pick).collect();
             composite_tinted(&mut images, &base, picked.iter(), t)
         };
+        let painted = !s.layers.is_empty() && tex.is_some();
         if let (Some(tex), Some(m)) = (tex, s.mat.as_ref().and_then(|h| materials.get_mut(h))) {
+            let a = m.base_color.to_linear().alpha;
+            if painted {
+                m.base_color = Color::linear_rgba(1.0, 1.0, 1.0, a);
+                s.baked = Some(t);
+            } else if s.baked.take().is_some() {
+                m.base_color = Color::linear_rgba(t[0], t[1], t[2], a);
+            }
             m.base_color_texture = Some(tex);
             info!(
                 "custom_gltf: {:?} body painted with {} skin layer(s)",
@@ -3229,8 +3268,8 @@ pub(crate) fn composite<'a>(
     composite_tinted(images, base, layers, [1.0; 3])
 }
 
-/// [`composite`] with each layer's colour divided by `tint` (the material multiplies the whole texture
-/// by it, so clothes keep their own colours on dark skins; clamped at white).
+/// [`composite`] with the base multiplied by `tint` first (the skin tone, which the caller then takes off the
+/// material), so the layers on top keep their own colours on any skin.
 pub fn composite_tinted<'a>(
     images: &mut Assets<Image>,
     base: &Handle<Image>,
@@ -3252,6 +3291,15 @@ pub fn composite_tinted<'a>(
         );
         return None;
     }
+    if tint != [1.0; 3] {
+        // The world renders in gamma space (see `make_unlit`): the material's tint multiplies the raw texture
+        // bytes there, so the baked tint multiplies them the same way.
+        for p in px.chunks_exact_mut(4) {
+            for c in 0..3 {
+                p[c] = (p[c] as f32 * tint[c]).round().min(255.0) as u8;
+            }
+        }
+    }
     for l in layers {
         let Some(li) = images.get(l) else { continue };
         let (lw, lh) = (li.width() as usize, li.height() as usize);
@@ -3269,7 +3317,7 @@ pub fn composite_tinted<'a>(
                 }
                 let d = (y * w + x) * 4;
                 for c in 0..3 {
-                    let lc = (ld[s + c] as f32 / tint[c].max(0.05)).min(255.0) as u32;
+                    let lc = ld[s + c] as u32;
                     px[d + c] = ((lc * a + px[d + c] as u32 * (255 - a) + 127) / 255) as u8;
                 }
             }

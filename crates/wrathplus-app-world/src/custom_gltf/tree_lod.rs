@@ -287,6 +287,49 @@ fn cover_tier(d: f32, rg: f32, cur: Option<u8>) -> u8 {
     }
 }
 
+/// `more` extra tufts per tuft (fractions by hash): each between a tuft and a neighbour within 4 yd (so the ground height
+/// is interpolated), or 0.7 yd beside a lone one.
+fn extra_tufts(rows: &[[f32; 5]], more: f32) -> Vec<[f32; 5]> {
+    let hash = |a: f32, b: f32, k: f32| {
+        let h = ((a * 12.9898 + b * 78.233 + k * 37.719).sin() * 43758.547).fract().abs();
+        h
+    };
+    let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    for (i, r) in rows.iter().enumerate() {
+        grid.entry(((r[0] / 4.0).floor() as i32, (r[1] / 4.0).floor() as i32)).or_default().push(i);
+    }
+    let mut out = Vec::new();
+    for (i, r) in rows.iter().enumerate() {
+        let n = more.floor() as u32 + (hash(r[0], r[1], 9.0) < more.fract()) as u32;
+        for k in 0..n {
+            let kf = k as f32 + 1.0;
+            let (cx, cy) = ((r[0] / 4.0).floor() as i32, (r[1] / 4.0).floor() as i32);
+            let mut near: Vec<usize> = Vec::new();
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    if let Some(v) = grid.get(&(cx + dx, cy + dy)) {
+                        near.extend(v.iter().copied().filter(|&j| j != i && {
+                            let o = &rows[j];
+                            (o[0] - r[0]).powi(2) + (o[1] - r[1]).powi(2) < 16.0
+                        }));
+                    }
+                }
+            }
+            let yaw = hash(r[0], r[1], kf + 1.0) * std::f32::consts::TAU;
+            let sc = r[4] * (0.8 + 0.35 * hash(r[0], r[1], kf + 2.0));
+            if near.is_empty() {
+                let a = hash(r[0], r[1], kf + 3.0) * std::f32::consts::TAU;
+                out.push([r[0] + a.cos() * 0.7, r[1] + a.sin() * 0.7, r[2], yaw, sc]);
+            } else {
+                let o = &rows[near[(hash(r[0], r[1], kf + 4.0) * near.len() as f32) as usize % near.len()]];
+                let t = 0.3 + 0.4 * hash(r[0], r[1], kf + 5.0);
+                out.push([r[0] + (o[0] - r[0]) * t, r[1] + (o[1] - r[1]) * t, r[2] + (o[2] - r[2]) * t, yaw, sc]);
+            }
+        }
+    }
+    out
+}
+
 fn build(
     st: &mut LodState,
     lod: &LodProps,
@@ -503,13 +546,13 @@ pub(super) fn stream_lod(
                     }
                 }
             }
-            if g.live.is_none() && d < rg && cover_budget > 0 {
+            if g.live.is_none() && d < rg && cover_budget > 0 && !super::cover_fx::off() {
                 let tier = cover_tier(d, rg, None);
                 let (keep, grow) = [(1.0, 1.0), (0.5, 1.35), (0.25, 1.7)][tier as usize];
                 let centre = cell.lo + Vec2::splat(COVER_CELL * 0.5);
                 let at = [centre.x, centre.y, g.rows[0][2]];
                 let root = wow_to_bevy(at);
-                let tfs: Vec<Transform> = g
+                let kept: Vec<[f32; 5]> = g
                     .rows
                     .iter()
                     .filter(|r| {
@@ -519,6 +562,17 @@ pub(super) fn stream_lod(
                         let h2 = (h * 7.13).fract();
                         (!g.grassy || h < density) && h2 < keep
                     })
+                    .copied()
+                    .collect();
+                // WOW_COVER_DENSITY: more tufts in the near tiers, grown between existing ones (same ground height)
+                let dens = if tier < 2 { super::cover_fx::density() } else { 1.0 };
+                let extra = if dens > 1.0 { extra_tufts(&kept, dens - 1.0) } else { Vec::new() };
+                if std::env::var_os("WOW_COVER_LOG").is_some() {
+                    info!("COVERLOG {} tier={tier} kept={} extra={}", g.template.model, kept.len(), extra.len());
+                }
+                let tfs: Vec<Transform> = kept
+                    .iter()
+                    .chain(extra.iter())
                     .map(|r| {
                         Transform::from_translation(wow_to_bevy([r[0], r[1], r[2]]) - root)
                             .with_rotation(Quat::from_rotation_y(r[3]))

@@ -1,0 +1,118 @@
+// Ground cover (custom_gltf/cover_fx.rs): the standard PBR material with its own vertex stage. Each merged tuft vertex carries
+// in UV_1 (packed tuft root x/z in the mesh's space, height above the tuft root in yards). The vertex stage sways with the
+// wind and is pushed away from nearby units (and springs back with a damped wobble once they leave), scaled by that height
+// so the roots stay put. The fragment stage is the stock one (alpha mask, fog, lighting) plus a contact darkening at the
+// tuft base from the same height (Classic has no shadow map, so this is the tuft's only self-shade).
+#import bevy_pbr::{
+    mesh_functions,
+    forward_io::{Vertex, VertexOutput, FragmentOutput},
+    pbr_fragment::pbr_input_from_standard_material,
+    pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
+    view_transformations::position_world_to_clip,
+    mesh_view_bindings::globals,
+}
+
+struct CoverPush {
+    // xyz = unit position (world), w = age in seconds since it left (negative = still there)
+    units: array<vec4<f32>, 16>,
+    // x = effects on (0/1), y = sway amplitude (yd), z = push radius (yd), w = live slot count
+    params: vec4<f32>,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> cover: CoverPush;
+
+@vertex
+fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
+    var out: VertexOutput;
+    let world_from_local = mesh_functions::get_world_from_local(vertex_no_morph.instance_index);
+    var wp = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex_no_morph.position, 1.0));
+
+#ifdef VERTEX_UVS_B
+    if cover.params.x > 0.5 {
+        let packed = vertex_no_morph.uv_b.x;
+        let h = vertex_no_morph.uv_b.y;
+        let qx = floor(packed / 4096.0);
+        let qz = packed - qx * 4096.0;
+        let root_local = vec3<f32>(qx / 42.0 - 48.0, vertex_no_morph.position.y - h, qz / 42.0 - 48.0);
+        let root = (world_from_local * vec4<f32>(root_local, 1.0)).xyz;
+        let hn = clamp(h / 1.0, 0.0, 1.0);
+        let hn2 = hn * sqrt(hn); // height^1.5: tip push ~0.35 yd on a 1 yd tuft
+        var off = vec3<f32>(0.0);
+        // wind: a slow gust field plus a quicker flutter, tips only
+        let t = globals.time;
+        let gust = sin(t * 1.6 + root.x * 0.21 + root.z * 0.17) * 0.6 + sin(t * 2.7 + root.x * 0.47 - root.z * 0.39) * 0.4;
+        off.x += gust * cover.params.y * hn2 * 1.0;
+        off.z += gust * cover.params.y * hn2 * 0.55;
+        // units
+        let r = cover.params.z;
+        let n = i32(cover.params.w);
+        for (var i = 0; i < n; i++) {
+            let u = cover.units[i];
+            var d = root.xz - u.xz;
+            let dist = length(d);
+            if dist < r {
+                let dy = abs(root.y - u.y);
+                if dy < 3.0 {
+                    if dist < 0.05 {
+                        let a = root.x * 12.9898 + root.z * 78.233;
+                        d = vec2<f32>(cos(a), sin(a));
+                    } else {
+                        d = d / dist;
+                    }
+                    var s = 1.0 - dist / r;
+                    s = s * s * (3.0 - 2.0 * s);
+                    var amp = 1.0;
+                    if u.w >= 0.0 {
+                        amp = exp(-3.2 * u.w) * cos(u.w * 12.0);
+                    }
+                    let k = s * amp * (1.0 - smoothstep(1.8, 3.0, dy));
+                    let push = k * 0.35 * hn2;
+                    off.x += d.x * push;
+                    off.z += d.y * push;
+                    off.y -= abs(push) * 0.3;
+                }
+            }
+        }
+        wp = vec4<f32>(wp.xyz + off, wp.w);
+    }
+#endif
+
+#ifdef VERTEX_NORMALS
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex_no_morph.normal, vertex_no_morph.instance_index);
+#endif
+    out.world_position = wp;
+    out.position = position_world_to_clip(wp.xyz);
+#ifdef VERTEX_UVS_A
+    out.uv = vertex_no_morph.uv;
+#endif
+#ifdef VERTEX_UVS_B
+    out.uv_b = vertex_no_morph.uv_b;
+#endif
+#ifdef VERTEX_TANGENTS
+    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex_no_morph.tangent, vertex_no_morph.instance_index);
+#endif
+#ifdef VERTEX_COLORS
+    out.color = vertex_no_morph.color;
+#endif
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = vertex_no_morph.instance_index;
+#endif
+#ifdef VISIBILITY_RANGE_DITHER
+    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(vertex_no_morph.instance_index, world_from_local[3]);
+#endif
+    return out;
+}
+
+// Contact shade: the lowest ~0.45 yd of every tuft darkens toward the root (x0.5 at the root), like grass in its own shadow.
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    var pbr_input = pbr_input_from_standard_material(in, is_front);
+    pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+#ifdef VERTEX_UVS_B
+    let ao = mix(0.5, 1.0, smoothstep(0.0, 0.45, in.uv_b.y));
+    pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * ao, pbr_input.material.base_color.a);
+#endif
+    var out: FragmentOutput;
+    out.color = apply_pbr_lighting(pbr_input);
+    out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    return out;
+}
