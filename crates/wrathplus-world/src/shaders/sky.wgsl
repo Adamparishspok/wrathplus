@@ -202,7 +202,11 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     let cs = dot(dir, sun);
     let fwd = max(cs, 0.0);
     // Mixed toward a warm gold rather than added: orange added onto blue reads hot pink.
-    let mie = pow(fwd, 6.0) * 0.30 + pow(fwd, 40.0) * 0.35 + pow(fwd, 400.0) * 0.35;
+    // 2026-12-07 (lab proof build-8 sky-noon-up): with the sun high the wide lobe turned half the sky toward it pale
+    // gold-white (it was hidden under the painted domes until now). A high sun keeps a tighter, weaker glow; the low
+    // sun's wide golden glow is unchanged.
+    let high = smoothstep(0.30, 0.80, sun.y);
+    let mie = pow(fwd, mix(6.0, 16.0, high)) * mix(0.30, 0.10, high) + pow(fwd, 40.0) * mix(0.35, 0.20, high) + pow(fwd, 400.0) * 0.35;
     let gold = mix(sun_col, vec3<f32>(1.0, 0.80, 0.50), 0.5);
     col = mix(col, gold, clamp(mie, 0.0, 0.85) * smoothstep(-0.12, 0.02, sun.y) * (1.0 - 0.85 * storm));
     // Golden hour: the low sky warms on the sun's side and blushes rose opposite it.
