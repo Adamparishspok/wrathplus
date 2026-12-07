@@ -546,6 +546,15 @@ fn lake_sky_refl(dir: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     return mix(base, violet, smoothstep(0.05, 0.40, max(dir.y, 0.0)) * golden * 0.75) * mix(1.0, 0.8, golden);
 }
 
+// 1 for a world texel, 0 for one that reads as the sky dome (see water-pass-4 in `lake_refl_mirror`).
+fn mirror_not_sky(c: vec3<f32>, dome: vec3<f32>) -> f32 {
+    let lum = dot(c, vec3<f32>(0.30, 0.55, 0.15));
+    let like_dome = 1.0 - smoothstep(0.10, 0.26, length(c - dome));
+    let blue = smoothstep(0.10, 0.24, c.b - max(c.r, c.g)) * smoothstep(0.30, 0.50, lum);
+    let pale = smoothstep(0.62, 0.80, lum) * (1.0 - smoothstep(0.10, 0.25, max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))));
+    return 1.0 - max(like_dome, max(blue, pale * 0.8));
+}
+
 fn lake_refl_mirror(sky: vec3<f32>, world_pos: vec3<f32>, v: vec3<f32>, slope: vec2<f32>, gd: f32) -> vec3<f32> {
     let graze = clamp(v.y * 5.0, 0.08, 1.0);
     let r = reflect(-v, normalize(vec3<f32>(slope.x * graze * 0.5, 1.0, slope.y * graze * 0.5)));
@@ -568,7 +577,12 @@ fn lake_refl_mirror(sky: vec3<f32>, world_pos: vec3<f32>, v: vec3<f32>, slope: v
     // as a flat blue patch with a hard edge. Eight more taps in two rings (2% and 4.5% of the screen) vote on how much
     // scene there is around the mirror point, so the mirror fades into the sky fallback over a wide soft band, and the
     // scene colour near that band is the ring's average (no single dark texel beside flat sky).
-    let p0 = smoothstep(0.001, 0.006, max(scene.r, max(scene.g, scene.b)));
+    // water-pass-4: the copy also holds the drawn sky dome, so the sky above the hills mirrored onto the lake as a bright
+    // flat patch with the ridge line as its hard edge (proof combined-build-4: gone with WOW_WATER_REFL=0). A mirrored
+    // texel that matches the dome's colour along the reflected ray, or is bright and clearly blue, counts as sky and
+    // falls back to the lake's own toned sky like an empty texel does.
+    let dome = lake_sky(vec3<f32>(r.x, abs(r.y), r.z), sky);
+    let p0 = smoothstep(0.001, 0.006, max(scene.r, max(scene.g, scene.b))) * mirror_not_sky(scene, dome);
     var ring_rgb = scene * p0;
     var ring_w = p0;
     for (var i = 0; i < 8; i = i + 1) {
@@ -576,7 +590,7 @@ fn lake_refl_mirror(sky: vec3<f32>, world_pos: vec3<f32>, v: vec3<f32>, slope: v
         let rad = select(0.020, 0.045, (i & 1) == 1);
         let o = vec2<f32>(cos(ang), sin(ang) * 1.6) * rad;
         let c = scene_at(clamp(suv_c + o, vec2<f32>(0.0), vec2<f32>(1.0)));
-        let pc = smoothstep(0.001, 0.006, max(c.r, max(c.g, c.b)));
+        let pc = smoothstep(0.001, 0.006, max(c.r, max(c.g, c.b))) * mirror_not_sky(c, dome);
         ring_rgb += c * pc;
         ring_w += pc;
     }

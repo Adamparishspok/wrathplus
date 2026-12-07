@@ -411,12 +411,15 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     // noise octaves (about 150 and 45 yd) lay light and dark banks and a slight warm/cool drift over it, fading in
     // with distance so the near ground keeps its painted detail untouched.
     if (wow_light.point_count.z > 0.5) {
-        let far_k = smoothstep(70.0, 240.0, length(wp - view.world_position.xyz)) * (1.0 - steep);
-        let m1 = tp_noise(wp.xz / 150.0 + vec2<f32>(17.3, 5.1));
-        let m2 = tp_noise(wp.xz / 45.0 + vec2<f32>(3.7, 41.9));
+        // Steep faces included (2026-12-06, proof combined-build-4): the far hillsides are steep triplanar rock, and
+        // leaving them out left exactly the flat grey sheets this was meant to break. Their banks run along the face.
+        let far_k = smoothstep(70.0, 240.0, length(wp - view.world_position.xyz));
+        let mp = wp.xz + vec2<f32>(wp.y * 1.3, wp.y * 0.7) * steep;
+        let m1 = tp_noise(mp / 150.0 + vec2<f32>(17.3, 5.1));
+        let m2 = tp_noise(mp / 45.0 + vec2<f32>(3.7, 41.9));
         let bank = (m1 * 0.65 + m2 * 0.35) - 0.5;
         let drift = tp_noise(wp.xz / 210.0 + vec2<f32>(91.0, 13.0)) - 0.5;
-        let tint = vec3<f32>(1.0 + 0.10 * drift, 1.0, 1.0 - 0.12 * drift) * (1.0 + 0.30 * bank);
+        let tint = vec3<f32>(1.0 + 0.10 * drift, 1.0, 1.0 - 0.12 * drift) * (1.0 + mix(0.30, 0.45, steep) * bank);
         color = mix(color, color * tint, far_k);
     }
 
