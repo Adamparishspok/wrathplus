@@ -67,6 +67,50 @@ fn same_bones(garment: &DisplayModel, wearer: &DisplayModel) -> bool {
         })
 }
 
+/// The garments of a preview figure (character select, the camp roster, the dressing room): every
+/// garment the worn displays name is requested, and the keys of the ones to draw come back once
+/// all of them have built; `None` while any still loads, so a dressed figure never pops in
+/// piecewise. A failed file or one whose bones are not the body's is left out, as in the world.
+pub(in crate::entities) fn preview_garments(
+    held: &mut ItemDisplays,
+    slots: &[u32],
+    race: u8,
+    sex: u8,
+    body: &DisplayModel,
+    asset_server: &AssetServer,
+) -> Option<Vec<(u32, ItemModelKind)>> {
+    if table().is_empty() {
+        return Some(Vec::new());
+    }
+    let kind = ItemModelKind::Garment { race, sex: sex.min(1) };
+    let mut out = Vec::new();
+    let mut ready = true;
+    for display in slots.iter().copied().filter(|d| table().contains_key(d)) {
+        let key = (display, kind);
+        if !held.models.contains_key(&key) {
+            let file = helm_model(&table()[&display], race, sex.min(1));
+            held.models.insert(
+                key,
+                DisplayModel {
+                    handle: ModelHandle::M2(asset_server.load(wrathplus_assets::m2_url(&file))),
+                    dir: "Item\\Garment".to_owned(),
+                    ..super::super::empty_shell()
+                },
+            );
+        }
+        let dm = &held.models[&key];
+        if matches!(&dm.handle, ModelHandle::M2(h) if asset_server.load_state(h).is_failed()) {
+            continue;
+        }
+        if dm.parts.is_none() {
+            ready = false;
+        } else if same_bones(dm, body) {
+            out.push(key);
+        }
+    }
+    ready.then_some(out)
+}
+
 /// Load, then spawn or swap, each unit's garments.
 #[allow(clippy::type_complexity)]
 pub(in crate::entities) fn wear_garments(

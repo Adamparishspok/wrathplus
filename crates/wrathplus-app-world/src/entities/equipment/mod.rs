@@ -19,7 +19,7 @@ pub(super) use resolve::{resolve_corpse_equipment, resolve_equipment};
 mod spawn;
 pub(super) use spawn::attach_held_items;
 mod garment;
-pub(super) use garment::wear_garments;
+pub(super) use garment::{preview_garments, wear_garments};
 
 /// The held-item descriptor slots, in vmangos `WeaponAttackType` order: mainhand, offhand, ranged.
 const HELD_SLOTS: usize = 3;

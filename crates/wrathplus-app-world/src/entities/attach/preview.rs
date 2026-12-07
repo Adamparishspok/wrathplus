@@ -18,7 +18,9 @@ use crate::portrait::{
 };
 use wrathplus_assets::materials::WowModelMaterial;
 
-use super::super::equipment::{attach_id, ensure_item_model, placement, ItemModelKind};
+use super::super::equipment::{
+    attach_id, ensure_item_model, placement, preview_garments, ItemModelKind,
+};
 use super::super::item_glow::{self, ItemGlows};
 use super::super::{
     CharCreate, Characters, Creatures, EntityPart, ItemDisplays, SkinComposites, SkinSections,
@@ -654,6 +656,12 @@ fn assemble(spec: &PreviewSpec, ctx: &mut PreviewCtx<'_, '_>) -> Option<Assemble
         }
     }
 
+    // Worn garment files (`LAB_GARMENTS`), gated like the riders.
+    let garments = match ctx.displays.as_deref_mut() {
+        Some(d) => preview_garments(d, &bodyslots, race, sex, dm, ctx.asset_server)?,
+        None => Vec::new(),
+    };
+
     // The world path's geoset selection, the helm's hide-mask rows included (`0x4799a0`).
     let eg = equip_geosets(ctx.displays.as_deref(), &bodyslots, cloak, helm, false);
     let visible = ctx
@@ -684,7 +692,7 @@ fn assemble(spec: &PreviewSpec, ctx: &mut PreviewCtx<'_, '_>) -> Option<Assemble
             .as_ref()
             .is_none_or(|vis| vis.contains(&p.geoset_id))
     };
-    let preview_parts: Vec<PreviewPart> = parts
+    let mut preview_parts: Vec<PreviewPart> = parts
         .iter()
         .filter(|p| p.billboard.is_none() && shows(p))
         .map(|p| PreviewPart {
@@ -696,6 +704,27 @@ fn assemble(spec: &PreviewSpec, ctx: &mut PreviewCtx<'_, '_>) -> Option<Assemble
             alpha_anim: None,
         })
         .collect();
+    // A garment's vertices index the body's bones, so its batches skin on the body's booth rig.
+    if let Some(d) = ctx.displays.as_deref() {
+        for key in &garments {
+            let batches = d.models.get(key).and_then(|m| m.parts.as_deref());
+            for p in batches.unwrap_or_default() {
+                if p.billboard.is_some() || p.skinned_mesh.is_none() {
+                    continue;
+                }
+                preview_parts.push(PreviewPart {
+                    static_mesh: p.mesh.clone(),
+                    skinned_mesh: p.skinned_mesh.clone(),
+                    material: p.material.clone(),
+                    twins: BoothTwins {
+                        blend: p.fade_blend.clone(),
+                        zfill: p.zfill.clone(),
+                    },
+                    alpha_anim: None,
+                });
+            }
+        }
+    }
 
     // The body's billboard batches (the undead and night-elf eye glow), which the booth faces to
     // its own camera; geoset-gated like the body (the undead glow is geoset 302). Unlit, so they
