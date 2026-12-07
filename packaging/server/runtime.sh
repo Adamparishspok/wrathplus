@@ -17,7 +17,8 @@ managed_core_config() {
         -e '/^[[:space:]]*Console\.Enable[[:space:]]*=/d' \
         -e '/^[[:space:]]*SOAP\.Enabled[[:space:]]*=/d' \
         -e '/^[[:space:]]*SOAP\.IP[[:space:]]*=/d' \
-        -e '/^[[:space:]]*SOAP\.Port[[:space:]]*=/d'
+        -e '/^[[:space:]]*SOAP\.Port[[:space:]]*=/d' \
+        -e '/^[[:space:]]*GM\.LoginState[[:space:]]*=/d'
     cat <<EOF
 
 LoginDatabaseInfo = "mysql;3306;acore;$password;acore_auth"
@@ -28,6 +29,7 @@ TempDir = "/state/temp"
 SourceDirectory = "/azerothcore"
 DataDir = "/server-data"
 Console.Enable = 0
+GM.LoginState = 0
 SOAP.Enabled = 1
 SOAP.IP = "0.0.0.0"
 SOAP.Port = 7878
