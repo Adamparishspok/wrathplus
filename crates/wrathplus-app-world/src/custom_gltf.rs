@@ -438,12 +438,32 @@ fn read_layout() -> Option<Layout> {
         .map_err(|e| e.to_string())
         .and_then(|b| serde_json::from_slice::<Layout>(&b).map_err(|e| e.to_string()));
     match parsed {
-        Ok(l) => Some(l),
+        Ok(mut l) => {
+            for p in l.props.iter_mut().filter(|p| p.map.is_some()) {
+                if let Some(k) = zone_kind(&p.kind) {
+                    p.kind = k.to_owned();
+                }
+            }
+            Some(l)
+        }
         Err(e) => {
             error!("LAYOUT REJECTED: {path:?}: {e}");
             None
         }
     }
+}
+
+/// A zone's rows carry a kind prefixed with the zone's name (`vale_tree`, `vale_building`) so the home zone's
+/// generators, which rewrite rows by kind, leave them alone. Such a row collides, streams and draws as the plain kind:
+/// the part after the first `_` when it is one the engine knows. A zone's fences are dressing. `None`: keep the kind.
+fn zone_kind(kind: &str) -> Option<&'static str> {
+    const KNOWN: [&str; 12] =
+        ["tree", "rock", "deadwood", "building", "village", "dress", "basedress", "cover", "bush", "rimcliff", "ambient", "prop"];
+    let (_, rest) = kind.split_once('_')?;
+    if rest == "fence" {
+        return Some("dress");
+    }
+    KNOWN.into_iter().find(|k| *k == rest)
 }
 
 /// Spawn the props of the map the player is on, despawn them on leaving it.
