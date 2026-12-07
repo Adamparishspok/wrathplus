@@ -195,6 +195,17 @@ fn vertex(in: Vertex) -> LiquidVsOut {
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
     out.world_position =
         mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(in.position, 1.0));
+    // water-pass-2 (2026-12-06): the stylized lake and sea surface really moves. Two long wave trains lift the
+    // vertices (ADT water cells are about 4 yd, so only the 17 and 9.5 yd trains fit), opening with depth like the
+    // shaded swell, so the waterline stays put. The sign matches `swell_slope` as the fragment uses it.
+    if (w.path.y > 0.5 && w.path.x < 0.5 && w.kind.x < 0.5 && !(w.path.w > 0.5 && w.path.w < 1.5)) {
+        let open_v = smoothstep(1.0, 4.0, in.uv_b.x * 255.0 / max(w.path.z, 1.0)) * select(0.8, 1.0, w.kind.y > 0.5);
+        let tv = anim_time();
+        let pv = out.world_position.xz;
+        let lift = 0.12 * sin(dot(vec2<f32>(0.94, 0.34), pv) * 0.37 + tv * 0.95)
+            + 0.07 * sin(dot(vec2<f32>(-0.42, 0.91), pv) * 0.66 + tv * 1.30 + 1.7);
+        out.world_position.y -= lift * open_v;
+    }
     out.clip_position = position_world_to_clip(out.world_position.xyz);
     out.world_normal = mesh_functions::mesh_normal_local_to_world(in.normal, in.instance_index);
     out.uv = in.uv;
@@ -425,6 +436,14 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let band = pow(az, 14.0);
     let spark = pow(nhf, 160.0) * 2.8 + pow(nhf, 40.0) * 0.24; // water-pass-1: was 2.2 / 0.18
     rgb += mix(sun_col, vec3<f32>(1.0, 0.86, 0.55), 0.4) * spark * band * sun_up * (0.35 + 0.65 * open_k);
+    // water-pass-2: under a low sun, a gold column on the water toward the sun, broken by the wave faces, with
+    // hard sparkles on the faces tilted right at it (WoW Forever refs: the glitter path is the lake's main event).
+    let low_sun = smoothstep(-0.05, 0.10, to_light.y) * (1.0 - smoothstep(0.40, 0.85, to_light.y));
+    let col2 = pow(az, 48.0) * low_sun;
+    let rip2 = smoothstep(0.25, 0.75, pow(nhf, 10.0));
+    let gold2 = vec3<f32>(1.0, 0.70, 0.36) * mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.5);
+    rgb = mix(rgb, gold2, col2 * 0.30 * (0.2 + 0.8 * rip2));
+    rgb += vec3<f32>(1.0, 0.78, 0.45) * pow(nhf, 70.0) * col2 * 0.9;
 
     // Lamp and window light reflected as vertical glow streaks: each point light mirrored below the
     // surface, matched against the view ray with a narrow horizontal and long vertical spread,
