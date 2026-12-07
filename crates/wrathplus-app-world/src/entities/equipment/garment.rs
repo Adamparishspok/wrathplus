@@ -49,7 +49,14 @@ fn table() -> &'static HashMap<u32, String> {
 pub(in crate::entities) struct WornGarments {
     applied: Vec<(u32, ItemModelKind)>,
     parts: Vec<Entity>,
+    /// The rig slot the parts were tagged with: a rebuilt body (mount, shapeshift, rig heal) has
+    /// another, and its children, these parts among them, are gone.
+    slot: u16,
 }
+
+/// One drawn garment batch.
+#[derive(Component)]
+pub(in crate::entities) struct GarmentPart;
 
 /// Same bone count, parents and rest offsets: the garment's bone indices mean the wearer's rows.
 fn same_bones(garment: &DisplayModel, wearer: &DisplayModel) -> bool {
@@ -80,7 +87,9 @@ pub(in crate::entities) fn wear_garments(
     creatures: Option<Res<Creatures>>,
     asset_server: Res<AssetServer>,
     time: Res<Time>,
-    mut refused: Local<std::collections::HashSet<(u32, ItemModelKind)>>,
+    alive: Query<(), With<GarmentPart>>,
+    // Keyed by the wearer's body too: one odd body must not refuse a garment for every other.
+    mut refused: Local<std::collections::HashSet<(u32, u32, ItemModelKind)>>,
 ) {
     if table().is_empty() {
         return;
@@ -90,7 +99,10 @@ pub(in crate::entities) fn wear_garments(
     };
     let now = time.elapsed_secs();
     for (entity, net, store, equipment, skin, worn, unit_fade) in &units {
-        let Some(body) = net.display_id.and_then(|d| creatures.models.get(&d)) else {
+        let Some((body_id, body)) = net
+            .display_id
+            .and_then(|d| Some((d, creatures.models.get(&d)?)))
+        else {
             continue;
         };
         // The worn display ids and the body they are fitted to, as the helm's resolve reads them.
@@ -120,9 +132,21 @@ pub(in crate::entities) fn wear_garments(
             .iter()
             .filter(|d| table().contains_key(d))
             .map(|d| (*d, kind))
-            .filter(|k| !refused.contains(k))
+            .filter(|k| !refused.contains(&(body_id, k.0, k.1)))
+            // A file that failed to load drops out, so the rest of the set still draws.
+            .filter(|k| {
+                !held.models.get(k).is_some_and(|dm| match &dm.handle {
+                    ModelHandle::M2(h) => asset_server.load_state(h).is_failed(),
+                    _ => false,
+                })
+            })
             .collect();
-        if worn.map_or(wanted.is_empty(), |w| w.applied == wanted) {
+        // Up to date only while the parts still stand on this rig: a body rebuild despawns the
+        // unit's children and allocates a new slot, and the garments must follow it.
+        let standing = |w: &WornGarments| {
+            w.slot == skin.slot && w.parts.iter().all(|p| alive.contains(*p))
+        };
+        if worn.map_or(wanted.is_empty(), |w| w.applied == wanted && standing(w)) {
             continue;
         }
         // Every wanted file requested, and nothing swapped until all of them have built.
@@ -153,7 +177,7 @@ pub(in crate::entities) fn wear_garments(
                     "garment display {} refused: its bones are not its wearer's (body rebuilt since?)",
                     key.0
                 );
-                refused.insert(*key);
+                refused.insert((body_id, key.0, key.1));
                 stale = true;
             }
         }
@@ -162,7 +186,9 @@ pub(in crate::entities) fn wear_garments(
         }
         // The swap, in one run: old parts out, new parts in.
         for old in worn.map(|w| w.parts.as_slice()).unwrap_or_default() {
-            commands.entity(*old).despawn();
+            if alive.contains(*old) {
+                commands.entity(*old).despawn();
+            }
         }
         let joined = join_unit_appear_fade(unit_fade.copied());
         let mut parts = Vec::new();
@@ -200,6 +226,7 @@ pub(in crate::entities) fn wear_garments(
                     wrathplus_world::rig_palette::RigPart(entity),
                     // Culled with the body: the root's election owns the view cull.
                     NoFrustumCulling,
+                    GarmentPart,
                 ));
                 if let Some(aabb) = part.aabb {
                     child.insert(aabb);
@@ -225,6 +252,7 @@ pub(in crate::entities) fn wear_garments(
         commands.entity(entity).insert(WornGarments {
             applied: wanted,
             parts,
+            slot: skin.slot,
         });
     }
 }
