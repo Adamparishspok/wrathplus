@@ -564,12 +564,31 @@ fn lake_refl_mirror(sky: vec3<f32>, world_pos: vec3<f32>, v: vec3<f32>, slope: v
     let suv_c = clamp(suv + slope * vec2<f32>(0.020, 0.030) * (1.0 - 0.6 * graze), vec2<f32>(0.0), vec2<f32>(1.0));
     // Two taps a few pixels apart vertically soften the mirror's edges and stretch it a little, as ripples do.
     let scene = 0.5 * (scene_at(suv_c + vec2<f32>(0.0, -0.004)) + scene_at(suv_c + vec2<f32>(0.0, 0.004)));
-    let w_scene = smoothstep(0.001, 0.006, max(scene.r, max(scene.g, scene.b)))
+    // water-pass-3 (2026-12-06): the scene-or-sky choice was one tap, so a sky gap between mirrored trees lay on the lake
+    // as a flat blue patch with a hard edge. Eight more taps in two rings (2% and 4.5% of the screen) vote on how much
+    // scene there is around the mirror point, so the mirror fades into the sky fallback over a wide soft band, and the
+    // scene colour near that band is the ring's average (no single dark texel beside flat sky).
+    let p0 = smoothstep(0.001, 0.006, max(scene.r, max(scene.g, scene.b)));
+    var ring_rgb = scene * p0;
+    var ring_w = p0;
+    for (var i = 0; i < 8; i = i + 1) {
+        let ang = f32(i) * 0.7853982 + 0.39;
+        let rad = select(0.020, 0.045, (i & 1) == 1);
+        let o = vec2<f32>(cos(ang), sin(ang) * 1.6) * rad;
+        let c = scene_at(clamp(suv_c + o, vec2<f32>(0.0), vec2<f32>(1.0)));
+        let pc = smoothstep(0.001, 0.006, max(c.r, max(c.g, c.b)));
+        ring_rgb += c * pc;
+        ring_w += pc;
+    }
+    let cover = ring_w / 9.0;
+    let ring_mean = ring_rgb / max(ring_w, 1e-3);
+    let scene_soft = mix(ring_mean, scene, p0 * smoothstep(0.55, 1.0, cover));
+    let w_scene = smoothstep(0.10, 0.90, cover)
         * smoothstep(0.0, 0.04, suv.y) * smoothstep(1.0, 0.96, suv.y)
         * smoothstep(0.0, 0.02, suv.x) * smoothstep(1.0, 0.98, suv.x)
         * select(0.0, 1.0, clip.w > 0.0 && r.y > 0.0);
     // The far shore mirrors a touch darker than the world (the painting's inky reflections).
-    return mix(sky, scene * vec3<f32>(0.85, 0.92, 0.97), w_scene * 0.9);
+    return mix(sky, scene_soft * vec3<f32>(0.85, 0.92, 0.97), w_scene * 0.9);
 }
 
 fn shore_foam(uv: vec2<f32>, t: f32, d: f32) -> f32 {

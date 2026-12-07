@@ -407,6 +407,18 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     // Slow light/dark banks across the face break the remaining repeat.
     let macro_v = 0.80 + 0.40 * tp_noise(vec2<f32>(wp.x + wp.z, wp.y * 1.7) / 38.0);
     color = mix(color, mix(cz, cx, side_w) * macro_v, steep);
+    // Far macro variation (painted lane, 2026-12-06): past 70 yd the tiled ground reads as one flat sheet, so two slow
+    // noise octaves (about 150 and 45 yd) lay light and dark banks and a slight warm/cool drift over it, fading in
+    // with distance so the near ground keeps its painted detail untouched.
+    if (wow_light.point_count.z > 0.5) {
+        let far_k = smoothstep(70.0, 240.0, length(wp - view.world_position.xyz)) * (1.0 - steep);
+        let m1 = tp_noise(wp.xz / 150.0 + vec2<f32>(17.3, 5.1));
+        let m2 = tp_noise(wp.xz / 45.0 + vec2<f32>(3.7, 41.9));
+        let bank = (m1 * 0.65 + m2 * 0.35) - 0.5;
+        let drift = tp_noise(wp.xz / 210.0 + vec2<f32>(91.0, 13.0)) - 0.5;
+        let tint = vec3<f32>(1.0 + 0.10 * drift, 1.0, 1.0 - 0.12 * drift) * (1.0 + 0.30 * bank);
+        color = mix(color, color * tint, far_k);
+    }
 
     // The sheen mask, blended with the colour's splat weights (the fragment program's
     // `secondary · texture[0].w`).
