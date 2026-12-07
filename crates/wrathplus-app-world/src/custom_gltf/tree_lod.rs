@@ -493,7 +493,7 @@ pub(super) fn stream_lod(
                 None if d < IMP_FAR && d > from - 20.0 => {
                     if let Some(cards) = st.cards.get(&(t.prop.model.clone(), t.r1 as u32)) {
                         let tf = Transform::from_translation(t.pos)
-                            .with_rotation(Quat::from_rotation_y(t.prop.yaw))
+                            .with_rotation(t.prop.rotation())
                             .with_scale(Vec3::splat(t.prop.scale));
                         t.ei = Some(
                             commands

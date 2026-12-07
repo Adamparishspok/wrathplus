@@ -523,6 +523,7 @@ pub(super) fn stream_scatter(
                         let p = Prop {
                             model: md.m.clone(),
                             flame: None,
+                            tilt: None,
                             pos: at,
                             yaw: 0.0,
                             scale: 1.0,
@@ -544,6 +545,7 @@ pub(super) fn stream_scatter(
                     let p = Prop {
                         model: md.m.clone(),
                         flame: None,
+                        tilt: None,
                         pos: [r[0], r[1], r[2]],
                         yaw: r[3],
                         scale: r[4],

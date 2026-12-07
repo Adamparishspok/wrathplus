@@ -331,6 +331,26 @@ struct Prop {
     /// Written by the placement generator (tools/painting_place.py), never random.
     #[serde(default)]
     home: Option<bool>,
+    /// A lean, for trees on slopes: `[direction, degrees]`, the direction in radians in layout coordinates
+    /// (`atan2(dy, dx)` of the downhill side). The top moves that way, about the origin, after the yaw. Absent: upright.
+    #[serde(default)]
+    tilt: Option<[f32; 2]>,
+}
+
+impl Prop {
+    /// The prop's rotation: its yaw, then its lean if it has one.
+    fn rotation(&self) -> Quat {
+        let yaw = Quat::from_rotation_y(self.yaw);
+        let Some([dir, deg]) = self.tilt else { return yaw };
+        let o = wrathplus_assets::coords::wow_to_bevy([0.0, 0.0, 0.0]);
+        let mut d = wrathplus_assets::coords::wow_to_bevy([dir.cos(), dir.sin(), 0.0]) - o;
+        d.y = 0.0;
+        let axis = Vec3::Y.cross(d.normalize_or_zero());
+        if axis.length_squared() < 1e-6 {
+            return yaw;
+        }
+        Quat::from_axis_angle(axis.normalize(), deg.clamp(0.0, 15.0).to_radians()) * yaw
+    }
 }
 
 /// A prop spawned from the layout (or by [`SpawnProp`]).
@@ -526,7 +546,7 @@ fn place_props(
 fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p: &Prop) -> Entity {
     let at = wrathplus_assets::coords::wow_to_bevy(p.pos);
     let tf = Transform::from_translation(at)
-        .with_rotation(Quat::from_rotation_y(p.yaw))
+        .with_rotation(p.rotation())
         .with_scale(Vec3::splat(p.scale));
     let key = PropKey {
         model: p.model.clone(),
