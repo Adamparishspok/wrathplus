@@ -267,6 +267,13 @@ pub struct Player {
     /// [`crate::transport::Transport`] support, kept through deck jumps, detached on world ground,
     /// in water or when the transport despawns.
     pub ride: Option<PlayerRide>,
+    /// Feet position (Bevy coords) of the last frame the walking mover stood on ground, for the
+    /// fall rescue (`mover::rescue_fall`). Cleared by the settle hold, a transport
+    /// ride and a far jump, so it never points across a teleport.
+    pub last_grounded: Option<Vec3>,
+    /// Height (Bevy y) a body is held at while it falls with neither terrain nor a collision floor under it
+    /// (`mover::rescue_fall`: an arrival at a point with no ground); gravity stays off until ground exists.
+    pub void_hold_y: Option<f32>,
 }
 
 impl Player {

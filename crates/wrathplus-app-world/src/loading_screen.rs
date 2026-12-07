@@ -57,6 +57,24 @@ const WAIT_LOG_EVERY: f32 = 2.0;
 /// Seconds into a wait before the destination map's terrain is checked; a map whose WDT no pack or
 /// archive has never becomes resident, so the screen gives up with an error instead of hanging.
 const MISSING_MAP_CHECK_AFTER: f32 = 5.0;
+/// Seconds the world may want nothing at all (a port to a spot with no terrain tile: an instance, bad
+/// coordinates) before the cover gives up; a little over the mover's own 2 s, so the body is released first.
+const EMPTY_WORLD_GRACE: f32 = 3.0;
+/// Hard ceiling (s) on one cover, whatever the streamer reports: 5 s over the mover's settle cap, so the
+/// body is released first. Same override as the mover's, `$WRATHPLUS_SETTLE_HARD_SECS` (default 30).
+const LOADING_HARD_MARGIN: f32 = 5.0;
+
+fn loading_hard_secs() -> f32 {
+    static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("WRATHPLUS_SETTLE_HARD_SECS")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| *v > 0.0)
+            .unwrap_or(30.0)
+            + LOADING_HARD_MARGIN
+    })
+}
 /// How far (yd) a same-map snap must move the body to count as a load. It clears every combat
 /// relocation (charge and intercept 25 yd, blink 20, knockbacks under 30), which also ends in a
 /// server teleport and must never black out the screen.
@@ -171,6 +189,9 @@ pub struct LoadingScreen {
     last_wait_log: f32,
     /// This raise's missing-map check ran ([`MISSING_MAP_CHECK_AFTER`]).
     map_checked: bool,
+    /// First frame of this raise on which the world wanted nothing at all (0 tiles, no backlog);
+    /// the cover gives up on it after [`EMPTY_WORLD_GRACE`].
+    empty_since: Option<f32>,
     /// The avatar's position last frame, to measure a snap (applied in `Input`, a stage earlier).
     last_pos: Option<Vec3>,
 }
@@ -232,6 +253,7 @@ impl LoadingScreen {
         self.active_since = now;
         self.last_wait_log = now;
         self.map_checked = false;
+        self.empty_since = None;
         // A load raised over the startup cover (a fast auto-login) is that load's now: lifting
         // the startup cover when the warm pass ends would reveal a world still streaming in.
         self.startup = false;
@@ -615,7 +637,33 @@ fn drive_loading_screen(
             }
         } else {
             screen.ready_frames = 0;
-            if !screen.map_checked && now - screen.active_since > MISSING_MAP_CHECK_AFTER {
+            // Gives up (never hangs forever): (1) nothing wanted for EMPTY_WORLD_GRACE s, or (2) the cover
+            // has been up loading_hard_secs(); the normal clear above is untouched.
+            let nothing_wanted = progress.total == 0
+                && progress.colliders_pending == 0
+                && progress.merge_pending == 0
+                && progress.placements_pending == 0
+                && !screen.awaiting_snap;
+            if nothing_wanted {
+                screen.empty_since.get_or_insert(now);
+            } else {
+                screen.empty_since = None;
+            }
+            let empty_for = screen.empty_since.map_or(0.0, |t| now - t);
+            if empty_for >= EMPTY_WORLD_GRACE || now - screen.active_since > loading_hard_secs() {
+                warn!(
+                    "loading screen: giving up after {:.1}s — {}/{} resident, nothing wanted for {:.1}s, \
+                     settling={}, awaiting_snap={}",
+                    now - screen.active_since,
+                    progress.ready,
+                    progress.total,
+                    empty_for,
+                    player_settling,
+                    screen.awaiting_snap
+                );
+                screen.dismiss();
+            }
+            if screen.active && !screen.map_checked && now - screen.active_since > MISSING_MAP_CHECK_AFTER {
                 screen.map_checked = true;
                 if let (Some(map), Some(maps), Some(assets)) =
                     (screen.map.or(map_id), maps.as_ref(), assets.as_ref())

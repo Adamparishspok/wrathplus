@@ -7,6 +7,23 @@ use crate::player::state::PlayerSettle;
 use bevy::prelude::*;
 
 use super::{Player, SETTLE_TIMEOUT};
+
+/// Seconds the world may want nothing at all (no tile, no backlog) before the settle hold gives up
+/// waiting for a residency that cannot come: an instance or a bad port with no terrain tile.
+const EMPTY_WORLD_GRACE: f32 = 2.0;
+/// Default hard ceiling (s) on one settle hold, whatever the streamer says; `$WRATHPLUS_SETTLE_HARD_SECS` overrides.
+const SETTLE_HARD_SECS: f32 = 30.0;
+
+fn settle_hard_secs() -> f32 {
+    static V: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("WRATHPLUS_SETTLE_HARD_SECS")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| *v > 0.0)
+            .unwrap_or(SETTLE_HARD_SECS)
+    })
+}
 use wrathplus_world::terrain_stream::{ViewFocus, WorldLoadProgress};
 use wrathplus_world::view::Viewer;
 
@@ -124,6 +141,8 @@ pub(super) fn release_post_snap_hold(
     progress: Option<Res<WorldLoadProgress>>,
     time: Res<Time>,
     mut last_counters: Local<Option<[usize; 6]>>,
+    mut empty_since: Local<Option<f32>>,
+    mut hold_began: Local<Option<std::time::Instant>>,
     net_cmds: Option<Res<crate::net::NetCommands>>,
 ) {
     let Some(p) = progress else { return };
@@ -150,15 +169,47 @@ pub(super) fn release_post_snap_hold(
         p.gx_pending,
     ];
     let progressed = last_counters.replace(counters) != Some(counters);
+    let now = time.elapsed_secs();
+    // Nothing wanted at all (0 tiles, no backlog): residency can never arrive, so `world_stale`
+    // would hold forever. Timed from the first such frame of this hold; any want resets it.
+    let nothing_wanted = p.total == 0
+        && p.colliders_pending == 0
+        && p.merge_pending == 0
+        && p.placements_pending == 0;
+    if !player.settling || !nothing_wanted {
+        *empty_since = None;
+    }
+    // The hard cap runs on the wall clock from the rising edge of the hold: `Time` here is the virtual clock (clamped
+    // per frame, so heavy streaming frames count short), and `settle_since` is re-armed by every snap pose the server sends.
     if !player.settling {
+        *hold_began = None;
         return;
     }
+    let held_for = hold_began.get_or_insert_with(std::time::Instant::now).elapsed().as_secs_f32();
+    let empty_for = if nothing_wanted {
+        now - *empty_since.get_or_insert(now)
+    } else {
+        0.0
+    };
     // The release needs scene and colliders, never ground contact. The timeout is a stall budget:
     // the deadline is pushed while the resident world is still the map we left and while the
     // stream advances, so only a stream with no progress for the whole budget times out.
-    let now = time.elapsed_secs();
+    // Releases, in order: (1) the normal one, scene + colliders resident under the body; (2) the
+    // world has wanted nothing for EMPTY_WORLD_GRACE s (no tile at the arrival point); (3) the hold
+    // has run SETTLE_HARD_SECS (env WRATHPLUS_SETTLE_HARD_SECS), a warn line; (4) the stall budget.
     if p.presentable() && !player.world_stale && focus_matches {
         player.end_settle(true, now);
+    } else if empty_for >= EMPTY_WORLD_GRACE {
+        warn!("settle hold: nothing wanted for {empty_for:.1}s (no terrain tile at the arrival point), releasing");
+        player.world_stale = false;
+        player.end_settle(false, now);
+    } else if held_for >= settle_hard_secs() {
+        warn!(
+            "settle hold: released after {:.1}s hard cap ({}/{} resident, stale={}, focus_resident={})",
+            held_for, p.ready, p.total, player.world_stale, p.focus_resident
+        );
+        player.world_stale = false;
+        player.end_settle(false, now);
     } else if player.world_stale || progressed {
         player.settle_deadline = now + SETTLE_TIMEOUT;
     } else if now >= player.settle_deadline {

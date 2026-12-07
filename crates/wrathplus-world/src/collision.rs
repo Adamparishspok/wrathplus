@@ -223,6 +223,20 @@ impl WorldCollision<'_, '_> {
         one_sided::cast_ray(&self.ms, origin, dir, max_distance, &Self::body_filter())
     }
 
+    /// A two-sided ray against the body's world: unlike [`ray_body`](Self::ray_body) it also hits
+    /// a face from its back, so a body under the terrain sees the surface above it. Only for the
+    /// rescue that lifts such a body back onto the ground; never a mover trace.
+    pub fn ray_body_two_sided(
+        &self,
+        origin: Vec3,
+        dir: Dir3,
+        max_distance: f32,
+    ) -> Option<RayHitData> {
+        self.ms
+            .spatial_query
+            .cast_ray(origin, dir, max_distance, false, &Self::body_filter())
+    }
+
     /// [`ray_body`](Self::ray_body) with the same actor exclusions as the mover's sweeps.
     pub fn ray_mover(&self, origin: Vec3, dir: Dir3, max_distance: f32) -> Option<RayHitData> {
         one_sided::cast_ray(&self.ms, origin, dir, max_distance, &self.mover_filter())

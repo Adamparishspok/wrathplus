@@ -84,6 +84,7 @@ pub(super) fn seat_streamed_floor(
     const REACH: f32 = 0.25;
     let origin = player.pos + Vec3::Y * REACH;
     let Some(hit) = world.ray_body(origin, Dir3::NEG_Y, REACH) else {
+        seat_from_below(player, world);
         return;
     };
     if hit.normal.y < GROUND_COS {
@@ -93,6 +94,175 @@ pub(super) fn seat_streamed_floor(
     if lift > 0.0 {
         player.pos.y += lift;
     }
+}
+
+/// A body that arrives a little UNDER the terrain (a rig or a stale saved pose) sees no floor, since
+/// the mover's queries are one-sided and the terrain's back face does not count, and then falls
+/// forever. Called when [`seat_streamed_floor`]'s down ray found nothing: lift the body onto a
+/// walkable surface that lies within [`SEAT_UP_REACH`] above the feet. It does nothing when a floor
+/// lies below within [`SEAT_DOWN_CLEAR`] (the body is above ground) or when a front-facing surface
+/// is above (a ceiling: a room's air, not the underside of the ground).
+const SEAT_UP_REACH: f32 = 6.0;
+const SEAT_DOWN_CLEAR: f32 = 8.0;
+
+fn seat_from_below(
+    player: &mut Player,
+    world: &wrathplus_world::collision::WorldCollision<'_, '_>,
+) {
+    if world
+        .ray_body(player.pos + Vec3::Y * 0.25, Dir3::NEG_Y, SEAT_DOWN_CLEAR)
+        .is_some()
+    {
+        return;
+    }
+    if world
+        .ray_body(player.pos, Dir3::Y, SEAT_UP_REACH)
+        .is_some()
+    {
+        return;
+    }
+    let Some(hit) = world.ray_body_two_sided(player.pos, Dir3::Y, SEAT_UP_REACH) else {
+        return;
+    };
+    // Seen from below the terrain's normal may come back flipped: either sign is a walkable face.
+    if hit.normal.y.abs() < GROUND_COS {
+        return;
+    }
+    let lift = hit.distance + 0.05;
+    warn!(
+        "mover: body {:.2} yd under the surface at ({:.1}, {:.1}, {:.1}); lifted onto it",
+        lift, player.pos.x, player.pos.y, player.pos.z
+    );
+    player.pos.y += lift;
+    player.last_grounded = Some(player.pos);
+}
+
+/// How far (yd) under the last grounded height a body may fall with nothing below it before
+/// [`rescue_fall`] snaps it back.
+const RESCUE_DROP: f32 = 30.0;
+/// The farthest (yd, on the ground plane) the last grounded point may be from the body for the
+/// rescue to trust it; farther means a teleport or a long ride moved us, so the memory is dropped.
+const RESCUE_HORIZONTAL: f32 = 150.0;
+/// The reach (yd) of the floor-below test: a real fall onto ground finds it.
+const RESCUE_FLOOR_REACH: f32 = 600.0;
+
+/// The fall rescue, run after [`step`] on the walking mover only (swimming, flying, a breach and a
+/// dead body do not reach it). Remembers [`Player::last_grounded`] while standing; when the body is
+/// falling more than [`RESCUE_DROP`] under that point with NO floor below it (it fell through the
+/// world: a legitimate long fall onto ground has a floor below) it is put back there at rest.
+/// Disabled while held (settle, teleport), on a transport, rooted, hovering, before the world is
+/// resident, and when the memory is stale. Warns once per process, then debugs.
+pub(super) fn rescue_fall(
+    player: &mut Player,
+    world: &wrathplus_world::collision::WorldCollision<'_, '_>,
+    terrain_height: impl Fn(Vec3) -> Option<f32>,
+    out: &mut Outcome,
+) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    if out.held
+        || player.settling
+        || player.world_stale
+        || !player.active
+        || player.ride.is_some()
+        || player.server_riding
+        || player.swimming
+        || player.flying
+    {
+        player.last_grounded = None;
+        player.void_hold_y = None;
+        return;
+    }
+    if out.grounded {
+        player.last_grounded = Some(player.pos);
+        player.void_hold_y = None;
+        return;
+    }
+    if player.modes.rooted || player.modes.hover || player.modes.levitating {
+        player.void_hold_y = None;
+        return;
+    }
+    if player.vel_y >= 0.0 {
+        player.void_hold_y = None;
+        return;
+    }
+    // Falling with no terrain tile under the body and no collision floor within RESCUE_FLOOR_REACH: there is nothing to land
+    // on (an arrival at a point the world does not cover). Hold the height it arrived at, gravity off and reported standing
+    // (no fall packets, no fall damage later), until terrain or a floor exists under it; then the normal fall resumes.
+    // Terrain anywhere under the body (a cliff with ground far below, a body under the surface) never holds.
+    if terrain_height(player.pos).is_none()
+        && world
+            .ray_body(player.pos + Vec3::Y * 0.25, Dir3::NEG_Y, RESCUE_FLOOR_REACH)
+            .is_none()
+    {
+        let y = *player.void_hold_y.get_or_insert_with(|| {
+            warn!(
+                "mover: no terrain and no floor under the body at ({:.1}, {:.1}, {:.1}); held in place until the ground exists",
+                player.pos.x, player.pos.y, player.pos.z
+            );
+            player.pos.y
+        });
+        player.pos.y = y;
+        player.vel_y = 0.0;
+        player.wedged = false;
+        player.steep_support = false;
+        player.airborne_prev = false;
+        player.fall_far = false;
+        player.fall_start_y = y;
+        out.grounded = true;
+        return;
+    }
+    player.void_hold_y = None;
+    // The destination: the terrain surface over the body's x, z plus 1 yd when the body is under the
+    // streamed terrain (the MCNK heightfield; `None` off the loaded set or over a hole: then only the
+    // last-grounded rule below can fire), else the last grounded spot once the body is far under it.
+    let surface = terrain_height(player.pos).filter(|h| player.pos.y < *h - 0.5);
+    let home = if let Some(h) = surface {
+        Vec3::new(player.pos.x, h + 1.0, player.pos.z)
+    } else {
+        let Some(home) = player.last_grounded else {
+            return;
+        };
+        if (player.pos - home).xz().length() > RESCUE_HORIZONTAL {
+            player.last_grounded = None;
+            return;
+        }
+        if player.pos.y > home.y - RESCUE_DROP {
+            return;
+        }
+        home
+    };
+    // A real floor below (a cave floor, a long fall onto ground) means the body did not fall through.
+    if world
+        .ray_body(player.pos + Vec3::Y * 0.25, Dir3::NEG_Y, RESCUE_FLOOR_REACH)
+        .is_some()
+    {
+        return;
+    }
+    let msg = format!(
+        "mover rescue: fell through at ({:.1}, {:.1}, {:.1}) with no floor below ({}); back to ({:.1}, {:.1}, {:.1})",
+        player.pos.x,
+        player.pos.y,
+        player.pos.z,
+        if surface.is_some() { "terrain surface + 1 yd" } else { "last grounded spot" },
+        home.x,
+        home.y,
+        home.z
+    );
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        warn!("{msg}");
+    } else {
+        debug!("{msg}");
+    }
+    player.pos = home;
+    player.vel_y = 0.0;
+    player.horiz_vel = Vec3::ZERO;
+    player.wedged = false;
+    player.steep_support = false;
+    player.airborne_prev = false;
+    player.fall_far = false;
+    player.fall_start_y = home.y;
+    out.grounded = true;
 }
 
 /// Advance the player mover one frame, writing its position and velocities.

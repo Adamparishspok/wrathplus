@@ -720,7 +720,7 @@ pub(super) fn control(
                 player.mover_pitch,
                 surface_y,
             );
-            mover::step(
+            let mut out = mover::step(
                 &mut player,
                 &step_time,
                 &collide,
@@ -735,7 +735,20 @@ pub(super) fn control(
                 // The air nudge speed is `min(walk, run)`, live (`0x987570(1)`, `0x98762c`), with
                 // the default walk speed until the server sends speeds.
                 mover_speeds.map_or(super::AIR_NUDGE_SPEED, |s| s.walk.min(s.run)),
-            )
+            );
+            // The fall rescue: a body that fell through the ground goes back to where it last
+            // stood. Not for a corpse.
+            if dead {
+                player.last_grounded = None;
+            } else {
+                mover::rescue_fall(
+                    &mut player,
+                    &collide,
+                    |p| world.terrain_height_under(p),
+                    &mut out,
+                );
+            }
+            out
         };
 
         // Traced here, the first point that knows both the latch and the mover's verdict.
