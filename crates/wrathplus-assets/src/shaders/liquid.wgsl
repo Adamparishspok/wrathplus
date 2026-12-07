@@ -296,9 +296,11 @@ fn flow_nmap(uv: vec2<f32>, scale: f32, drift: vec2<f32>, fl: vec2<f32>, fs: f32
 // field in world XZ. The caller scales it by how open the water is.
 fn swell_slope(p: vec2<f32>, t: f32) -> vec2<f32> {
     var s = vec2<f32>(0.0);
-    s += vec2<f32>(0.94, 0.34) * (0.31 * cos(dot(vec2<f32>(0.94, 0.34), p) * 0.37 + t * 0.95));
-    s += vec2<f32>(-0.42, 0.91) * (0.27 * cos(dot(vec2<f32>(-0.42, 0.91), p) * 0.66 + t * 1.30 + 1.7));
-    s += vec2<f32>(0.71, -0.70) * (0.22 * cos(dot(vec2<f32>(0.71, -0.70), p) * 1.21 + t * 1.75 + 3.1));
+    s += vec2<f32>(0.80, 0.60) * (0.34 * cos(dot(vec2<f32>(0.80, 0.60), p) * 0.14 + t * 0.55 + 0.9));
+    s += vec2<f32>(-0.20, 0.98) * (0.30 * cos(dot(vec2<f32>(-0.20, 0.98), p) * 0.22 + t * 0.72 + 2.3));
+    s += vec2<f32>(0.94, 0.34) * (0.42 * cos(dot(vec2<f32>(0.94, 0.34), p) * 0.37 + t * 0.95));
+    s += vec2<f32>(-0.42, 0.91) * (0.36 * cos(dot(vec2<f32>(-0.42, 0.91), p) * 0.66 + t * 1.30 + 1.7));
+    s += vec2<f32>(0.71, -0.70) * (0.30 * cos(dot(vec2<f32>(0.71, -0.70), p) * 1.21 + t * 1.75 + 3.1));
     s += vec2<f32>(-0.97, -0.25) * (0.16 * cos(dot(vec2<f32>(-0.97, -0.25), p) * 1.85 + t * 2.20 + 0.6));
     return s;
 }
@@ -352,7 +354,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     // and read as a flat mirror against the WoW Forever references; now 0.8, opening over 1.0 to 4.0 yd.
     let open_k = smoothstep(1.0, 4.0, in.depth * 255.0 / max(w.path.z, 1.0)) * select(0.8, 1.0, w.kind.y > 0.5);
     let gdist = distance(view.world_position.xyz, world_pos);
-    let roll = open_k * (1.0 - 0.7 * smoothstep(60.0, 420.0, gdist));
+    let roll = open_k * (1.0 - 0.45 * smoothstep(90.0, 480.0, gdist));
     let swell = swell_slope(world_pos.xz, t) * roll;
     // A lake is calmer than the sea: less chop, so the shore mirror stays clean (WoW Forever refs).
     let lake_calm = select(vec2<f32>(0.7, 0.6), vec2<f32>(1.0), w.kind.y > 0.5);
@@ -370,7 +372,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
         rain_ring = (r1.z + r2.z) * near;
     }
     // Sky reflection reads the swell with a little chop (smooth bands); the glint the full ripple.
-    let slope_sky = s_big * 1.1 + s_fine * 0.45 + rain_slope * 0.8;
+    let slope_sky = s_big * 1.7 + s_fine * 0.45 + rain_slope * 0.8;
     let n_sky = normalize(vec3<f32>(slope_sky.x, 1.0, slope_sky.y));
     let slope = s_big + s_fine;
 
@@ -389,16 +391,18 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let v2 = w.path.w < 2.5 || refl_on;
     var deep_c = select(vec3<f32>(0.025, 0.125, 0.15), vec3<f32>(0.03, 0.17, 0.19), v2);
     if (refl_on) {
-        deep_c = vec3<f32>(0.025, 0.14, 0.22); // teal shallows into a deeper blue body
+        deep_c = vec3<f32>(0.02, 0.21, 0.25); // teal shallows into a deeper blue body
     }
     let lit = clamp(
         wow_light.light_ambient.rgb + wow_light.light_diffuse.rgb * 0.55,
         vec3<f32>(0.1),
         vec3<f32>(1.0),
     );
+    // water-pass-3 (2026-12-07, docs/proof-1207/build-26): two long swell trains, stronger relief in the sky mirror, a lower
+    // mirror share (0.40 cap, was 0.60) so the teal body shows at noon, and a wider glitter band.
     // Ripple modelling: slopes facing the sun brighten, those facing away darken, so the surface
     // reads as moving water even where it reflects a flat sky.
-    let wave_shade = clamp(1.0 + 1.0 * dot(s_fine, to_light.xz) + (0.4 + 1.3 * open_k) * dot(s_big, to_light.xz), 0.70, 1.36);
+    let wave_shade = clamp(1.0 + 1.0 * dot(s_fine, to_light.xz) + (0.6 + 1.8 * open_k) * dot(s_big, to_light.xz), 0.50, 1.55);
     var body = mix(shallow_c, deep_c, k) * lit * wave_shade;
 
     // Sky reflection: the fog colour at the horizon (the hour's tint), cooler overhead, pulled toward
@@ -416,7 +420,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     var fres = clamp(0.06 + 0.85 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
     if (refl_on) {
         // water-pass-1: ceiling 0.80 -> 0.60, so the teal body shows between the reflections (the lake read as grey glass).
-        fres = clamp(0.08 + 0.70 * pow(1.0 - ndv, 3.0), 0.0, 0.60); // teal see-through at the shore, a mirror far out
+        fres = clamp(0.06 + 0.55 * pow(1.0 - ndv, 3.0), 0.0, 0.40); // teal see-through at the shore, a mirror far out
     }
     var rgb = mix(body, sky, fres);
     // Drop rings catch the sky: a pale lift on each ring.
@@ -433,8 +437,8 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let n_full = normalize(vec3<f32>(slope.x, 1.0, slope.y));
     let nhf = max(dot(n_full, h), 0.0);
     let az = max(dot(normalize(-v.xz + vec2<f32>(1e-5, 0.0)), normalize(to_light.xz + vec2<f32>(1e-5, 0.0))), 0.0);
-    let band = pow(az, 14.0);
-    let spark = pow(nhf, 160.0) * 2.8 + pow(nhf, 40.0) * 0.24; // water-pass-1: was 2.2 / 0.18
+    let band = pow(az, 9.0);
+    let spark = pow(nhf, 160.0) * 3.6 + pow(nhf, 40.0) * 0.30; // water-pass-1: was 2.2 / 0.18
     rgb += mix(sun_col, vec3<f32>(1.0, 0.86, 0.55), 0.4) * spark * band * sun_up * (0.35 + 0.65 * open_k);
     // water-pass-2: under a low sun, a gold column on the water toward the sun, broken by the wave faces, with
     // hard sparkles on the faces tilted right at it (WoW Forever refs: the glitter path is the lake's main event).
