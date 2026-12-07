@@ -43,7 +43,7 @@ pub(crate) enum CollisionLayer {
 pub const CAMERA_PROBE_RADIUS: f32 = 0.3;
 
 /// `CollisionLayers` for a WMO's walking collider, which the camera query never hits.
-pub(crate) fn walk_layers() -> CollisionLayers {
+pub fn walk_layers() -> CollisionLayers {
     CollisionLayers::new(CollisionLayer::Walk, LayerMask::ALL)
 }
 

@@ -23,7 +23,7 @@ use bevy::prelude::*;
 
 use wrathplus_world::view::WorldCamera;
 
-use super::{spawn_prop, GrassSettings, GroundCover, LoadedLayout, Prop, PROPS_ENV};
+use super::{spawn_prop, trunks, GrassSettings, GroundCover, LoadedLayout, PlacedProp, Prop, PROPS_ENV};
 
 const TILE: f32 = 533.333_3;
 const OFF: f32 = 32.0 * TILE;
@@ -31,6 +31,10 @@ const CELL: f32 = TILE / 8.0;
 const GRASS_CELL: f32 = TILE / 32.0;
 /// Props spawned per frame at most: crossing into new ground spreads the scene spawns over a few frames.
 const SPAWN_BUDGET: usize = 1500;
+/// A cell's tree trunks (cylinder colliders, `trunks.rs`) stand while the camera is within this many yd of the cell
+/// (dropped past 1.25 x): a gallop is ~14 yd/s, so about four seconds of warning. Trunks are not in the scene range of
+/// the trees (270 yd): colliders for every visible tree would put tens of thousands of bodies in the broadphase.
+const TRUNK_RANGE: f32 = 60.0;
 
 #[derive(serde::Deserialize)]
 struct TileFile {
@@ -78,6 +82,9 @@ struct Group {
     cover: bool,
     rows: Vec<(u16, [f32; 5])>,
     live: Vec<Entity>,
+    /// Tree trunks of the cell: WoW x, y, z and world radius. Spawned as colliders only while the camera is near.
+    trees: Vec<[f32; 4]>,
+    trunks: Vec<Entity>,
 }
 
 struct Tile {
@@ -202,7 +209,12 @@ fn load(dir: &PathBuf, (tx, ty): (i32, i32)) -> Option<Tile> {
             cover: is_cover(&md.k),
             rows: Vec::new(),
             live: Vec::new(),
+            trees: Vec::new(),
+            trunks: Vec::new(),
         });
+        if md.k == "tree" {
+            g.trees.push([row[1], row[2], row[3], trunks::scatter_radius(&md.m, row[5])]);
+        }
         g.rows.push((row[0] as u16, [row[1], row[2], row[3], row[4], row[5]]));
     };
     for row in &f.p {
@@ -464,7 +476,7 @@ pub(super) fn stream_scatter(
     for k in far {
         if let Some(Some(t)) = st.tiles.remove(&k) {
             for g in t.groups {
-                for e in g.live {
+                for e in g.live.into_iter().chain(g.trunks) {
                     commands.entity(e).try_despawn();
                 }
             }
@@ -547,6 +559,17 @@ pub(super) fn stream_scatter(
                 }
             } else if !g.live.is_empty() && d > range * 1.15 {
                 for e in g.live.drain(..) {
+                    commands.entity(e).try_despawn();
+                }
+            }
+            // trunk colliders: only for the cells round the camera, one static cylinder per tree
+            if g.trunks.is_empty() && !g.trees.is_empty() && d < TRUNK_RANGE {
+                for &[x, y, z, r] in &g.trees {
+                    let at = wrathplus_assets::coords::wow_to_bevy([x, y, z]);
+                    g.trunks.push(commands.spawn((PlacedProp, trunks::bundle(at, r, 1.0, false))).id());
+                }
+            } else if !g.trunks.is_empty() && d > TRUNK_RANGE * 1.25 {
+                for e in g.trunks.drain(..) {
                     commands.entity(e).try_despawn();
                 }
             }
