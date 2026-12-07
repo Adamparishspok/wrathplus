@@ -337,7 +337,9 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let m2 = flow_nmap(in.uv, 1.7, vec2<f32>(-0.019, 0.012), fl, fs, wa, ph0, 6.0, 11.0);
     // Open water rolls: depth in yards past the shallows opens the swell; a lake keeps about half of
     // the ocean's, and distance flattens it (anti-aliasing) without losing the crests' glitter.
-    let open_k = smoothstep(1.8, 6.5, in.depth * 255.0 / max(w.path.z, 1.0)) * select(0.5, 1.0, w.kind.y > 0.5);
+    // water-pass-1 (2026-12-06, not yet seen in a frame): lakes were 0.5 of the ocean's swell opening over 1.8 to 6.5 yd of depth
+    // and read as a flat mirror against the WoW Forever references; now 0.8, opening over 1.0 to 4.0 yd.
+    let open_k = smoothstep(1.0, 4.0, in.depth * 255.0 / max(w.path.z, 1.0)) * select(0.8, 1.0, w.kind.y > 0.5);
     let gdist = distance(view.world_position.xyz, world_pos);
     let roll = open_k * (1.0 - 0.7 * smoothstep(60.0, 420.0, gdist));
     let swell = swell_slope(world_pos.xz, t) * roll;
@@ -385,7 +387,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     );
     // Ripple modelling: slopes facing the sun brighten, those facing away darken, so the surface
     // reads as moving water even where it reflects a flat sky.
-    let wave_shade = clamp(1.0 + 1.0 * dot(s_fine, to_light.xz) + (0.4 + 0.9 * open_k) * dot(s_big, to_light.xz), 0.78, 1.28);
+    let wave_shade = clamp(1.0 + 1.0 * dot(s_fine, to_light.xz) + (0.4 + 1.3 * open_k) * dot(s_big, to_light.xz), 0.70, 1.36);
     var body = mix(shallow_c, deep_c, k) * lit * wave_shade;
 
     // Sky reflection: the fog colour at the horizon (the hour's tint), cooler overhead, pulled toward
@@ -402,7 +404,8 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     }
     var fres = clamp(0.06 + 0.85 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
     if (refl_on) {
-        fres = clamp(0.08 + 0.70 * pow(1.0 - ndv, 3.0), 0.0, 0.80); // teal see-through at the shore, a mirror far out
+        // water-pass-1: ceiling 0.80 -> 0.60, so the teal body shows between the reflections (the lake read as grey glass).
+        fres = clamp(0.08 + 0.70 * pow(1.0 - ndv, 3.0), 0.0, 0.60); // teal see-through at the shore, a mirror far out
     }
     var rgb = mix(body, sky, fres);
     // Drop rings catch the sky: a pale lift on each ring.
@@ -420,7 +423,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let nhf = max(dot(n_full, h), 0.0);
     let az = max(dot(normalize(-v.xz + vec2<f32>(1e-5, 0.0)), normalize(to_light.xz + vec2<f32>(1e-5, 0.0))), 0.0);
     let band = pow(az, 14.0);
-    let spark = pow(nhf, 160.0) * 2.2 + pow(nhf, 40.0) * 0.18;
+    let spark = pow(nhf, 160.0) * 2.8 + pow(nhf, 40.0) * 0.24; // water-pass-1: was 2.2 / 0.18
     rgb += mix(sun_col, vec3<f32>(1.0, 0.86, 0.55), 0.4) * spark * band * sun_up * (0.35 + 0.65 * open_k);
 
     // Lamp and window light reflected as vertical glow streaks: each point light mirrored below the
@@ -537,7 +540,9 @@ fn lake_refl_mirror(sky: vec3<f32>, world_pos: vec3<f32>, v: vec3<f32>, slope: v
     let vp_uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     let dims = vec2<f32>(textureDimensions(view_transmission_texture));
     let suv = (view.viewport.xy + vp_uv * view.viewport.zw) / dims;
-    let suv_c = clamp(suv, vec2<f32>(0.0), vec2<f32>(1.0));
+    // water-pass-1: the ripple shifts the tap (most at a grazing eye), so a sky gap between mirrored trees no longer
+    // lies on the water as a hard-edged flat patch.
+    let suv_c = clamp(suv + slope * vec2<f32>(0.020, 0.030) * (1.0 - 0.6 * graze), vec2<f32>(0.0), vec2<f32>(1.0));
     // Two taps a few pixels apart vertically soften the mirror's edges and stretch it a little, as ripples do.
     let scene = 0.5 * (scene_at(suv_c + vec2<f32>(0.0, -0.004)) + scene_at(suv_c + vec2<f32>(0.0, 0.004)));
     let w_scene = smoothstep(0.001, 0.006, max(scene.r, max(scene.g, scene.b)))

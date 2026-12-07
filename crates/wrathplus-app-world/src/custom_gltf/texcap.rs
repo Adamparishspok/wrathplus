@@ -13,6 +13,14 @@ pub(super) fn tex_max() -> u32 {
 /// Returns false when the image was left alone (off, compressed, not RGBA8, already mipped).
 /// shortcut: runs on the main thread once per image (Triangle filter, ~ms each); move to AsyncComputeTaskPool if load hitches show up.
 pub(super) fn cap_image(img: &mut Image, max: u32) -> bool {
+    cap_image_cutout(img, max, None)
+}
+
+/// `cap_image` for an alpha-tested texture: each mip's alpha is scaled so the share of texels at or above `cutoff`
+/// stays what it is at full size. A plain average thins blades and leaves with distance until far cards read
+/// see-through. `WOW_MODEL_MIPS=0` turns the correction off (A/B).
+pub(super) fn cap_image_cutout(img: &mut Image, max: u32, cutoff: Option<f32>) -> bool {
+    let cutoff = cutoff.filter(|_| wrathplus_assets::model_mips::enabled());
     let (ow, oh) = (img.texture_descriptor.size.width, img.texture_descriptor.size.height);
     let fmt_ok = matches!(img.texture_descriptor.format, TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb);
     let Some(data) = img.data.as_ref() else { return false };
@@ -31,6 +39,7 @@ pub(super) fn cap_image(img: &mut Image, max: u32) -> bool {
     };
     let (fw, fh) = (w, h);
     let mut out = level.clone();
+    let target = cutoff.map(|c| wrathplus_assets::model_mips::coverage(&level, 1.0, c));
     let mut levels = 1;
     while w > 1 || h > 1 {
         let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
@@ -44,7 +53,15 @@ pub(super) fn cap_image(img: &mut Image, max: u32) -> bool {
                 }
             }
         }
-        out.extend_from_slice(&next);
+        match (cutoff, target) {
+            (Some(c), Some(t)) => {
+                // the chain goes on from the plain average; only the stored level is corrected
+                let mut kept = next.clone();
+                wrathplus_assets::model_mips::match_coverage(&mut kept, t, c);
+                out.extend_from_slice(&kept);
+            }
+            _ => out.extend_from_slice(&next),
+        }
         level = next;
         (w, h) = (nw, nh);
         levels += 1;

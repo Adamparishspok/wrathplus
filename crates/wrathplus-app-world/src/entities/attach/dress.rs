@@ -58,6 +58,19 @@ pub(super) fn part_materials<'a>(
         }
         None => None,
     };
+    // `WOW_SKIN_EXTRA_LOG=1`: which material each type-8 part draws through (white-body hunt).
+    if part.char_slot == Some(CharSkinSlot::SkinExtra) {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *ON.get_or_init(|| std::env::var_os("WOW_SKIN_EXTRA_LOG").is_some()) {
+            info!(
+                "skin-extra part: two_sided={} fell_back_to_model_material={} material={:?} model_material={:?}",
+                part.two_sided,
+                slot_mats.is_none(),
+                slot_mats.map(|m| m.0.id()),
+                part.material.id(),
+            );
+        }
+    }
     match slot_mats {
         Some((ext, int, fade, bake, bake_blend, zfill)) => PartMaterials {
             steady: ext,
