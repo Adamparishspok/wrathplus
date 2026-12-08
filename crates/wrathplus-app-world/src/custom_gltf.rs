@@ -1258,7 +1258,13 @@ fn sync_model_light(
         return;
     };
     let color = |c: [f32; 3], k: f32| Color::linear_rgb(c[0] * k, c[1] * k, c[2] * k);
-    let k = clamp_scale(l.ambient, l.diffuse, t.ambient_gain, t.sun_gain);
+    // Day fill (`[model_light] day_fill`): shaded faces get only the ambient, and at the zone's own ambient a wall in
+    // shade sat near black at noon (ChatGPT on the castle: "darkest values only in recesses, stronger sky fill").
+    // Weighted by the sun's strength, so night keeps its dark ambient.
+    let sun_peak = l.diffuse.iter().copied().fold(0.0_f32, f32::max);
+    let day = ((sun_peak - 0.25) / 0.30).clamp(0.0, 1.0);
+    let ambient_gain = t.ambient_gain.max(0.0) * (1.0 + t.day_fill.max(0.0) * day * day * (3.0 - 2.0 * day));
+    let k = clamp_scale(l.ambient, l.diffuse, ambient_gain, t.sun_gain);
     let lux = SUN_UNITS
         * std::f32::consts::PI
         * LUX_PER_UNIT
@@ -1302,7 +1308,7 @@ fn sync_model_light(
         color(l.ambient, 1.0)
     };
     let brightness =
-        LUX_PER_UNIT * AMBIENT_UNITS * t.ambient_gain.max(0.0) * if warm_indoors { 0.6 } else { k * wet };
+        LUX_PER_UNIT * AMBIENT_UNITS * if warm_indoors { t.ambient_gain.max(0.0) * 0.6 } else { ambient_gain * k * wet };
     if ambient.color != want || ambient.brightness != brightness {
         ambient.color = want;
         ambient.brightness = brightness;
