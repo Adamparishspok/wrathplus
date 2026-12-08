@@ -86,8 +86,11 @@ fn vol_dens(q: vec2<f32>, hn: f32, thr: f32, oct: i32) -> f32 {
         return 0.0;
     }
     let n = fbm(q, oct);
-    let t = thr + 0.05 + 0.15 * hn * hn;
-    var d = smoothstep(t, t + 0.05, n) * smoothstep(0.0, 0.06, hn);
+    // Weather: a slow coverage field, so some regions carry big banks that reach the slab's top and others stay
+    // small or open (ChatGPT, build 42: even "cotton blobs floating separately"). Flat base, tops set by the noise.
+    let cov = fbm(q * 0.21 + vec2<f32>(31.0, 17.0), 2);
+    let t = thr + 0.02 + (0.5 - cov) * 0.16 + 0.26 * pow(hn, 1.5);
+    var d = smoothstep(t, t + 0.045, n) * smoothstep(0.0, 0.03, hn);
     if d > 0.0 && d < 0.999 && oct > 3 {
         // lumps: more eaten higher up (cauliflower tops), almost none at the flat base
         let w = worley(q * 5.5 + vec2<f32>(hn * 1.5, 0.0)) * 0.65 + worley(q * 12.0 + vec2<f32>(3.1, hn * 2.0)) * 0.35;
@@ -151,11 +154,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if vol {
         // Several samples through the slab's depth; at each, three taps toward the sun attenuate its light.
         let steps = i32(clamp(8.0 + 22.0 * (1.0 - dir.y), 8.0, 28.0));
-        const SLAB: f32 = 0.17; // slab thickness as a share of the base height
+        const SLAB: f32 = 0.26; // slab thickness as a share of the base height
         let pd = dir.xz / (dir.y * 0.85 + 0.10) * 1.9 * 2.4; // a higher deck: more, smaller clouds
         let ln = normalize(l);
-        let dq = ln.xz * 1.9 * 2.4 * 0.045;
-        let dh = ln.y * 0.045 / SLAB;
+        let dq = ln.xz * 1.9 * 2.4 * 0.085;
+        let dh = ln.y * 0.085 / SLAB;
         let jit = fract(52.9829189 * fract(dot(in.position.xy, vec2<f32>(0.06711056, 0.00583715))));
         var acc = 0.0;
         var light = 0.0;
@@ -169,10 +172,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 for (var j = 1; j <= 3; j++) {
                     od += vol_dens(q + dq * f32(j), hn + dh * f32(j), thr, 3);
                 }
-                let t_sun = exp(-od * 1.7);
-                let a_i = 1.0 - exp(-d * 12.0 / f32(steps));
-                // tops catch more sky light than bases
-                light += (1.0 - acc) * a_i * (t_sun * 0.70 + 0.30 * hn + 0.12) * (0.72 + 0.28 * smoothstep(0.0, 0.35, hn));
+                let t_sun = exp(-od * 2.0);
+                let a_i = 1.0 - exp(-d * 16.0 / f32(steps));
+                // Bases sit in the cloud's own shade; tops take the sun and the sky.
+                light += (1.0 - acc) * a_i * (t_sun * 0.86 + 0.16 * hn + 0.05) * (0.60 + 0.40 * smoothstep(0.0, 0.5, hn));
                 acc += (1.0 - acc) * a_i;
                 od_total += d * 8.0 / f32(steps);
             }
@@ -236,6 +239,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let horizon = smoothstep(0.0, 0.10, dir.y);
+    if vol {
+        // Distance: toward the horizon the deck is far away, so it loses contrast and saturation into the haze and
+        // thins out (it stood as crisp as the clouds overhead: no layering into depth).
+        let far = 1.0 - smoothstep(0.04, 0.38, dir.y);
+        let g_far = dot(col, vec3<f32>(0.3, 0.5, 0.2));
+        let haze = mix(vec3<f32>(g_far), cw.deck.rgb, 0.5) * vec3<f32>(0.97, 1.0, 1.06);
+        col = mix(col, haze, 0.30 * far);
+    }
     var a = body * a_rim * horizon * (0.72 + 0.28 * thick);
     if painted {
         // An overcast deck is opaque, a fair-weather one keeps its soft edges.
@@ -244,6 +255,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     if vol {
         // Thin high cirrus behind the cumulus (the flat field, stretched), so the sky is not emptier with the lane on.
+        a *= 1.0 - 0.35 * (1.0 - smoothstep(0.04, 0.30, dir.y));
         let ca = cirrus * a_rim * horizon * (1.0 - heavy) * (1.0 - a);
         let ccol = mix(texel.rgb, vec3<f32>(1.0), 0.55) * mix(0.3, 1.0, cw.light.w);
         return vec4<f32>(sky_shoulder(col) * a + sky_shoulder(ccol) * ca, a + ca);

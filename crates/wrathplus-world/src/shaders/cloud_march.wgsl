@@ -84,8 +84,11 @@ fn vol_dens(q: vec2<f32>, hn: f32, thr: f32, oct: i32) -> f32 {
         return 0.0;
     }
     let n = fbm(q, oct);
-    let t = thr + 0.05 + 0.15 * hn * hn;
-    var d = smoothstep(t, t + 0.05, n) * smoothstep(0.0, 0.06, hn);
+    // Weather: a slow coverage field, so some regions carry big banks that reach the slab's top and others stay
+    // small or open (ChatGPT, build 42: even "cotton blobs floating separately"). Flat base, tops set by the noise.
+    let cov = fbm(q * 0.21 + vec2<f32>(31.0, 17.0), 2);
+    let t = thr + 0.02 + (0.5 - cov) * 0.16 + 0.26 * pow(hn, 1.5);
+    var d = smoothstep(t, t + 0.045, n) * smoothstep(0.0, 0.03, hn);
     if d > 0.0 && d < 0.999 && oct > 3 {
         let w = worley(q * 5.5 + vec2<f32>(hn * 1.5, 0.0)) * 0.65 + worley(q * 12.0 + vec2<f32>(3.1, hn * 2.0)) * 0.35;
         d = clamp(d - (1.0 - d) * w * (0.7 + 1.2 * hn), 0.0, 1.0);
@@ -130,11 +133,11 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     // Fixed count: the temporal blend supplies the rest.
     const STEPS: i32 = 12;
-    const SLAB: f32 = 0.17; // slab thickness as a share of the base height
+    const SLAB: f32 = 0.26; // slab thickness as a share of the base height
     let pd = dir.xz / (dir.y * 0.85 + 0.10) * 1.9 * 2.4; // a higher deck: more, smaller clouds
     let ln = normalize(l);
-    let dq = ln.xz * 1.9 * 2.4 * 0.045;
-    let dh = ln.y * 0.045 / SLAB;
+    let dq = ln.xz * 1.9 * 2.4 * 0.085;
+    let dh = ln.y * 0.085 / SLAB;
     // A new start offset each frame (golden-ratio walk on top of the per-pixel pattern).
     let jit = fract(interleaved_noise(floor(in.position.xy)) + params.misc.y);
     let n_steps = f32(STEPS);
@@ -150,10 +153,10 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             for (var j = 1; j <= 3; j++) {
                 od += vol_dens(q + dq * f32(j), hn + dh * f32(j), thr, 3);
             }
-            let t_sun = exp(-od * 1.7);
-            let a_i = 1.0 - exp(-d * 12.0 / n_steps);
-            // tops catch more sky light than bases
-            light += (1.0 - acc) * a_i * (t_sun * 0.70 + 0.30 * hn + 0.12) * (0.72 + 0.28 * smoothstep(0.0, 0.35, hn));
+            let t_sun = exp(-od * 2.0);
+            let a_i = 1.0 - exp(-d * 16.0 / n_steps);
+            // Bases sit in the cloud's own shade; tops take the sun and the sky.
+            light += (1.0 - acc) * a_i * (t_sun * 0.86 + 0.16 * hn + 0.05) * (0.60 + 0.40 * smoothstep(0.0, 0.5, hn));
             acc += (1.0 - acc) * a_i;
             od_total += d * 8.0 / n_steps;
         }
