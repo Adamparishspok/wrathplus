@@ -215,3 +215,17 @@ fn re_targeting_empties_the_dots_without_the_count_moving() {
     s.fire_event("PLAYER_TARGET_CHANGED", vec![]);
     assert!(!shown(&mut s), "no target ⇒ no dots");
 }
+
+/// WrathPlus: a lab character is class 2 and its Galeblade path banks combo points, so the
+/// binding reads them for class 2 as for a rogue.
+#[test]
+fn a_lab_class_two_reads_its_banked_points() {
+    let _data = wrathplus_formats::wow_data_or_skip!();
+    let mut s = load_combo_frame();
+    play_as(&mut s, 2, MOB_A);
+    s.set_combo_points(2, MOB_A);
+    combo_event(&mut s);
+    let points: i64 = s.eval(r#"return GetComboPoints("player", "target")"#).unwrap();
+    assert_eq!(points, 2, "class 2 reads the two banked points");
+    assert!(shown(&mut s), "and the combo dots show");
+}

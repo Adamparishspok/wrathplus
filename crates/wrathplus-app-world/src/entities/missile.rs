@@ -477,11 +477,29 @@ pub(super) fn spawn_missiles(
     mut sounds: MessageWriter<MissileSound>,
     mut out: ArrivalOut,
     mut play_seq: ResMut<crate::app_core::anim::PlaySeq>,
+    (mut vfx, world_assets): (
+        Option<ResMut<super::spell_fx::own_vfx::OwnVfx>>,
+        Option<Res<wrathplus_assets::WorldAssets>>,
+    ),
 ) {
     let Some(mut fx) = fx else { return };
     // Resolve the model now, so it loads while the release animation plays.
     for spawn in spawns.read() {
         let key = match (&spawn.path, spawn.ammo_display_id) {
+            (Some(path), _) if super::spell_fx::own_vfx::is_vfx_path(path) => {
+                // Ours: a JSON preset, never an M2 load.
+                if let (Some(vfx), Some(wa)) = (vfx.as_mut(), world_assets.as_ref()) {
+                    vfx.ensure(
+                        path,
+                        |p| {
+                            use wrathplus_assets::LockRecover;
+                            wa.chain.lock_recover().read_file(p)
+                        },
+                        &asset_server,
+                    );
+                }
+                Some(path.clone())
+            }
             (Some(path), _) => {
                 fx.models
                     .entry(path.clone())
@@ -599,6 +617,7 @@ pub(super) fn attach_missile_models(
     mut anim_table: ResMut<wrathplus_world::mat_anim_table::MatAnimTable>,
     ibps: Res<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>,
     mut palettes: ResMut<wrathplus_world::rig_palette::RigPalettes>,
+    vfx: Option<Res<super::spell_fx::own_vfx::OwnVfx>>,
 ) {
     let Some(mut fx) = fx else {
         return;
@@ -610,6 +629,15 @@ pub(super) fn attach_missile_models(
         let Some(key) = missile.path.clone() else {
             continue; // unreachable: the spawn sets `parts_spawned`
         };
+        if super::spell_fx::own_vfx::is_vfx_path(&key) {
+            // Ours: its emitters ride the mover, unfollowed particles stay where born (the trail);
+            // a file that failed to load flies invisible like an unloadable model.
+            if let Some(own) = vfx.as_deref().and_then(|v| v.get(&key)) {
+                super::spell_fx::own_vfx::spawn_own(&mut commands, entity, own, true);
+            }
+            missile.parts_spawned = true;
+            continue;
+        }
         ensure_model(&mut fx, &asset_server, &key);
         let Some(dm) = fx.models.get(&key) else {
             continue; // unreachable: just inserted

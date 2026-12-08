@@ -33,6 +33,10 @@ const MAX_LIGHTS: usize = 24;
 /// Far lamps (table light + sprites): the nearest this many lit sockets past real-light reach, within [`FAR_MAX`] yd.
 const MAX_FAR: usize = 96;
 const FAR_MAX: f32 = 560.0;
+/// Window lamps: separate pool from street lamps; fully off inside WINDOW_NEAR yd (the interior light is drawn for real there), full by +WINDOW_FADE.
+pub(super) const WINDOW_NEAR: f32 = 44.0;
+const WINDOW_FADE: f32 = 16.0;
+const MAX_FAR_WINDOWS: usize = 64;
 
 /// `WOW_DUSK_LIGHTS=0` restores the old lamp behaviour exactly (night-cubed ramp, no far lamps).
 pub(super) fn dusk_on() -> bool {
@@ -66,6 +70,10 @@ pub(super) struct FlameDef {
     /// Outdoor lantern: the light fades in with darkness (cube of the night factor), so dusk has no hot ground pool.
     #[serde(default)]
     pub night_only: bool,
+    /// A window lamp (generator: tools/prop_flames.py, home houses only): never a flame or a real light; only a far lamp that fades IN beyond
+    /// the interior-light range ([`WINDOW_NEAR`]..+[`WINDOW_FADE`] yd), so up close the real interior light through real glass is all there is.
+    #[serde(default)]
+    pub window: bool,
 }
 
 fn warm() -> [f32; 3] {
@@ -98,6 +106,7 @@ pub(super) struct FarOf {
     color: [f32; 3],
     /// The socket holds a real PointLight right now: the table light stays off (no double light), the cards stay.
     real: bool,
+    window: bool,
 }
 
 /// The two billboard cards under a far lamp: 0 = flame point, 1 = soft halo.
@@ -214,7 +223,7 @@ pub(super) fn tend_flames(
     for (i, (_, gt, s)) in all.iter().enumerate() {
         let d = gt.translation().distance(eye);
         let reach = if s.fx.is_some() { FLAME_HOLD } else { FLAME_RANGE };
-        if d < reach {
+        if d < reach && !s.def.window {
             near.push((d, i, s.def.intensity > 0.0));
         }
     }
@@ -226,12 +235,21 @@ pub(super) fn tend_flames(
         let mut cand: Vec<(f32, usize)> = all
             .iter()
             .enumerate()
-            .filter(|(_, (_, _, s))| s.def.night_only && s.def.intensity > 0.0)
+            .filter(|(_, (_, _, s))| s.def.night_only && s.def.intensity > 0.0 && !s.def.window)
             .map(|(i, (_, gt, _))| (gt.translation().distance(eye), i))
             .filter(|(d, _)| *d < FAR_MAX)
             .collect();
         cand.sort_by(|a, b| a.0.total_cmp(&b.0));
         far_set.extend(cand.into_iter().take(MAX_FAR).map(|c| c.1));
+        let mut wc: Vec<(f32, usize)> = all
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, _, s))| s.def.window && s.def.night_only)
+            .map(|(i, (_, gt, _))| (gt.translation().distance(eye), i))
+            .filter(|(d, _)| *d > WINDOW_NEAR - 4.0 && *d < FAR_MAX)
+            .collect();
+        wc.sort_by(|a, b| a.0.total_cmp(&b.0));
+        far_set.extend(wc.into_iter().take(MAX_FAR_WINDOWS).map(|c| c.1));
     }
     if std::env::var_os("WOW_DUSK_DEBUG").is_some() {
         let el = lighting.as_ref().map_or(f32::NAN, |l| l.celestial_dir.y.asin().to_degrees());
@@ -267,7 +285,7 @@ pub(super) fn tend_flames(
                             Visibility::default(),
                             FarLamp,
                             WorldPointLight { color: m2_color(c), intensity: 0.0, range: s.def.range },
-                            FarOf { socket: *prop, phase: i as f32 * 1.7, base: s.def.intensity, flicker: s.def.flicker, color: c, real: false },
+                            FarOf { socket: *prop, phase: i as f32 * 1.7, base: s.def.intensity, flicker: s.def.flicker, color: c, real: false, window: s.def.window },
                         ))
                         .with_children(|p| {
                             p.spawn(card(0));
@@ -428,7 +446,8 @@ pub(super) fn animate_far(
     for (gt, f, mut wl) in &mut lamps {
         let w = 0.6 * (t * 9.0 + f.phase).sin() + 0.4 * (t * 23.0 + f.phase * 2.3).sin();
         let gain = (1.0 + f.flicker * ft.flicker * 0.5 * w) * lamp;
-        wl.intensity = if f.real { 0.0 } else { m2_intensity() * ft.intensity * gain };
+        let win = if f.window { ((eye.distance(gt.translation()) - WINDOW_NEAR) / WINDOW_FADE).clamp(0.0, 1.0) } else { 1.0 };
+        wl.intensity = if f.real { 0.0 } else { m2_intensity() * ft.intensity * gain * win * if f.window { 0.7 } else { 1.0 } };
         wl.color = m2_color([f.color[0] * ft.tint[0], f.color[1] * ft.tint[1], f.color[2] * ft.tint[2]]);
         let _ = (gt, f.base);
     }
@@ -438,9 +457,17 @@ pub(super) fn animate_far(
         let d = eye.distance(p).max(1.0);
         let near = ((d - 45.0) / 25.0).clamp(0.0, 1.0);
         let w = 0.6 * (t * 9.0 + f.phase).sin() + 0.4 * (t * 23.0 + f.phase * 2.3).sin();
-        let size = if card.0 == 0 { (d * 0.0045).max(0.3) } else { (d * 0.02).clamp(0.9, 9.0) };
+        let win = if f.window { ((d - WINDOW_NEAR) / WINDOW_FADE).clamp(0.0, 1.0) } else { 1.0 };
+        // A window lamp is sized to a window (1.2 x 1.7 yd): a small warm point and a modest bloom, nothing at all inside WINDOW_NEAR.
+        let size = if f.window {
+            if card.0 == 0 { (d * 0.0055).clamp(0.5, 2.0) } else { (d * 0.016).clamp(1.6, 6.0) }
+        } else if card.0 == 0 {
+            (d * 0.0045).max(0.3)
+        } else {
+            (d * 0.02).clamp(0.9, 9.0)
+        };
         // The flame point hands over to the real flame effect inside 45-70 yd; the soft halo never goes (a lantern stays lit at 3 yd).
-        let fade = if card.0 == 0 { near } else { 0.45 + 0.55 * near };
+        let fade = if f.window { win } else if card.0 == 0 { near } else { 0.45 + 0.55 * near };
         let s = size * fade * (1.0 + 0.06 * f.flicker * w);
         *tf = Transform::from_translation(Vec3::ZERO)
             .looking_at(eye - p, Vec3::Y)

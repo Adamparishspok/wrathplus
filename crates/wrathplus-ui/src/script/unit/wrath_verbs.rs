@@ -12,6 +12,9 @@ const TYPE_FLAG_BOSS: u32 = 0x4;
 /// The classes `GetComboPoints` lets the player read (`0x611712`): rogue and druid.
 const CLASS_ROGUE: u32 = 4;
 const CLASS_DRUID: u32 = 11;
+/// WrathPlus: every lab character is class 2 (paladin under the hood); its Galeblade path banks combo points
+/// (`SMSG_UPDATE_COMBO_POINTS`), so the read is let through for it as well. Stock paladins bank none.
+const CLASS_LAB: u32 = 2;
 
 /// The guid an ungated verb's argument resolves to (`lua_tolstring`, then `0x60abf0`): 0 for nil
 /// or a token that does not parse.
@@ -120,7 +123,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 return Ok(0i64);
             }
             let class = m.player_req.class_id;
-            if class != 0 && class != CLASS_ROGUE && class != CLASS_DRUID {
+            if class != 0 && class != CLASS_ROGUE && class != CLASS_DRUID && class != CLASS_LAB {
                 return Ok(0);
             }
             let target = match guid_arg(lua, &m, &target) {

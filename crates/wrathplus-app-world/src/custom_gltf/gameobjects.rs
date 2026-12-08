@@ -125,10 +125,12 @@ pub(super) fn door_art_follows_state(
         };
         let shown = art_shown(store.0.gameobject_type_id(), store.0.gameobject_state());
         let want = if shown { Visibility::Inherited } else { Visibility::Hidden };
-        if *vis == want {
+        // A door that spawns open is hidden before its glTF and `+solid` colliders exist, so while
+        // hidden keep disabling colliders that appear later; a shown door's colliders start enabled.
+        if *vis == want && shown {
             continue;
         }
-        *vis = want;
+        vis.set_if_neq(want);
         for c in children.iter_descendants(e) {
             match colliders.get(c) {
                 Ok(true) if shown => {
