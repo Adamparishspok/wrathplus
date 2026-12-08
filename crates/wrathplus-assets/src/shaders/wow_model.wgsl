@@ -1052,6 +1052,14 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         let h = clamp(dot(n_lit, key_dir) * 0.5 + 0.5, 0.0, 1.0);
         lit_rgb *= mix(1.0, 0.6 + 0.8 * h, clamp(m2_knobs.y, 0.0, 1.0));
     }
+    // Entity hemisphere ambient, day and outdoors: faces turned up take the sky's cool, faces turned down the ground's
+    // warm bounce (the same split props and buildings get from `[model_light] hemi`). A tint about 1, so the mean holds.
+    if (is_entity && !is_emissive && !is_interior) {
+        let sdh = wow_light.light_diffuse.rgb;
+        let dayh = smoothstep(0.25, 0.55, max(sdh.r, max(sdh.g, sdh.b)));
+        let uph = clamp(n_lit.y * 0.5 + 0.5, 0.0, 1.0);
+        lit_rgb *= mix(vec3<f32>(1.0), mix(vec3<f32>(1.07, 0.97, 0.84), vec3<f32>(0.93, 1.0, 1.12), uph), dayh);
+    }
     // Entity rim: a thin fresnel edge (pow 4) in the light's own colour, sliding from the sky
     // ambient (floor: overcast, night) to the sun/moon as it moves behind the body from the camera,
     // plus the nearby torches' warmth, added as light so it reads as a backlight on dark plate.

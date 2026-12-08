@@ -192,7 +192,7 @@ impl Plugin for CustomGltfPlugin {
         app.add_plugins(crate::hero_look::HeroLookPlugin);
         app.init_resource::<ModelMaterials>();
         let gp = glow::GlowParams::from_env();
-        app.insert_resource(gp).init_resource::<glow::GlowMaterials>().init_resource::<glass::GlassPending>().init_resource::<glass::GlassKit>().add_systems(Update, (glass::bake_glass, glass::sky_env, glass::retune));
+        app.insert_resource(gp).init_resource::<glow::GlowMaterials>().init_resource::<glass::GlassPending>().init_resource::<glass::GlassKit>().init_resource::<HemiAmbient>().add_systems(Update, (glass::bake_glass, glass::sky_env, glass::retune));
         if gp.enabled {
             app.add_systems(Startup, glow::init_halo)
                 .add_systems(Update, (glow::tend_glow, glow::build_halos, glow::face_halos));
@@ -1223,6 +1223,7 @@ fn sync_model_light(
     mut materials: ResMut<Assets<StandardMaterial>>,
     set: Res<ModelMaterials>,
     mut ambient: ResMut<bevy::light::GlobalAmbientLight>,
+    mut hemi: ResMut<HemiAmbient>,
     mut shadow_suns: Query<&mut DirectionalLight, Without<ModelSun>>,
     mut own: Query<(Entity, &mut DirectionalLight, &mut Transform), With<ModelSun>>,
     mut last: Local<Option<bool>>,
@@ -1309,10 +1310,36 @@ fn sync_model_light(
     };
     let brightness =
         LUX_PER_UNIT * AMBIENT_UNITS * if warm_indoors { t.ambient_gain.max(0.0) * 0.6 } else { ambient_gain * k * wet };
+    // Hemisphere ambient (`[model_light] hemi`): part of the flat ambient moves into a directional term carried by the
+    // camera's diffuse environment cube (glass.rs): cool sky on up-facing faces, warm ground bounce on down-facing ones,
+    // warm light from the sun's side when it is low. Day only, outdoors only.
+    let h = if warm_indoors || inside.0 { 0.0 } else { t.hemi.clamp(0.0, 1.0) * day };
+    let brightness = brightness * (1.0 - 0.35 * h);
+    let toward = -travel;
+    let low = 1.0 - ((toward.y - 0.15) / 0.45).clamp(0.0, 1.0);
+    let want_hemi = HemiAmbient {
+        up: [0, 1, 2].map(|i| l.ambient[i] * [0.90, 0.97, 1.14][i] * brightness * 0.9 * h),
+        down: [0, 1, 2].map(|i| (l.ambient[i] + l.diffuse[i] * toward.y.max(0.0)) * [0.50, 0.44, 0.34][i] * brightness * 0.24 * h),
+        side: [0, 1, 2].map(|i| l.diffuse[i] * brightness * 0.55 * h * low),
+        sun: Vec3::new(toward.x, 0.0, toward.z).try_normalize().unwrap_or(Vec3::X),
+    };
+    if *hemi != want_hemi {
+        *hemi = want_hemi;
+    }
     if ambient.color != want || ambient.brightness != brightness {
         ambient.color = want;
         ambient.brightness = brightness;
     }
+}
+
+/// The directional part of the prop and building ambient, in the units `GlobalAmbientLight` colour times brightness
+/// uses: light on up-facing faces, on down-facing faces, and on faces turned to the sun's compass side.
+#[derive(Resource, Default, Clone, Copy, PartialEq)]
+pub struct HemiAmbient {
+    pub up: [f32; 3],
+    pub down: [f32; 3],
+    pub side: [f32; 3],
+    pub sun: Vec3,
 }
 
 /// Set while the Character window shows its paper doll: a second follower of the player's body, on its

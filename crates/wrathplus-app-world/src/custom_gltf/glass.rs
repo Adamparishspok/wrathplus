@@ -318,11 +318,26 @@ fn face_dir(f: usize, u: f32, v: f32) -> Vec3 {
 }
 
 fn cube(data: Vec<u8>) -> Image {
+    cube_fmt(data, TextureFormat::Rgba8UnormSrgb)
+}
+
+/// f32 to IEEE half bits (values here are finite and non-negative).
+fn half(v: f32) -> u16 {
+    let v = v.clamp(0.0, 65000.0);
+    if v < 6.2e-5 {
+        return 0;
+    }
+    let b = v.to_bits();
+    let e = ((b >> 23) & 0xff) as i32 - 127 + 15;
+    ((e as u32) << 10 | ((b >> 13) & 0x3ff)) as u16
+}
+
+fn cube_fmt(data: Vec<u8>, format: TextureFormat) -> Image {
     let mut img = Image::new(
         Extent3d { width: ENV_SIZE, height: ENV_SIZE, depth_or_array_layers: 6 },
         TextureDimension::D2,
         data,
-        TextureFormat::Rgba8UnormSrgb,
+        format,
         RenderAssetUsages::default(),
     );
     img.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
@@ -334,9 +349,11 @@ fn cube(data: Vec<u8>) -> Image {
 pub(super) fn sky_env(
     mut commands: Commands,
     light: Option<Res<WowLighting>>,
+    hemi: Res<super::HemiAmbient>,
     cam: Query<(Entity, Option<&bevy::light::EnvironmentMapLight>), With<WorldCamera>>,
     mut images: ResMut<Assets<Image>>,
     mut state: Local<Option<(Handle<Image>, Handle<Image>, u64)>>,
+    mut last_hemi: Local<Option<super::HemiAmbient>>,
 ) {
     if !enabled() || std::env::var("WOW_GLASS_ENV").as_deref() == Ok("0") {
         return;
@@ -346,7 +363,7 @@ pub(super) fn sky_env(
     let key = l.sky.iter().flatten().map(|v| q(*v)).chain([q(l.celestial_dir.x), q(l.celestial_dir.y), q(l.celestial_dir.z)]).fold(0u64, |a, v| a.wrapping_mul(1099511628211) ^ v as u64);
     if state.is_none() {
         let spec = images.add(cube(vec![0; (ENV_SIZE * ENV_SIZE * 6 * 4) as usize]));
-        let diff = images.add(cube(vec![0; (ENV_SIZE * ENV_SIZE * 6 * 4) as usize]));
+        let diff = images.add(cube_fmt(vec![0; (ENV_SIZE * ENV_SIZE * 6 * 8) as usize], TextureFormat::Rgba16Float));
         *state = Some((spec, diff, u64::MAX));
     }
     let (spec, diff, last) = state.as_mut().unwrap();
@@ -365,6 +382,30 @@ pub(super) fn sky_env(
             }
         }
         if let Some(img) = images.get_mut(&*spec) {
+            img.data = Some(data);
+        }
+    }
+    // The diffuse cube carries the hemisphere ambient (`HemiAmbient`): sampled by the surface normal, so it is written
+    // as the finished light per direction, not as a sky picture.
+    if *last_hemi != Some(*hemi) {
+        *last_hemi = Some(*hemi);
+        let mut data = Vec::with_capacity((ENV_SIZE * ENV_SIZE * 6 * 8) as usize);
+        for f in 0..6 {
+            for j in 0..ENV_SIZE {
+                for i in 0..ENV_SIZE {
+                    let (u, v) = ((i as f32 + 0.5) / ENV_SIZE as f32 * 2.0 - 1.0, (j as f32 + 0.5) / ENV_SIZE as f32 * 2.0 - 1.0);
+                    let n = face_dir(f, u, v);
+                    let (wu, wd) = (n.y.max(0.0), (-n.y).max(0.0));
+                    let ws = n.dot(hemi.sun).max(0.0) * (1.0 - n.y.abs());
+                    for c in 0..3 {
+                        let e = (hemi.up[c] * wu + hemi.down[c] * wd + hemi.side[c] * ws) / ENV_UNITS;
+                        data.extend(half(e).to_le_bytes());
+                    }
+                    data.extend(half(1.0).to_le_bytes());
+                }
+            }
+        }
+        if let Some(img) = images.get_mut(&*diff) {
             img.data = Some(data);
         }
     }

@@ -216,6 +216,9 @@ pub struct ModelLightTuning {
     /// Extra sky fill by day on props and buildings: the ambient is multiplied by `1 + day_fill` while the sun is up
     /// (faded out through dusk into night, which keeps its own dark ambient). Lifts shaded walls and recesses.
     pub day_fill: f32,
+    /// Hemisphere ambient on props and buildings, 0..1: how much of the ambient is directional (cool sky from above,
+    /// warm ground bounce from below, warm from a low sun's side) instead of flat. Day and outdoors only.
+    pub hemi: f32,
     /// Character (unit) M2 look, live via `wrathplus_world::lighting::M2Look`: fresnel rim strength,
     /// blend toward a harder key-lit N·L, and plate glint. Env `WOW_M2_RIM`/`FORM`/`SPEC` override for A/B.
     pub rim: f32,
@@ -239,6 +242,7 @@ impl Default for ModelLightTuning {
             sun_gain: 1.0,
             ambient_gain: 1.0,
             day_fill: 0.6,
+            hemi: 0.6,
             // Set 10 blind A/B: hub 6/6, crypt 5/6.
             rim: 0.8,
             form: 0.7,
