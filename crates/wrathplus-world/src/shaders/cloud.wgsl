@@ -189,6 +189,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         thick = 1.0 - exp(-od_total * 0.55);
     }
 
+    if vol {
+        // Full-resolution finish on the marched result (ChatGPT, build 46: "boundaries look blurry and smeared",
+        // "flat, opaque cutouts"). The half-resolution march cannot carry fine detail, so it is added here:
+        // the rim is eaten by a fine noise and the alpha step tightened, and a relief term (the noise's slope
+        // toward the sun) puts lit and shaded billows inside the mass.
+        let pf = p * 2.4;
+        let fine = fbm(pf * 3.1 + vec2<f32>(1.7, 6.1), 3);
+        body = smoothstep(0.05, 0.80, body - (1.0 - body) * fine * 0.45);
+        let relief = fbm(pf * 0.75 + vec2<f32>(8.3, 2.9), 3) - fbm(pf * 0.75 + vec2<f32>(8.3, 2.9) + toward * 0.11, 3);
+        // Low in the sky the deck is seen edge-on and the relief squashes into horizontal bands: it fades out there.
+        lit = clamp(lit + relief * 4.5 * thick * smoothstep(0.10, 0.42, dir.y), 0.0, 1.0);
+    }
+
     // Kernel colour carries the hour's tint and glow; light it up or shade it down.
     let base = texel.rgb;
     let bright = mix(base, vec3<f32>(1.0), 0.25);
@@ -205,7 +218,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let lc = mix(cw.light.rgb, vec3<f32>(1.0, 0.99, 0.97), 0.7 * high);
         let top = mix(base, lc, 0.25);
         let under = base * mix(vec3<f32>(0.62, 0.66, 0.80), vec3<f32>(0.38, 0.40, 0.46), cw.weather.w);
-        col = mix(under * select(1.0, 0.88, vol), top, select(lit, lit * lit * (3.0 - 2.0 * lit), vol));
+        col = mix(under * select(1.0, 0.80, vol), top, select(lit, lit * lit * (3.0 - 2.0 * lit), vol));
         col += lc * (1.0 - thick) * 0.12 * (1.0 - 0.7 * cw.weather.w);
         col *= 1.0 - 0.35 * cw.weather.w * thick;
         // Internal billows, so a thick core is never one flat grey.
