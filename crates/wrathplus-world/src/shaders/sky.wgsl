@@ -214,7 +214,9 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     // Golden hour: the low sky warms on the sun's side and blushes rose opposite it.
     let az_sun = normalize(vec2<f32>(sun.x, sun.z) + vec2<f32>(1e-5, 0.0));
     let az_dir = normalize(vec2<f32>(dir.x, dir.z) + vec2<f32>(1e-5, 0.0));
-    let side = dot(az_sun, az_dir) * 0.5 + 0.5; // 1 toward the sun, 0 away
+    // Clamped: exactly opposite the sun the dot rounds to a hair under -1, `side` goes below 0 and `pow` of a negative
+    // base is not a number, which drew a dotted black line down that one bearing (lab proof-1207 build-47 to 49).
+    let side = clamp(dot(az_sun, az_dir) * 0.5 + 0.5, 0.0, 1.0); // 1 toward the sun, 0 away
     let band = exp(-h * 4.5);
     // Gold-orange toward the sun, a soft blue with a faint rose blush away from it.
     let warm = mix(vec3<f32>(0.62, 0.62, 0.72), vec3<f32>(1.0, 0.64, 0.30), pow(side, 1.6));
