@@ -281,3 +281,16 @@ mod tests {
         assert_eq!(normalize_key("Tileset/Lab/LabRock.blp"), "tileset\\lab\\labrock.blp");
     }
 }
+
+/// The steep re-projection's live values for `terrain.wgsl` (`tune2.yzw`): start and full slope in degrees and the
+/// top-down cut. Zeros mean the shader's stock thresholds. Set by the app's tuning (`[terrain]`), read when a terrain
+/// material is made; the app rewrites the materials that already exist.
+static STEEP: std::sync::RwLock<[f32; 3]> = std::sync::RwLock::new([0.0; 3]);
+
+pub fn steep() -> [f32; 3] {
+    *STEEP.read().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn set_steep(v: [f32; 3]) {
+    *STEEP.write().unwrap_or_else(|e| e.into_inner()) = v;
+}

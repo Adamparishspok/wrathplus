@@ -19,6 +19,7 @@ pub struct WorldTuning {
     pub glass: GlassTuning,
     pub swirl: SwirlTuning,
     pub terrain_rock: TerrainRockTuning,
+    pub terrain: TerrainTuning,
 }
 
 impl WorldTuning {
@@ -99,6 +100,35 @@ pub struct TerrainRockTuning {
 impl Default for TerrainRockTuning {
     fn default() -> Self {
         Self { tile: 6.0, moss_start: 0.25, moss_full: 0.7, moss: 1.0 }
+    }
+}
+
+/// The ground's steep faces (`terrain.wgsl`): past `steep_start` the painted layers are re-sampled from the side
+/// instead of from above, fully by `steep_full`. Live.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TerrainTuning {
+    /// Slope in degrees from flat where the side projection starts (25 to 60).
+    pub steep_start: f32,
+    /// Slope in degrees where it is complete (25 to 60, at least 2 above `steep_start`).
+    pub steep_full: f32,
+    /// 0 to 1: how early inside that band the colour drops the top-down sample (which stretches down a slope and
+    /// blurs). 0 is an even cross-fade.
+    pub steep_planar_cut: f32,
+}
+
+impl Default for TerrainTuning {
+    fn default() -> Self {
+        // cos 38.74 = 0.78 and cos 56.63 = 0.55: the shader's thresholds before this was a value.
+        Self { steep_start: 38.74, steep_full: 56.63, steep_planar_cut: 0.0 }
+    }
+}
+
+impl TerrainTuning {
+    /// The shader's three values, clamped.
+    pub fn packed(&self) -> [f32; 3] {
+        let start = self.steep_start.clamp(25.0, 58.0);
+        [start, self.steep_full.clamp(start + 2.0, 60.0), self.steep_planar_cut.clamp(0.0, 1.0)]
     }
 }
 

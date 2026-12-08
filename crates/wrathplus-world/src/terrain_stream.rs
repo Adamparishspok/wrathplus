@@ -757,7 +757,10 @@ fn stream_terrain(
                     0.0,
                 ),
                 tune: Vec4::from(wrathplus_assets::ground_pbr::tune().0),
-                tune2: Vec4::from(wrathplus_assets::ground_pbr::tune().1),
+                tune2: {
+                    let s = wrathplus_assets::ground_pbr::steep();
+                    Vec4::new(wrathplus_assets::ground_pbr::tune().1[0], s[0], s[1], s[2])
+                },
                 light_buf: shared_light.0.clone(),
             },
         });

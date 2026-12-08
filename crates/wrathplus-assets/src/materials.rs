@@ -518,7 +518,7 @@ pub struct TerrainExtension {
     /// Ground PBR look tuning (`ground_pbr::tune`): relief gain, blend contrast, far mix, albedo contrast.
     #[uniform(106)]
     pub tune: Vec4,
-    /// Albedo saturation in `x`; rest unused.
+    /// Albedo saturation in `x`; `yzw` the steep re-projection (`ground_pbr::steep`).
     #[uniform(106)]
     pub tune2: Vec4,
 

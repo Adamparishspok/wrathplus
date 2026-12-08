@@ -38,7 +38,9 @@ struct TerrainParams {
     params: vec4<f32>,
     // Ground PBR look tuning (`ground_pbr::tune`): x relief gain, y blend contrast, z far mix, w albedo contrast.
     tune: vec4<f32>,
-    tune2: vec4<f32>, // x albedo saturation
+    // x albedo saturation; y, z the steep re-projection's start and full slope in degrees (0 = the stock 38.7 and
+    // 56.6); w how early the top-down sample drops out inside that band (0 = stock, 1 = almost at once).
+    tune2: vec4<f32>,
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var<uniform> t: TerrainParams;
 
@@ -305,7 +307,17 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     // own yards-per-repeat. Sampled unconditionally: implicit-derivative samples need uniform flow.
     let wn = normalize(in.world_normal);
     // Painted lane only (row 20.z, the lab's look): Classic keeps the reference's planar mapping.
-    let steep = select(0.0, 1.0 - smoothstep(0.55, 0.78, abs(wn.y)), wow_light.point_count.z > 0.5);
+    // Live `[terrain] steep_start / steep_full` (degrees from flat; the stock 0.78 and 0.55 are 38.7 and 56.6 degrees).
+    var cos_start = 0.78;
+    var cos_full = 0.55;
+    if t.tune2.y > 0.0 && t.tune2.z > 0.0 {
+        cos_start = cos(radians(t.tune2.y));
+        cos_full = min(cos(radians(t.tune2.z)), cos_start - 0.01);
+    }
+    let steep = select(0.0, 1.0 - smoothstep(cos_full, cos_start, abs(wn.y)), wow_light.point_count.z > 0.5);
+    // `[terrain] steep_planar_cut`: the colour leaves the top-down sample (stretched down the slope, so a blurry
+    // low mip) earlier in the band than the lighting terms do. 0 keeps the stock even cross-fade.
+    let steep_col = clamp(steep / (1.0 - 0.9 * clamp(t.tune2.w, 0.0, 1.0)), 0.0, 1.0);
     // 0.45x: the cliff rock at the flat layer's repeat reads as a brick grid from the lake (hero shot F0).
     let tpy = 0.45 * t.params.x / (533.33333 / 16.0);
     let wp = in.world_position.xyz;
@@ -406,7 +418,7 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let side_w = abs(wn.x) / max(abs(wn.x) + abs(wn.z), 1e-4);
     // Slow light/dark banks across the face break the remaining repeat.
     let macro_v = 0.80 + 0.40 * tp_noise(vec2<f32>(wp.x + wp.z, wp.y * 1.7) / 38.0);
-    color = mix(color, mix(cz, cx, side_w) * macro_v, steep);
+    color = mix(color, mix(cz, cx, side_w) * macro_v, steep_col);
     // Far macro variation (painted lane, 2026-12-06): past 70 yd the tiled ground reads as one flat sheet, so two slow
     // noise octaves (about 150 and 45 yd) lay light and dark banks and a slight warm/cool drift over it, fading in
     // with distance so the near ground keeps its painted detail untouched.

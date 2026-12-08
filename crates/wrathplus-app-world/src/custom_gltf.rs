@@ -227,7 +227,7 @@ impl Plugin for CustomGltfPlugin {
             bevy::asset::embedded_asset!(app, "terrain_rock.wgsl");
             app.add_plugins(MaterialPlugin::<terrain_rock::TerrainRockMaterial>::default())
                 .init_resource::<terrain_rock::TerrainRockKit>()
-                .add_systems(Update, terrain_rock::retune);
+                .add_systems(Update, (terrain_rock::retune, terrain_rock::retune_terrain));
             if tree_lod::enabled() {
                 bevy::asset::embedded_asset!(app, "tree_card.wgsl");
                 app.add_plugins(MaterialPlugin::<tree_lod::TreeCardMaterial>::default());

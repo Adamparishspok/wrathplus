@@ -177,3 +177,26 @@ pub(super) fn retune(
         *applied = Some(want);
     }
 }
+
+/// Live `[terrain]`: the steep re-projection's slopes, written into every terrain material when the values change
+/// (materials made later read them at creation, `ground_pbr::steep`).
+pub(super) fn retune_terrain(
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
+    mut applied: Local<Option<[f32; 3]>>,
+    mut mats: ResMut<Assets<wrathplus_assets::materials::TerrainMaterial>>,
+) {
+    let want = crate::tuning::WorldTuning::get(&tuning).terrain.packed();
+    if *applied == Some(want) {
+        return;
+    }
+    wrathplus_assets::ground_pbr::set_steep(want);
+    let ids: Vec<_> = mats.ids().collect();
+    for id in ids {
+        if let Some(m) = mats.get_mut(id) {
+            m.extension.tune2.y = want[0];
+            m.extension.tune2.z = want[1];
+            m.extension.tune2.w = want[2];
+        }
+    }
+    *applied = Some(want);
+}
