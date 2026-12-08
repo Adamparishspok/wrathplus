@@ -201,7 +201,9 @@ fn dome_mesh() -> Mesh {
         for j in 0..=SECTORS {
             let u = j as f32 / SECTORS as f32;
             let theta = u * std::f32::consts::TAU;
-            let (st, ct) = theta.sin_cos();
+            // The closing column is the first column's exact values: `sin(TAU)` in f32 is 1.7e-7, not 0, so the two
+            // columns did not share positions and the rasteriser's shared-edge rule did not hold on the +X meridian.
+            let (st, ct) = if j == SECTORS { (0.0, 1.0) } else { theta.sin_cos() };
             let p = [sp * ct, cp, sp * st]; // y = cos(phi): +1 zenith, −1 nadir
             positions.push(p);
             normals.push([-p[0], -p[1], -p[2]]); // inward (unused: unlit)
