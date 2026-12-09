@@ -31,6 +31,12 @@ use crate::portrait::InspectBooth;
 #[derive(Resource, Default)]
 pub(crate) struct InspectTarget {
     pub(crate) token: Option<String>,
+    /// The guid the token resolved to at `NotifyInspect`. Deviation from the reference: the pane keeps
+    /// following this player when the token later points elsewhere (a retarget) or at nothing (a cleared
+    /// target), so the inspect window's doll stays on the inspected player.
+    guid: Option<u64>,
+    /// The guid the pane last drew; while it equals `guid` and the player leaves view, the pane keeps its model.
+    drawn: Option<u64>,
     /// The newest native reply, for its guid alone.
     reply: Option<crate::ui_inspect_wrath::Reply>,
     /// Counts replies, so each one fires `INSPECT_TALENT_READY` once per VM.
@@ -185,6 +191,7 @@ fn feed_inspect(
                 debug!("inspect: {token:?} -> {guid:#x}; sending CMSG_INSPECT");
                 let _ = commands.0.send(ClientCommand::Inspect { target: guid });
                 target.token = Some(token);
+                target.guid = Some(guid);
             }
             None => {
                 debug!("inspect: {token:?} did not resolve to a player guid — nothing sent");
@@ -194,13 +201,15 @@ fn feed_inspect(
     // `ClearInspectPlayer()`, from `InspectFrame_OnHide`: the resolve stops and the booth empties.
     if script.take_inspect_clear() {
         target.token = None;
+        target.guid = None;
+        target.drawn = None;
         target.reply = None;
     }
 
     // Re-resolve the latched token every frame, so the window follows a retarget as the
     // reference's `PLAYER_TARGET_CHANGED` arm does.
     let resolved = target.token.as_ref().and_then(|token| {
-        let guid = crate::target::unit_tokens::player_token_guid(token, &selection, &group)?;
+        let guid = target.guid?;
         let entity = *index.0.get(&guid)?;
         Some((token.clone(), guid, entity))
     });
@@ -216,9 +225,12 @@ fn feed_inspect(
             script.set_wrath_inspect_talents(None);
         }
         booth.unit = None;
+        booth.hold = target.guid.is_some() && target.guid == target.drawn;
         return;
     };
 
+    target.drawn = Some(guid);
+    booth.hold = false;
     booth.unit = Some(entity);
     // The stock Lua turns the doll through the pane (`InspectModelFrame:SetRotation`).
     booth.yaw = script.model_pane_facing("InspectModelFrame");

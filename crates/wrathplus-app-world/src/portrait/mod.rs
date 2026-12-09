@@ -320,6 +320,9 @@ impl Default for PaperDollBooth {
 pub struct InspectBooth {
     pub yaw: f32,
     pub unit: Option<Entity>,
+    /// With no unit: keep the model baked so far instead of emptying the pane (the inspected player
+    /// left view; the window stays up until it is closed).
+    pub hold: bool,
 }
 
 impl Default for InspectBooth {
@@ -327,6 +330,7 @@ impl Default for InspectBooth {
         Self {
             yaw: 0.61,
             unit: None,
+            hold: false,
         }
     }
 }
@@ -1698,6 +1702,7 @@ fn sync_paperdoll(
         &mut palettes,
         PAPERDOLL_SLOT,
         self_q.single().ok(),
+        false,
         paperdoll.yaw,
         &mut last_pose,
         framing_in.gx.0,
@@ -1740,6 +1745,7 @@ fn sync_inspect_booth(
         &mut palettes,
         INSPECT_SLOT,
         inspect.unit,
+        inspect.hold,
         inspect.yaw,
         &mut last_pose,
         framing_in.gx.0,
@@ -1782,6 +1788,7 @@ fn sync_petdoll_booth(
         &mut palettes,
         PETDOLL_SLOT,
         petdoll.unit,
+        false,
         petdoll.yaw,
         &mut last_pose,
         framing_in.gx.0,
@@ -1890,6 +1897,7 @@ fn sync_stable_booth(
         &mut palettes,
         STABLE_SLOT,
         stable.unit.or(stand_in.entity),
+        false,
         stable.yaw,
         &mut last_pose,
         framing_in.gx.0,
@@ -1913,6 +1921,7 @@ fn sync_body_booth(
     palettes: &mut wrathplus_world::rig_palette::RigPalettes,
     slot: &str,
     unit: Option<Entity>,
+    keep: bool,
     yaw: f32,
     last_pose: &mut Option<(f32, f32)>,
     display_aspect: f32,
@@ -1948,6 +1957,9 @@ fn sync_body_booth(
         None => (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
     };
     if parts.is_empty() {
+        if keep && unit.is_none() {
+            return;
+        }
         // Empty the booth and forget the applied yaw.
         if booth.snap.is_some() {
             commands.entity(booth.root).despawn_related::<Children>();
