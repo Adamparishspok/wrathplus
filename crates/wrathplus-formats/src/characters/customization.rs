@@ -149,7 +149,12 @@ impl CharCreateCatalog {
         let facial = load_facial_hair_styles(chain, &profile)?;
 
         let mut ranges = HashMap::new();
-        for race in present_races(&displays, &profile) {
+        // A race ChrRaces keeps for its NPC bodies but whose CharSections rows were removed (night elf,
+        // 2026-12-07) is not a creatable race: skip it instead of failing the whole catalog.
+        for race in present_races(&displays, &profile)
+            .into_iter()
+            .filter(|r| avail.iter().any(|k| k.0 == *r))
+        {
             for sex in [0u8, 1] {
                 ranges.insert(
                     (race, sex),
@@ -175,7 +180,10 @@ impl CharCreateCatalog {
     }
 
     fn self_check(&self, profile: &DataProfile) -> Result<()> {
-        for race in present_races(&self.displays, profile) {
+        for race in present_races(&self.displays, profile)
+            .into_iter()
+            .filter(|r| self.ranges.contains_key(&(*r, 0)))
+        {
             for sex in [0u8, 1] {
                 if self.body_display(race, sex).unwrap_or(0) == 0 {
                     bail!("ChrRaces: race {race} sex {sex} has no body displayId");
