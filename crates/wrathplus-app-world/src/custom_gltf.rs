@@ -125,7 +125,7 @@ fn parse_entry(entry: &str) -> Option<(u32, &str, Option<f32>)> {
 
 /// The `custom://` glTF and render-scale factor for a unit display: `DISPLAYS_ENV` entries, then
 /// the single `DISPLAY_ENV`.
-fn display_source(display: Option<u32>) -> Option<(String, f32)> {
+pub(crate) fn display_source(display: Option<u32>) -> Option<(String, f32)> {
     let display = display?;
     if let Ok(list) = std::env::var(DISPLAYS_ENV) {
         for (id, file, k) in list.split(',').filter_map(parse_entry) {

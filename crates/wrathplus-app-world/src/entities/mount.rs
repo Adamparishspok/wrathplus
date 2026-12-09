@@ -34,6 +34,23 @@ pub struct MountChild(pub Entity);
 #[derive(Component)]
 pub(super) struct AppliedMount(pub(super) u32);
 
+/// On a rider's seat anchor when its mount has no M2 rig to seat on (our own glTF mounts: the stock
+/// mount M2s are gone from the packs, so the child is a model-less cube with no attachment 0). A
+/// plain child of the rider's unit that `custom_gltf::seat_m2_riders` moves onto the glTF mount's
+/// `Saddle` joint each frame; it dies with the seat (dismount or a mount change).
+#[derive(Component)]
+pub(super) struct GltfSeat;
+
+/// A seat anchor for a rider on a mount with no M2 rig: a child of the unit, at the unit's origin
+/// until `seat_m2_riders` finds the mount's `Saddle` joint.
+pub(super) fn spawn_gltf_seat(commands: &mut Commands, unit: Entity) -> Entity {
+    let anchor = commands
+        .spawn((GltfSeat, Transform::default(), Visibility::default()))
+        .id();
+    commands.entity(unit).add_child(anchor);
+    anchor
+}
+
 /// Spawn a unit's mount child (the client's `0x607a00` model creation), built as an ordinary
 /// creature. `scale` is the `CreatureDisplayInfo.creatureModelScale` column alone (`0x607a75`), as
 /// the unit's `SCALE_X` composes through the hierarchy. `fade_skip` drops the streaming fade, so a
@@ -100,6 +117,9 @@ pub(super) enum Seat {
     Wait,
     Frame(Entity),
     UnitMatrix,
+    /// The mount child is built but has no M2 rig (a glTF-only mount): root the rider on a
+    /// [`GltfSeat`] anchor under its own unit.
+    Gltf,
 }
 
 /// The mount children's build state: attached yet, its anchors, and the display it was built
@@ -152,8 +172,20 @@ pub(super) fn seat_or_spawn_mount(
         commands.entity(unit).remove::<MountChild>();
         return Seat::Wait;
     }
-    let Ok((true, Some(bones), _)) = children.get(child) else {
+    // A display our glTF draws has no stock M2 in the packs: that child never attaches, so the
+    // seat must not wait for it.
+    if crate::custom_gltf::display_source(Some(mount_display)).is_some()
+        && !matches!(children.get(child), Ok((true, Some(_), _)))
+    {
+        return Seat::Gltf;
+    }
+    let Ok((true, bones, _)) = children.get(child) else {
         return Seat::Wait; // the mount child is still building
+    };
+    // Built, but with no M2 rig under it: the stock mount model is not in the packs and our glTF
+    // draws the mount, so there is no attachment 0 to seat on.
+    let Some(bones) = bones else {
+        return Seat::Gltf;
     };
     // The mount's attachment-0 joint, made on demand in the mount's own `RigPose.anchors`, where
     // the world pass's patch walk finds the seat and cascades the rider.
@@ -252,6 +284,7 @@ pub(super) fn reseat_mounts(
     mut poses: Query<&mut RigPose>,
     children: MountChildren,
     conforms: Query<(), With<super::conform::ConformNode>>,
+    gltf_seats: Query<(), With<GltfSeat>>,
     creatures: Option<Res<super::Creatures>>,
 ) {
     for (entity, net, store, applied, child, arrival) in &units {
@@ -290,6 +323,12 @@ pub(super) fn reseat_mounts(
                 if let Ok(mut rig) = poses.get_mut(entity) {
                     reseat_rig(&mut commands, &mut rig, ground, false);
                 }
+                // A glTF mount's seat anchor is the unit's own child, so it does not die with the mount.
+                if gltf_seats.contains(seated_root) {
+                    if let Ok(mut ec) = commands.get_entity(seated_root) {
+                        ec.despawn();
+                    }
+                }
             }
             if let Some(child) = child {
                 if let Ok(mut ec) = commands.get_entity(child) {
@@ -323,6 +362,14 @@ pub(super) fn reseat_mounts(
                 commands.entity(entity).insert(AppliedMount(live));
             }
             Seat::UnitMatrix => {
+                commands.entity(entity).insert(AppliedMount(live));
+            }
+            Seat::Gltf => {
+                if let Ok(mut rig) = poses.get_mut(entity) {
+                    let leaving_conform = conforms.contains(seated_root);
+                    let anchor = spawn_gltf_seat(&mut commands, entity);
+                    reseat_rig(&mut commands, &mut rig, anchor, leaving_conform);
+                }
                 commands.entity(entity).insert(AppliedMount(live));
             }
         }

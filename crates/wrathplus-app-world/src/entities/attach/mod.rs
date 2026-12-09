@@ -422,6 +422,11 @@ pub(super) fn attach_entity_visuals(
                     // The reference leaves the body at the unit matrix (`0x60ce70`'s present-test
                     // miss).
                     super::mount::Seat::UnitMatrix => {}
+                    // A glTF-only mount (no M2 rig): the rider's own seat anchor, moved onto the
+                    // mount's Saddle joint by `custom_gltf::seat_m2_riders`.
+                    super::mount::Seat::Gltf => {
+                        rider_root = super::mount::spawn_gltf_seat(&mut commands, entity)
+                    }
                 }
             } else if let Some(&super::mount::MountChild(child)) = mount_child {
                 // Dismounted while pending: drop the mount it ordered.
