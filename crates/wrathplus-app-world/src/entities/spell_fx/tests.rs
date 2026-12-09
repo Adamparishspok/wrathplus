@@ -374,14 +374,19 @@ fn an_own_vfx_instance_spawns_particle_emitters_instead_of_a_model() {
         app.world().resource::<SpellFx>().models.is_empty(),
         "no M2 was asked for"
     );
-    let mut q = app
-        .world_mut()
-        .query::<&wrathplus_world::particles::ParticleEmitter>();
+    let mut q = app.world_mut().query::<(
+        &wrathplus_world::particles::ParticleEmitter,
+        Has<wrathplus_world::particles::ExactEmission>,
+    )>();
     let anchored: Vec<_> = q
         .iter(app.world())
-        .filter(|e| e.anchor() == Some(root))
+        .filter(|(e, _)| e.anchor() == Some(root))
         .collect();
     assert_eq!(anchored.len(), 1, "one emitter on the instance root");
+    // Spell Detail must not truncate an authored count to nothing (`ftol(1 x 0.33)`).
+    assert!(anchored[0].1, "our emitters emit their authored count");
+    // A glTF-dressed unit's M2 hide stops at the effect root.
+    assert!(app.world().entity(root).contains::<FxRoot>());
 }
 
 /// A `.vfx` with a mesh spawns a textured mesh under the instance root, which gets its unlit

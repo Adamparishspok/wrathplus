@@ -406,6 +406,7 @@ pub(super) fn simulate_particles(
             Option<&RenderLayers>,
             Option<&EffectLightOverride>,
             Option<&crate::interior::EmitterLitBy>,
+            Has<super::ExactEmission>,
         ),
         Without<WorldCamera>,
     >,
@@ -465,6 +466,7 @@ pub(super) fn simulate_particles(
         layers,
         light_override,
         lit_by,
+        exact,
     ) in &mut emitters
     {
         // The camera the quads face, the LOD measures from and the draw targets: a booth-layered
@@ -822,11 +824,13 @@ pub(super) fn simulate_particles(
         let rate = def.timing.rate(clock_seq, elapsed_s, gseq_now);
         let dist_lod =
             (1.0 - (placement.translation.distance(e_cam_pos) - 50.0) * 0.02).clamp(0.25, 1.0);
+        // An authored count ([`super::ExactEmission`]) is emitted as written.
+        let emission_scale = if exact { 1.0 } else { density * dist_lod };
         let burst = accumulate_emission(
             def.burst(),
             rate,
             emitting,
-            density * dist_lod,
+            emission_scale,
             dt,
             accumulator,
             gate_prev,

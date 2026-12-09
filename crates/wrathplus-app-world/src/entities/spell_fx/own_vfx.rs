@@ -575,7 +575,8 @@ fn build(path: &str, def: &VfxDef, asset_server: &AssetServer) -> OwnEffect {
 }
 
 /// Hang `fx`'s emitters and meshes on an instance root. Its particles drain when the root goes, as
-/// the M2 lane's teardown drains them; its following meshes go with it.
+/// the M2 lane's teardown drains them; its following meshes go with it. Its emitters emit their
+/// authored counts ([`particles::ExactEmission`]).
 pub fn spawn_own(commands: &mut Commands, root: Entity, fx: &OwnEffect, persistent: bool) {
     for m in &fx.meshes {
         let e = commands
@@ -599,7 +600,7 @@ pub fn spawn_own(commands: &mut Commands, root: Entity, fx: &OwnEffect, persiste
         commands.entity(root).add_child(e);
     }
     for em in &fx.emitters {
-        particles::spawn_emitter(
+        let spawned = particles::spawn_emitter(
             commands,
             em,
             Transform::IDENTITY,
@@ -614,6 +615,10 @@ pub fn spawn_own(commands: &mut Commands, root: Entity, fx: &OwnEffect, persiste
             },
             particles::EmitClock::Pinned,
         );
+        // Our rates are authored particle counts: Spell Detail must not round them to nothing.
+        if let Some(e) = spawned {
+            commands.entity(e).insert(particles::ExactEmission);
+        }
     }
 }
 

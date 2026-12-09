@@ -90,6 +90,13 @@ impl ParticleEmitter {
     }
 }
 
+/// Marks an emitter whose rate is an authored particle count (our own `.vfx` effects): the
+/// emission scalar (Spell Detail, `particleDensity`) and the distance LOD leave it alone. Those
+/// effects are a handful of large flipbook particles, so the stock scalar truncates their bursts
+/// to zero (`ftol(1 x 0.33)`) and starves their short pours below one birth: the effect is gone.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct ExactEmission;
+
 /// One spawned emitter: def, placement, live pool and emission state.
 #[derive(Component)]
 pub struct ParticleEmitter {

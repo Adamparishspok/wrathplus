@@ -482,6 +482,12 @@ pub(super) struct FxAttached {
     instances: Vec<FxInstance>,
 }
 
+/// Marks a spell-effect instance root. A glTF-dressed unit's M2 hide
+/// (`custom_gltf::hide_dressed_m2`) walks the unit's subtree and must stop here: the roots hang
+/// under the hidden M2's attach joints, but the effect is drawn on the glTF body.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct FxRoot;
+
 /// A world-planted kit instance root (kit field 12): a free entity planted once at its owner
 /// (`0x620a90`), and re-planted on displacement for a root-aura spell (`0x620580`).
 #[derive(Component)]
@@ -877,6 +883,7 @@ pub(super) fn attach_spell_fx(
                     .spawn((
                         at,
                         Visibility::default(),
+                        FxRoot,
                         WorldPlantFx {
                             owner: unit,
                             follow,
@@ -905,6 +912,7 @@ pub(super) fn attach_spell_fx(
                         Transform::from_translation(offset)
                             .with_scale(Vec3::splat(sven.attached(model_k[1], unit_scale))),
                         Visibility::default(),
+                        FxRoot,
                     ))
                     // Chain-only, as above.
                     .vis_chain_only()

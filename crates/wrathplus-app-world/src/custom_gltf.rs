@@ -1925,6 +1925,7 @@ fn hide_dressed_m2(
     children: Query<&Children>,
     seats: Query<(), With<crate::quest_markers::MarkerSeat>>,
     mounts: Query<(), With<crate::entities::mount::MountBody>>,
+    fx_roots: Query<(), With<crate::entities::spell_fx::FxRoot>>,
     mut meshes: Query<&mut Visibility, With<Mesh3d>>,
 ) {
     for f in &followers {
@@ -1944,6 +1945,10 @@ fn hide_dressed_m2(
             // A rider's mount hangs under it too: a stock M2 mount (a flying mount has no glTF) stays drawn;
             // a glTF mount is its own follower and hides its own M2.
             if part != f.unit && mounts.contains(part) {
+                continue;
+            }
+            // A spell effect hangs under the M2's attach joints but is drawn on the glTF body.
+            if fx_roots.contains(part) {
                 continue;
             }
             if let Ok(mut v) = meshes.get_mut(part) {
