@@ -169,6 +169,10 @@ fn frame_rgb_mod2x(c: vec3<f32>) -> vec3<f32> {
 
 // The M2 cutout alpha-test reference, 224/255; in sync with `materials::VANILLA_ALPHA_KEY_REF`.
 const VANILLA_ALPHA_KEY: f32 = 0.8784314;
+// The entity rim never adds more than this share of the lit colour (was 1.3: the lit colour more than doubled at the edge).
+const RIM_CAP: f32 = 0.35;
+// How much of the shadow map's darkening a character takes (1 = all of it).
+const CHAR_SHADOW: f32 = 0.5;
 
 // The detail-doodad pass's stage-0 `D3DSAMP_MIPMAPLODBIAS = +0.25` (`0x6813f4`).
 const DETAIL_DOODAD_LOD_BIAS: f32 = 0.25;
@@ -782,7 +786,11 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     let n_m2 = wow_normalize(pbr_input.world_normal);
     // Bevy negates `world_normal` on back faces of double-sided materials (foliage, every WMO
     // face); the reference never enables GL_LIGHT_MODEL_TWO_SIDE (`0x59ce30`), so undo it.
-    let n_lit = select(-n_m2, n_m2, is_front);
+    // Characters (units, tag bit 14) are the exception: their two-sided shells (collar, cuff, hem, hair cards) are lit
+    // by the normal that faces the eye on either side, as a card has no "outer" side. With the reference's rule the back
+    // face of a hair lock was lit by a normal turned away from the sun and the eye: near black, with a full fresnel rim.
+    let char_two_sided = (raw_tag & 0x4000u) != 0u && m.model_flags.x < 0.5 && m.clutter_fade.w < 0.5;
+    let n_lit = select(select(-n_m2, n_m2, is_front), n_m2, char_two_sided);
     let ndotl = max(dot(n_lit, L), 0.0);
     var sun_visibility = 1.0;
     // World buffer only. Booth buffers keep this spare lane zero; interior probes remain intact.
@@ -796,6 +804,12 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
             }
         }
 #endif
+        // A character's own hair, collar and hood throw hard-edged, shadow-map-sized blocks across its face and neck
+        // (a dark jagged patch at the temple and cheek). Units take the cast shadows at CHAR_SHADOW strength, so
+        // a tree or wall still shades them but a lock of hair no longer blacks out a cheek.
+        if (char_two_sided) {
+            sun_visibility = mix(1.0, sun_visibility, CHAR_SHADOW);
+        }
     }
     var ao = 1.0;
 #ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
@@ -1064,6 +1078,8 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     // ambient (floor: overcast, night) to the sun/moon as it moves behind the body from the camera,
     // plus the nearby torches' warmth, added as light so it reads as a backlight on dark plate.
     // `points[511].x` is the strength (0 off).
+    // The lift is capped at `RIM_CAP` x the lit colour: cloth and hair take at most a soft broad edge light, never a
+    // satin or glassy sheen (the inside of an open shell used to take a full fresnel from its away-facing normal).
     if (is_entity && m2_knobs.x > 0.0) {
         let vdir = normalize(view.world_position.xyz - in.world_position.xyz); // to-eye
         let fres = pow(1.0 - clamp(dot(n_lit, vdir), 0.0, 1.0), 4.0);
@@ -1074,7 +1090,7 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
             + wow_light.light_diffuse.rgb * (sun_visibility * (0.45 + 1.2 * back * back)))
             * (m2_knobs.x * fres);
         let torch_rim = 0.6 * min(in.point_lit, vec3<f32>(1.0)) * (m2_knobs.x * fres);
-        lit_rgb += min(sky_rim, 1.3 * lit_rgb) + torch_rim;
+        lit_rgb += min(sky_rim, RIM_CAP * lit_rgb) + torch_rim;
     }
     // Plate glint (`points[511].z`, WOW_M2_SPEC): Blinn on the shared key, opaque character
     // batches only, masked by the INVERTED texel alpha (1 − a), so an unmasked opaque texture
