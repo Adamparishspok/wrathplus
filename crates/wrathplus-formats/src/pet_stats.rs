@@ -23,6 +23,12 @@ const THRESHOLD_FIELD: usize = 0x28 / 4;
 const DAMAGE_FIELD: usize = 0x34 / 4;
 const LOYALTY_RATE_FIELD: usize = 0x40 / 4;
 
+static STANDARD_PERSONALITY: PetPersonality = PetPersonality {
+    thresholds: [0, 333_000, 666_000],
+    damage: [0.75, 1.0, 1.25],
+    loyalty_rate: [0.0; 3],
+};
+
 /// The personality the client falls back to when the id is out of range or its row is missing
 /// (`0x4be96c`), "Personality: Standard".
 pub const FALLBACK_PERSONALITY: u32 = 1;
@@ -72,6 +78,9 @@ impl PetPersonalities {
     pub fn for_pet(&self, id: Option<u32>) -> Option<&PetPersonality> {
         id.and_then(|i| self.0.get(&i))
             .or_else(|| self.0.get(&FALLBACK_PERSONALITY))
+            // Own-data packs ship PetPersonality.dbc with no rows (the stock folder is gone): fall back to the stock
+            // "Standard" thresholds in server happiness units (unhappy < 333000 <= content < 666000 <= happy, damage 75/100/125%).
+            .or(Some(&STANDARD_PERSONALITY))
     }
 
     pub fn len(&self) -> usize {
