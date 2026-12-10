@@ -24,6 +24,7 @@ mod production_load;
 #[cfg(test)]
 mod stock_menus_tests;
 mod wrath_addons;
+mod live_watch;
 #[cfg(test)]
 mod wrath_framexml_tests;
 mod wrath_native;
@@ -196,6 +197,7 @@ impl Plugin for UiScriptPlugin {
         info!("ui_script: stock build-12340 FrameXML and addon host");
         wrath_native::build(app);
         wrath_addons::build(app);
+        app.add_plugins(live_watch::LiveUiWatchPlugin);
         crate::cvars::RegisterCvars::register_session_lever(app, UI_SCALE_LEVER);
     }
 }

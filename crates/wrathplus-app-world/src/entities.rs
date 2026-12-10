@@ -57,6 +57,7 @@ use mount::reseat_mounts;
 pub(crate) mod corpse;
 
 mod live_display;
+mod live_data;
 use live_display::{refresh_live_display, tick_scale_ease};
 pub(crate) use live_display::{DisplaySwapped, ModelScale};
 
@@ -599,6 +600,7 @@ impl Plugin for EntitiesPlugin {
         // of `0x60abe0`.
         .add_message::<live_display::DisplaySwapped>()
         .add_systems(Startup, setup_entities.after(AssetSet::Open))
+        .add_plugins(live_data::LiveDataPlugin)
         .add_systems(Update, (evict_display_caches, scope_entity_art))
         // An arrival is stamped the frame it streams in, before its visual is asked for.
         .add_systems(
@@ -772,6 +774,24 @@ fn own_gear_remap() -> Option<HashMap<u32, u32>> {
     }))
 }
 
+/// `ItemDisplayInfo.dbc` as the game uses it: the catalog with the own-gear remap applied. Shared by
+/// startup and the development live reload ([`live_data`]).
+fn load_item_displays(chain: &mut wrathplus_formats::Chain) -> anyhow::Result<wrathplus_formats::ItemDisplayCatalog> {
+    let mut catalog = load_item_display_catalog(chain)?;
+    info!("item display catalog: {} entries", catalog.len());
+    if let Some(remap) = own_gear_remap() {
+        let n = catalog.own_art_only(&remap);
+        info!(
+            "own gear: {} item displays remapped to our art, {} hidden, {} already ours ({} remap rows)",
+            n.remapped,
+            n.hidden,
+            n.own,
+            remap.len()
+        );
+    }
+    Ok(catalog)
+}
+
 /// Build the cube assets and load the display and data catalogs; a failed load leaves its
 /// resource absent, which every reader treats as optional.
 fn setup_entities(
@@ -900,19 +920,8 @@ fn setup_entities(
         Ok(catalog) => commands.insert_resource(CharCreate(catalog)),
         Err(e) => warn!("char-create catalog unavailable, the create screen is disabled: {e:#}"),
     }
-    match load_item_display_catalog(&mut chain) {
-        Ok(mut catalog) => {
-            info!("item display catalog: {} entries", catalog.len());
-            if let Some(remap) = own_gear_remap() {
-                let n = catalog.own_art_only(&remap);
-                info!(
-                    "own gear: {} item displays remapped to our art, {} hidden, {} already ours ({} remap rows)",
-                    n.remapped,
-                    n.hidden,
-                    n.own,
-                    remap.len()
-                );
-            }
+    match load_item_displays(&mut chain) {
+        Ok(catalog) => {
             commands.insert_resource(ItemDisplays {
                 catalog,
                 models: HashMap::new(),

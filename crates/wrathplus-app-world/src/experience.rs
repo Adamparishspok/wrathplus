@@ -145,7 +145,8 @@ impl Experience {
             );
             roots.push(home.join("mods").join(pack));
         }
-        wrathplus_formats::AssetOverrides::from_roots(roots)
+        let overrides = wrathplus_formats::AssetOverrides::from_roots(roots)?;
+        Ok(live_source_dirs(overrides))
     }
 
     pub fn packs(&self) -> &[String] {
@@ -362,4 +363,34 @@ mod lighting_tests {
         experience.set_profile(Profile::Classic);
         assert_eq!(lighting_policy(&experience), Default::default());
     }
+}
+
+/// Development only: `LAB_LIVE_RELOAD=1` with `LAB_LIVE_SRC=<repo>/assets/ui` serves the loose UI Lua
+/// straight from the source folder (as `Interface/FrameXML/<file>`), so a `/reload` reads the edit
+/// with no pack copy. Unset in every shipped build and by every launcher, so packs stay the only source.
+fn live_source_dirs(
+    overrides: wrathplus_formats::AssetOverrides,
+) -> wrathplus_formats::AssetOverrides {
+    if std::env::var_os("LAB_LIVE_RELOAD").is_none() {
+        return overrides;
+    }
+    let Some(dir) = std::env::var_os("LAB_LIVE_SRC") else {
+        return overrides;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    info!("live reload: UI source {} served as Interface/FrameXML", dir.display());
+    // Files the pack generates from data: the source folder's copies (if any) must not shadow them.
+    overrides.with_live_dir(
+        "Interface/FrameXML",
+        &dir,
+        &[
+            "LabArt.lua",
+            "EncounterData.lua",
+            "QuestData.lua",
+            "GuideData.lua",
+            "GlobalStrings.lua",
+            "Constants.lua",
+            "FrameXML.toc",
+        ],
+    )
 }

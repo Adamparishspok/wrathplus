@@ -73,6 +73,29 @@ impl AssetOverrides {
         self.entries.is_empty()
     }
 
+    /// Development only (the caller gates it on `LAB_LIVE_RELOAD`): serve every file under `dir`
+    /// as `<prefix>/<file>`, ahead of every pack, straight from the source folder, so an edit there
+    /// is read on the next request with no pack copy in between. Names are snapshotted here (a file
+    /// added later needs a relaunch); `skip` names files the pack generates and the folder must not
+    /// shadow. A missing folder is ignored.
+    pub fn with_live_dir(mut self, prefix: &str, dir: &Path, skip: &[&str]) -> Self {
+        let mut found = BTreeMap::new();
+        if collect(dir, dir, &mut found).is_err() {
+            return self;
+        }
+        for (_, entry) in found {
+            if skip.iter().any(|s| s.eq_ignore_ascii_case(&entry.name)) {
+                continue;
+            }
+            let name = format!("{}/{}", prefix.trim_end_matches(['/', '\\']), entry.name);
+            let Some(normalized) = key(&name) else {
+                continue;
+            };
+            self.entries.insert(normalized, LooseEntry { name, ..entry });
+        }
+        self
+    }
+
     /// Mount `pack` below every loose pack: it serves its files ahead of the archives whatever
     /// the profile or pack settings, and an enabled pack's file of the same path still wins.
     pub fn with_builtin_pack(mut self, pack: BuiltinPack) -> Self {
@@ -145,6 +168,33 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::os::unix::fs::symlink("/etc", root.join("outside")).unwrap();
         assert!(AssetOverrides::from_roots([root.clone()]).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn live_dir_serves_source_files_ahead_of_packs_and_skips_generated_names() {
+        let root =
+            std::env::temp_dir().join(format!("wrathplus-pack-live-{}", std::process::id()));
+        let pack = root.join("pack");
+        let src = root.join("src");
+        std::fs::create_dir_all(pack.join("Interface/FrameXML")).unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(pack.join("Interface/FrameXML/Init.lua"), b"pack").unwrap();
+        std::fs::write(pack.join("Interface/FrameXML/LabArt.lua"), b"generated").unwrap();
+        std::fs::write(src.join("Init.lua"), b"source one").unwrap();
+        std::fs::write(src.join("LabArt.lua"), b"stale copy").unwrap();
+        let policy = AssetOverrides::from_roots([pack])
+            .unwrap()
+            .with_live_dir("Interface/FrameXML", &src, &["LabArt.lua"]);
+        let chain = crate::Chain::from_overrides(policy, crate::DataProfile::default());
+        assert_eq!(chain.read("Interface\\FrameXML\\Init.lua").unwrap(), b"source one");
+        assert_eq!(chain.read("interface/framexml/labart.lua").unwrap(), b"generated");
+        // an edit is read on the next request: bytes are not cached, only names
+        std::fs::write(src.join("Init.lua"), b"source two").unwrap();
+        assert_eq!(chain.read("Interface/FrameXML/Init.lua").unwrap(), b"source two");
+        // a missing folder changes nothing
+        let none = AssetOverrides::default().with_live_dir("X", &root.join("nope"), &[]);
+        assert!(none.is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 
