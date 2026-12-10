@@ -258,7 +258,32 @@ pub(super) fn update_hover(
     let (Ok((camera, cam_tf)), Ok(window)) = (camera.single(), window.single()) else {
         return;
     };
-    let Some(cursor) = window.cursor_position() else {
+    // The OS pointer, else the headless probe's aim (published by last frame's GameObject pick):
+    // without it a cursorless run never picked a unit, so a probe could not right-click an NPC.
+    // `unit:<entry>`: aim at the nearest unit of that entry, wherever the camera has it.
+    let unit_aim = super::hover_probe::unit_entry().and_then(|entry| {
+        roots
+            .iter()
+            .filter(|r| {
+                units
+                    .get(r.0)
+                    .is_ok_and(|(g, _)| (g.0 >> 24) & 0xFF_FFFF == entry)
+            })
+            .filter_map(|r| {
+                let p = r.2.translation() + Vec3::Y;
+                camera.world_to_viewport(cam_tf, p).ok().map(|v| (p.distance(cam_tf.translation()), v))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, v)| v)
+    });
+    if super::hover_probe::unit_entry().is_some() {
+        super::hover_probe::set_unit_aim(unit_aim);
+    }
+    let Some(cursor) = window
+        .cursor_position()
+        .or(unit_aim)
+        .or_else(super::hover_probe::now)
+    else {
         return;
     };
     let Ok(ray) = camera.viewport_to_world(cam_tf, cursor) else {

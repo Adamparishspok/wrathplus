@@ -10,6 +10,7 @@
 //! | `<x>,<y>` | that point |
 //! | `sweep` | a fixed 7×5 grid over the middle half of the window, one point per frame, cycling |
 //! | `lock` | sweep until something is picked, then hold that object for the rest of the run |
+//! | `unit:<entry>` | the on-screen centre of the nearest unit of that creature entry (chest height) |
 //!
 //! `lock` stands for a resting pointer: it holds the hit point in the object's own frame and
 //! re-projects it every frame, so it follows camera drift and the object's motion, and it never
@@ -28,6 +29,7 @@ enum Aim {
     At(i32, i32),
     Sweep,
     Lock,
+    Unit(u64),
 }
 
 fn aim() -> Option<Aim> {
@@ -39,6 +41,7 @@ fn aim() -> Option<Aim> {
             "centre" | "center" => Some(Aim::Centre),
             "sweep" => Some(Aim::Sweep),
             "lock" => Some(Aim::Lock),
+            _ if v.starts_with("unit:") => v[5..].trim().parse().ok().map(Aim::Unit),
             _ => match v.split_once(',') {
                 Some((x, y)) => match (x.trim().parse(), y.trim().parse()) {
                     (Ok(x), Ok(y)) => Some(Aim::At(x, y)),
@@ -73,6 +76,8 @@ pub(super) fn point(window: &Window, frame: u64) -> Option<Vec2> {
     match aim()? {
         Aim::Centre => Some(Vec2::new(w / 2.0, h / 2.0)),
         Aim::At(x, y) => Some(Vec2::new(x as f32, y as f32)),
+        // Resolved by the unit pick, which knows where the unit stands (`unit_entry`).
+        Aim::Unit(_) => *UNIT_AIM.lock().unwrap_or_else(|e| e.into_inner()),
         // 7 × 5 cells over the middle half, off the frame's edges (chrome, sky, the player's own
         // back), one per frame. Once `lock` holds an object, `LockedAim::point` answers first.
         Aim::Sweep | Aim::Lock => {
@@ -84,6 +89,21 @@ pub(super) fn point(window: &Window, frame: u64) -> Option<Vec2> {
             let fy = 0.25 + 0.5 * (cy as f32 / (ROWS - 1) as f32);
             Some(Vec2::new(w * fx, h * fy))
         }
+    }
+}
+
+/// Where `unit:<entry>`'s unit is on screen, set by the unit pick each frame.
+static UNIT_AIM: std::sync::Mutex<Option<Vec2>> = std::sync::Mutex::new(None);
+
+pub(super) fn set_unit_aim(point: Option<Vec2>) {
+    *UNIT_AIM.lock().unwrap_or_else(|e| e.into_inner()) = point;
+}
+
+/// The creature entry `unit:<entry>` aims at.
+pub(super) fn unit_entry() -> Option<u64> {
+    match aim()? {
+        Aim::Unit(e) => Some(e),
+        _ => None,
     }
 }
 
@@ -142,8 +162,8 @@ impl LockedAim {
     }
 }
 
-/// `WOW_HOVER_PROBE_CLICK=<entry>`, with the probe armed: whenever the pick holds a GameObject of
-/// that template entry, a right click on it, at most one per [`CLICK_EVERY`] frames (one fired
+/// `WOW_HOVER_PROBE_CLICK=<entry>`, with the probe armed: whenever the pick holds a GameObject or a
+/// unit of that template entry, a right click on it, at most one per [`CLICK_EVERY`] frames (one fired
 /// under the login cover is lost, so it retries), sent as the window's own
 /// `MouseButtonInput` (press, release the next frame), so it takes a person's path: the press
 /// latch (last frame's pick, this one), the click test, the dispatcher.
@@ -180,6 +200,7 @@ pub(super) fn click_wanted() -> bool {
 
 pub(super) fn click(
     object: Res<super::HoveredObject>,
+    unit: Res<super::Hovered>,
     windows: Query<Entity, With<bevy::window::PrimaryWindow>>,
     mut out: MessageWriter<bevy::input::mouse::MouseButtonInput>,
     mut step: Local<u8>,
@@ -187,15 +208,21 @@ pub(super) fn click(
     use bevy::input::{mouse::MouseButtonInput, ButtonState};
     let Ok(window) = windows.single() else { return };
     // A GameObject guid's entry is bits 24..48 (`HIGHGUID_GAMEOBJECT`).
-    let hit = object.guid.map(|g| (g >> 24) & 0xFF_FFFF) == click_entry();
+    // A creature guid carries its entry in the same bits, so a unit under the pick (an NPC, a
+    // spirit healer a ghost aims at) is clicked exactly as a GameObject is.
+    let entry_of = |g: u64| Some((g >> 24) & 0xFF_FFFF);
+    let hit = object.guid.and_then(entry_of) == click_entry()
+        || unit.guid.and_then(entry_of) == click_entry();
     let (next, state) = click_step(*step, hit);
     *step = next;
     let Some(state) = state else { return };
     if state == ButtonState::Pressed {
         info!(
-            "hover probe: right click on {:?} (guid {:#x})",
+            "hover probe: right click on {:?} (guid {:#x}), unit {:?} (guid {:#x})",
             object.target,
-            object.guid.unwrap_or(0)
+            object.guid.unwrap_or(0),
+            unit.target,
+            unit.guid.unwrap_or(0)
         );
     }
     out.write(MouseButtonInput {
