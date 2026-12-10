@@ -2,7 +2,7 @@
 //! avatar (a ghost renders through the death filter) and on the subject being in frame.
 
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+use bevy::render::view::screenshot::save_to_disk;
 
 use wrathplus_protocol::guid;
 
@@ -207,7 +207,7 @@ fn fire_live_shot(
     }
     let path = burst_path(&shot.out, shot.taken, shot.count);
     commands
-        .spawn(Screenshot::primary_window())
+        .spawn(super::shot())
         .observe(save_to_disk(path.clone()));
     shot.taken += 1;
     shot.next_at = time.elapsed_secs() + shot.every;

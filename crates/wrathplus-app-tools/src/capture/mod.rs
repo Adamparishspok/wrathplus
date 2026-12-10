@@ -35,6 +35,24 @@ use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Capturing, Screenshot, ScreenshotCaptured};
+
+/// A headless client (`WOW_HEADLESS=1`) has no window to read back: its frame is an offscreen image
+/// (`wrathplus_world::headless`). [`note_headless_frame`] keeps the handle; [`shot`] aims a screenshot at it, or at the
+/// primary window when there is a window.
+static HEADLESS_FRAME: std::sync::OnceLock<Handle<Image>> = std::sync::OnceLock::new();
+
+pub(crate) fn shot() -> Screenshot {
+    match HEADLESS_FRAME.get() {
+        Some(h) => Screenshot::image(h.clone()),
+        None => Screenshot::primary_window(),
+    }
+}
+
+fn note_headless_frame(frame: Option<Res<wrathplus_world::headless::HeadlessFrame>>) {
+    if let Some(f) = frame {
+        let _ = HEADLESS_FRAME.set(f.0.clone());
+    }
+}
 use bevy::time::TimeUpdateStrategy;
 
 use wrathplus_assets::coords::wow_to_bevy;
@@ -118,6 +136,7 @@ use scenarios::GlueScreen;
 use scenarios::{Scenario, SubjectKind, UiFixture, GLUE_SCENARIOS, GROUND_EYE, SCENARIOS};
 
 pub(crate) mod fxview;
+mod studio;
 // The scripted aim, swim-pitch and camera-rig drivers order themselves before `player::control`:
 // an instrument may name the gameplay system it drives, gameplay never names the instrument.
 mod probe_cam;
@@ -431,7 +450,9 @@ impl Plugin for CapturePlugin {
         let scenario: Option<Scenario> = if glue.is_some() {
             None
         } else {
-            Some(if name == "fxview" {
+            Some(if name == "studio" {
+                studio::scenario(app)
+            } else if name == "fxview" {
                 let at = std::env::var("WOW_FX_AT").ok().and_then(|v| {
                     let c: Vec<f32> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
                     (c.len() == 3).then(|| [c[0], c[1], c[2]])
@@ -677,7 +698,7 @@ impl Plugin for CapturePlugin {
                 Update,
                 seed_ui_fixture.before(crate::app_core::schedule::UnitFeed),
             )
-            .add_systems(Update, realm_list::seed_realm_list)
+            .add_systems(Update, (realm_list::seed_realm_list, note_headless_frame))
             .add_systems(Last, drive_capture);
     }
 }
@@ -701,6 +722,10 @@ fn pin_scene(
     };
     debug.lighting.follow_server_time = false;
     debug.lighting.manual_minute = scenario.minute;
+    // The studio aims its own camera.
+    if ctx.name == "studio" {
+        return;
+    }
 
     // `WOW_MM_PROBE=x,y,z` (raw WoW coords) places an active player there, so the interior
     // minimap renders server-less, with the camera above so the WMO streams in around it.
@@ -786,7 +811,7 @@ fn drive_capture(
 ) {
     // The wall-clock ceiling covers every phase: a fixture may never attach, a readback may never
     // land ([`capture_deadline`]).
-    if ctx.bailed {
+    if ctx.bailed || ctx.name == "studio" {
         return;
     }
     ctx.frames += 1;
@@ -818,7 +843,7 @@ fn drive_capture(
             if !watch.in_flight {
                 watch.in_flight = true;
                 commands
-                    .spawn((Screenshot::primary_window(), StabilityShot))
+                    .spawn((shot(), StabilityShot))
                     .observe(watch_frame);
             }
             let capped = n + 1 >= BUILD_CAP_FRAMES;
@@ -883,7 +908,7 @@ fn drive_capture(
             };
             if aged {
                 commands
-                    .spawn(Screenshot::primary_window())
+                    .spawn(shot())
                     .observe(save_to_disk(ctx.out.clone()));
                 info!("capture: effect aged, writing {}", ctx.out);
                 Phase::Saving {
@@ -924,7 +949,7 @@ fn drive_capture(
                 Phase::ProbeWarmup(0)
             } else {
                 commands
-                    .spawn(Screenshot::primary_window())
+                    .spawn(shot())
                     .observe(save_to_disk(ctx.out.clone()));
                 info!("capture: scene aged, writing {}", ctx.out);
                 Phase::Saving {

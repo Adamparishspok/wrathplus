@@ -19,7 +19,7 @@
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+use bevy::render::view::screenshot::save_to_disk;
 
 use wrathplus_ui::script::UiScript;
 
@@ -165,7 +165,7 @@ fn shoot(commands: &mut Commands, name: &str) {
     };
     info!("PROBE_MODEL_CAMERA: shot -> {}", path.display());
     commands
-        .spawn(Screenshot::primary_window())
+        .spawn(super::shot())
         .observe(save_to_disk(path));
 }
 

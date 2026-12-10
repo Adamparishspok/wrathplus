@@ -88,6 +88,24 @@ pub struct Experience {
     config: ExperienceConfig,
 }
 
+/// The state folder a studio capture (`WOW_STUDIO`, scripts/studio.sh) reads its pack list and packs from. Captures are
+/// otherwise hermetic (`local_state::home()` is `None`); the studio renders the game's own art, so it needs the packs, and
+/// only reads them. `None` in a player build and in every other run.
+fn studio_home() -> Option<std::path::PathBuf> {
+    if !crate::run_mode::dev_affordances() || std::env::var_os("WOW_STUDIO").is_none() {
+        return None;
+    }
+    std::env::var_os("WRATHPLUS_HOME").map(Into::into)
+}
+
+/// `LAB_HOME_BASE`: the read-only shared home a dev overlay home reads its packs from; `None` in a player build.
+fn overlay_base() -> Option<std::path::PathBuf> {
+    if !crate::run_mode::dev_affordances() {
+        return None;
+    }
+    std::env::var_os("LAB_HOME_BASE").map(Into::into).filter(|p: &std::path::PathBuf| p.is_dir())
+}
+
 impl Experience {
     fn resolve(mut config: ExperienceConfig, env: Option<&str>) -> Result<Self, String> {
         if let Some(env) = env {
@@ -136,6 +154,7 @@ impl Experience {
             return Ok(Default::default());
         }
         let home = crate::local_state::home()
+            .or_else(studio_home)
             .ok_or_else(|| anyhow::anyhow!("packs require a local state home"))?;
         let mut roots = Vec::new();
         for pack in self.packs() {
@@ -143,7 +162,22 @@ impl Experience {
                 !pack.is_empty() && pack != "." && pack != ".." && !pack.contains(['/', '\\', ':']),
                 "invalid pack name {pack:?}"
             );
-            roots.push(home.join("mods").join(pack));
+            let own = home.join("mods").join(pack);
+            // Dev overlay home (`LAB_HOME_BASE=<shared home>`, scripts/overlay-home.sh): the shared home's pack is the base
+            // and this home's own pack folder, if it has one, lays its files over it (later roots win). A player build
+            // (no `dev` feature) never reads the variable.
+            match overlay_base() {
+                Some(base) => {
+                    let shared = base.join("mods").join(pack);
+                    if shared != own && shared.is_dir() {
+                        roots.push(shared);
+                    }
+                    if own.is_dir() {
+                        roots.push(own);
+                    }
+                }
+                None => roots.push(own),
+            }
         }
         let overrides = wrathplus_formats::AssetOverrides::from_roots(roots)?;
         Ok(live_source_dirs(overrides))
@@ -216,6 +250,7 @@ impl Experience {
 /// Resolve before asset sources/plugins build. Captures skip persistent config via config_path.
 pub fn boot() -> Experience {
     let config = crate::local_state::config_path()
+        .or_else(|| studio_home().map(|h| h.join("config.toml")))
         .and_then(|path| std::fs::read_to_string(path).ok())
         .map(|text| config_from_text(&text))
         .transpose()

@@ -8860,6 +8860,7 @@ dependencies = [
  "image",
  "libc",
  "serde",
+ "serde_json",
  "toml",
  "wgpu",
  "windows-sys 0.59.0",

@@ -244,7 +244,7 @@ impl Plugin for CustomGltfPlugin {
             }
         }
         if dressing {
-            app.init_resource::<PaperDollWanted>();
+            app.init_resource::<PaperDollWanted>().init_resource::<StudioPose>();
             app.add_systems(Update, (dress_units, sync_doll, drive_clips).chain());
             app.add_systems(
                 Update,
@@ -1408,6 +1408,29 @@ fn sync_doll(
         .observe(hide_spares_and_find_player);
 }
 
+/// Studio (`WOW_CAPTURE=studio`): hold every glTF follower on one clip at a fraction of its length, paused, so a
+/// contact sheet can ask for "Run at 0.25". `None` = the unit's own clip driver, as in the game.
+/// `clips` is filled with the clips of the first follower that has loaded them (name, seconds), for the sheet labels.
+#[derive(Resource, Default)]
+pub struct StudioPose {
+    /// Candidate clip names (the first the file has is held) and the fraction of its length.
+    pub pose: Option<(Vec<String>, f32)>,
+    pub clips: Vec<(String, f32)>,
+    /// The candidate that matched, as of the last frame.
+    pub matched: Option<String>,
+}
+
+fn studio_name(n: &str) -> &'static str {
+    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut v = NAMES.lock().unwrap();
+    if let Some(s) = v.iter().find(|s| **s == n) {
+        return s;
+    }
+    let s: &'static str = Box::leak(n.to_string().into_boxed_str());
+    v.push(s);
+    s
+}
+
 /// On a unit: it has a glTF follower, chosen for this display (a GM `.npc set model` changes it).
 #[derive(Component)]
 pub(crate) struct Dressed(Option<u32>);
@@ -2286,6 +2309,7 @@ fn drive_clips(
     )>,
     mut players: Query<(&mut AnimationPlayer, Has<AnimationGraphHandle>)>,
     tuning: Option<Res<crate::tuning::WorldTuning>>,
+    mut studio: Option<ResMut<StudioPose>>,
 ) {
     let dt = time.delta_secs();
     let anim = crate::tuning::WorldTuning::get(&tuning).anim;
@@ -2367,6 +2391,32 @@ fn drive_clips(
         let Ok((mut player, has_graph)) = players.get_mut(pe) else {
             continue;
         };
+        if let Some(sc) = studio.as_deref_mut().filter(|c| c.clips.is_empty()) {
+            let mut v: Vec<(String, f32)> = cg.dur.iter().map(|(k, d)| (k.clone(), *d)).collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            sc.clips = v;
+        }
+        if let Some(st) = studio.as_deref_mut().filter(|s| s.pose.is_some()) {
+            let (names, frac) = st.pose.clone().unwrap();
+            if let Some((clip, &node)) = names.iter().find_map(|n| Some((n, cg.full.get(n.as_str())?))) {
+                if !has_graph {
+                    commands.entity(pe).insert(AnimationGraphHandle(cg.graph.clone()));
+                }
+                let t = frac.clamp(0.0, 1.0) * cg.dur.get(clip.as_str()).copied().unwrap_or(0.0);
+                if f.base != Some(studio_name(clip)) {
+                    player.stop_all();
+                    f.fades.clear();
+                    f.base = Some(studio_name(clip));
+                }
+                let a = player.play(node);
+                a.set_weight(1.0);
+                a.seek_to(t);
+                a.pause();
+                st.matched = Some(clip.clone());
+                continue;
+            }
+            st.matched = None;
+        }
         // A parked rig (off screen, in an unseen room) drops its graph: Bevy's `animate_targets`
         // walks every graph node (three per clip) for every joint, so a live off-screen hero body
         // costs as much as a visible one. Without the handle its joints bail at once and its clocks
