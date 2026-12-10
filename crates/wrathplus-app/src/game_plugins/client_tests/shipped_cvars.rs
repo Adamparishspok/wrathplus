@@ -46,7 +46,8 @@ fn a_built_client_registers_exactly_the_shipped_cvar_rows() {
         built, shipped,
         "the client registers the shipped table, no more, no less"
     );
-    assert_eq!(shipped.len(), 157, "the shipped row count moved");
+    // 158: `Sound_DialogVolume` (WrathPlus's own spoken-lines bucket, 4089f0fc2) joined the 157.
+    assert_eq!(shipped.len(), 158, "the shipped row count moved");
 
     let latched: Vec<&str> = cvars
         .rows()

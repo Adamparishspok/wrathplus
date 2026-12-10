@@ -45,10 +45,30 @@ fn every_point_light_lane_seats_from_the_farthest_gathered() {
             src.contains("if (n == 4u && d2 >= sd[3]) {"),
             "{lane}: a full gather rejects the farther"
         );
-        assert!(
-            src.contains("for (var s = n - min(n, 3u); s < n; s = s + 1u) {"),
-            "{lane}: slots 1-3 take the farthest three"
-        );
+        if lane == "wow_model" {
+            // Units seat the three NEAREST of the four gathered, on purpose: the reference's
+            // farthest-three quirk dropped the nearest light, so a figure beside a campfire took
+            // none of it. Every other body still takes the reference's farthest three, through
+            // the same `first`/`last` window (`nearest3` false).
+            assert!(
+                src.contains("let first = select(n - min(n, 3u), 0u, nearest3);")
+                    && src.contains("let last = select(n, min(n, 3u), nearest3);"),
+                "{lane}: slots 1-3 take the farthest three, or the nearest three for units"
+            );
+        } else if lane == "terrain" {
+            // The ground sums all four gathered lights: the reference's farthest-three seat drops
+            // the nearest of four, which left a fire's own ground dark beside three other lamps
+            // (terrain.wgsl, docs/proof-1206/night-road-slope-light-1).
+            assert!(
+                src.contains("for (var s = 0u; s < n; s = s + 1u) {"),
+                "{lane}: the ground sums all four gathered lights"
+            );
+        } else {
+            assert!(
+                src.contains("for (var s = n - min(n, 3u); s < n; s = s + 1u) {"),
+                "{lane}: slots 1-3 take the farthest three"
+            );
+        }
     }
 }
 

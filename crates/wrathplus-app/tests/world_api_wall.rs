@@ -98,7 +98,14 @@ const PUBLISHED: &[(&str, &str)] = &[
     ("collision::ColliderSource", "record"),
     ("collision::MoverTraceExclusions", "record"),
     ("collision::WorldCollision", "record"),
+    // The collision-layer sets a custom glTF collider is built with: camera rays and the walker.
+    ("collision::camera_layers", "record"),
+    ("collision::walk_layers", "record"),
+    // The marker a ground-hugging decal surface (a reticle, a painted floor) carries, as WorldDecal.
+    ("collision::GroundDecalSurface", "record"),
     ("decal::WorldDecal", "record"),
+    // The marker that puts a character on the lit-character shading path.
+    ("entity_shade::CharacterLight", "record"),
     ("dev_state::STILL_INPUTS_CHANGED", "record"),
     ("doodad_anim::AnimMatPart", "record"),
     ("doodad_anim::DoodadAnimHost", "record"),
@@ -118,6 +125,9 @@ const PUBLISHED: &[(&str, &str)] = &[
     ("ffx_glow::FfxBackdrop", "record"),
     ("ffx_glow::FfxGlow", "record"),
     ("ffx_glow::FfxSwitches", "record"),
+    // The zone grade and glow weight the world-tuning panel drives, beside FfxGlow.
+    ("ffx_glow::FfxGrade", "record"),
+    ("ffx_glow::FfxGlowMult", "record"),
     ("ffx_glow::GlueFfx", "record"),
     ("ffx_glow::LOGIN_GLOW_MILLI", "record"),
     ("ffx_glow::scene_glow_milli", "record"),
@@ -145,6 +155,12 @@ const PUBLISHED: &[(&str, &str)] = &[
     // An animated M2 light's driver, inserted by carried-light spawners (docs: M2 lights unit).
     ("light_anim::LightAnimator", "record"),
     ("lighting::LightBlob", "record"),
+    // The set every `WowLighting` reader joins, which the composition root and studio order against.
+    ("lighting::LightingConsumeSet", "record"),
+    // The point-light primitives and the character look knobs, beside LightBlob.
+    ("lighting::FarLamp", "record"),
+    ("lighting::M2Look", "record"),
+    ("lighting::WorldPointLight", "record"),
     ("lighting::WorldTime", "record"),
     ("lighting::WowLighting", "record"),
     ("mac_quit::MacQuitPlugin", "record"),
@@ -190,6 +206,8 @@ const PUBLISHED: &[(&str, &str)] = &[
     ("rig_anim::RigPose", "wall"),
     // The rig-world ordering anchor trails and markers schedule after.
     ("rig_anim::finalize_rig_worlds", "record"),
+    // The rig-compose ordering anchor a custom glTF animator schedules after.
+    ("rig_anim::compose_rig_models", "record"),
     ("rig_palette::RigPalettes", "record"),
     ("rig_palette::RigSkin", "record"),
     // The joint-palette spawn equipment and spell effects ride.
@@ -215,6 +233,9 @@ const PUBLISHED: &[(&str, &str)] = &[
     ("view::WorldCamera", "record"),
     ("vis_chain::VisChainOnly", "record"),
     ("weather::WeatherMessage", "record"),
+    // The engine's own painted-sky state and the forced-indoors override the weather reads.
+    ("sky::PaintedSky", "record"),
+    ("weather::ForcedIndoors", "record"),
     ("weather::WeatherState", "record"),
     ("wmo_portal::room_pvs_visible", "record"),
     ("world_census::CensusReport", "record"),

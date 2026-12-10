@@ -34,7 +34,7 @@ const LANTERN_RANGE: f32 = 5.0;
 const HALO_FAR: f32 = 300.0;
 /// Visible-sun elevation (degrees) where the glow is full / gone.
 const FULL_AT: f32 = 5.0;
-const GONE_AT: f32 = 42.0; // smoothstep: ~0.7 at 15 deg (painting's lit windows at sunset)
+const GONE_AT: f32 = 42.0; // smoothstep: ~0.82 at 15 deg (9694a8d4c widened it from 18 deg so lamps ramp in earlier)
 
 #[derive(Resource, Clone, Copy, Debug)]
 pub(crate) struct GlowParams {
@@ -462,7 +462,8 @@ mod tests {
         let y = |deg: f32| deg.to_radians().sin();
         assert_eq!(night_factor(y(60.0)), 0.0);
         assert_eq!(night_factor(y(5.0)), 1.0);
-        assert!((night_factor(y(15.0)) - 0.7).abs() < 0.05);
+        // FULL_AT 5, GONE_AT 42: smoothstep(27/37) = 0.82 (the 0.7 this pinned was the pre-9694a8d4c curve).
+        assert!((night_factor(y(15.0)) - 0.82).abs() < 0.02);
         assert_eq!(night_factor(y(-20.0)), 1.0);
         assert!((glow_scale(0.0, 0.06) - 0.06).abs() < 1e-6);
         assert_eq!(glow_scale(1.0, 0.06), 1.0);

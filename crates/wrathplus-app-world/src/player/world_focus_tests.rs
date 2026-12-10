@@ -176,10 +176,12 @@ fn a_genuinely_stalled_stream_still_times_out() {
 fn a_stale_world_pushes_the_deadline_before_the_stall_budget_starts() {
     let mut app = app();
     app.world_mut().resource_mut::<Player>().world_stale = true;
-    // Two budgets of stale, frozen frames; `focus_resident` stays false, so stale stays set.
+    // Two budgets of stale, frozen frames; `focus_resident` stays false, so stale stays set. The
+    // stream still wants the destination's tiles (`total > 0`): a world that wants nothing is the
+    // empty-world release (2202085f9, EMPTY_WORLD_GRACE), which frees a stale hold on purpose.
     for _ in 0..(2.0 * SETTLE_TIMEOUT) as usize {
         step(&mut app, 1.0, |p| {
-            p.total = 0;
+            p.total = 2000;
             p.scene_ready = false;
             p.focus_resident = false;
         });

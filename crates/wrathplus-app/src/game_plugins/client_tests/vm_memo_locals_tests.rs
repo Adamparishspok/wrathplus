@@ -65,6 +65,12 @@ const EXEMPT: &[(&str, &str)] = &[
     ("ui_pet/bar.rs", "consumed"),
     // The wheel's fraction toward its next notch, a fact about the device, not the VM.
     ("bindings.rs", "notches"),
+    // The dev live-reload watcher's file mtimes and settle timer: facts about the disk, and the
+    // watcher is what asks for a new VM, so it must outlive each one.
+    ("ui_script/live_watch.rs", "st"),
+    // Per-plate occlusion fade, keyed by world entity (the scan names the tuple's last `Res`, as
+    // the parameter is destructured): a fact about the 3D world, not about the VM.
+    ("vplates.rs", "wrathplus_world::collision::WorldCollision"),
 ];
 
 /// Every `name: Local<Ty>` in a parameter list as `(name, Ty)`, nested generics whole.

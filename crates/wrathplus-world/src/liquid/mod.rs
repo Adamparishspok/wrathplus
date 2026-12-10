@@ -97,10 +97,7 @@ impl Plugin for LiquidPlugin {
             // PreUpdate: a surface streamed by last frame's commands is indexed before anyone asks.
             .add_systems(PreUpdate, maintain_water_index)
             .add_systems(Startup, surface::setup_liquid.after(AssetSet::Open))
-            .add_systems(
-                Update,
-                (surface::sync_painted_sky, surface::sync_rain),
-            )
+            .add_systems(Update, surface::sync_rain)
             .add_systems(
                 Update,
                 (
@@ -129,6 +126,7 @@ impl Plugin for LiquidPlugin {
                     .in_set(SubmersionVerdict),
             );
         }
+        surface::register_painted_sky_sync(app);
         drift::register(app);
     }
 }

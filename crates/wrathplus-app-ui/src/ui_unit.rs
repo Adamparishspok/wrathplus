@@ -108,7 +108,11 @@ fn on_encounter_unit(In(event): In<wrathplus_protocol::SessionEvent>, mut boss: 
             }
         }
         // A new session or a lost one starts with no engaged units.
-        _ => boss.engaged.clear(),
+        wrathplus_protocol::SessionEvent::Connected { .. }
+        | wrathplus_protocol::SessionEvent::Disconnected { .. } => {
+            boss.engaged.clear();
+        }
+        _ => {}
     }
 }
 

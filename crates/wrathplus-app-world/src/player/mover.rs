@@ -1172,7 +1172,11 @@ mod tests {
         for (feet, held, expected) in [
             (-0.069, true, 0.0),
             (-0.069, false, -0.069),
-            (-0.5, true, -0.5),
+            // Half a yard under the floor with nothing below: the held body is lifted onto it
+            // (`seat_from_below`, 2202085f9: a body under the ground sees no floor and falls
+            // forever), plus its 0.05 margin. Not held, nothing moves it.
+            (-0.5, true, 0.05),
+            (-0.5, false, -0.5),
             (0.5, true, 0.5),
         ] {
             let mut app = world_from_profile(&[(-3.0, 0.0), (3.0, 0.0)]);

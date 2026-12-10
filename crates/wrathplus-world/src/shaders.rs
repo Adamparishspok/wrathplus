@@ -111,7 +111,7 @@ pub(crate) mod tests {
             );
         }
         // One per `embedded_asset!` line in `plugin`.
-        assert_eq!(found, 10, "the engine's shader set changed size");
+        assert_eq!(found, 11, "the engine's shader set changed size");
     }
 
     /// Use the same composer/import resolution as the renderer, but never create a GPU module.

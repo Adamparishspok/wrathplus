@@ -46,6 +46,11 @@ pub(super) struct WarmLanes<'w> {
     pub(super) images: ResMut<'w, Assets<Image>>,
     /// For the minimap interior composite's tile material, through its production builder.
     ui_quads: ResMut<'w, Assets<crate::overlay::UiQuadMaterial>>,
+    /// The custom-glTF prop lanes, registered only with `WRATHPLUS_CUSTOM_GLTF_PROPS` (and each
+    /// its own switch): merged ground cover, terrain-look rock, and the far-tree impostor cards.
+    cover: Option<ResMut<'w, Assets<crate::custom_gltf::cover_fx::CoverMaterial>>>,
+    rock: Option<ResMut<'w, Assets<crate::custom_gltf::terrain_rock::TerrainRockMaterial>>>,
+    cards: Option<ResMut<'w, Assets<crate::custom_gltf::tree_lod::TreeCardMaterial>>>,
 }
 
 /// A portrait booth camera and its layer. Booths run `Msaa::Off`, so each model pipeline has a
@@ -551,6 +556,44 @@ pub(super) fn spawn_menagerie(
         &mut count,
     );
 
+    // The custom-glTF prop lanes: one rig each on the base `StandardMaterial` key and the layout
+    // the production spawner builds (a prop's own flags add variants, which the tripwire names).
+    // Cover and the tree cards carry the second UV set (the tuft's root and height; the card's
+    // fade window); a flagged rock mesh is an ordinary glTF mesh, position, normal, UV.
+    let mut uv1 = meshes.get(&plain_mesh).expect("added above").clone();
+    uv1.insert_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0, 0.0]; 4]);
+    let uv1_mesh = meshes.add(uv1);
+    if let Some(store) = lanes.cover.as_mut() {
+        let mat = store.add(crate::custom_gltf::cover_fx::CoverMaterial {
+            base: StandardMaterial::default(),
+            extension: Default::default(),
+        });
+        spawn_lane_rig(commands, cam, None, &uv1_mesh, plain_aabb.as_ref(), mat, &mut count);
+    }
+    if let Some(store) = lanes.rock.as_mut() {
+        let mat = store.add(crate::custom_gltf::terrain_rock::TerrainRockMaterial {
+            base: StandardMaterial::default(),
+            extension: crate::custom_gltf::terrain_rock::TerrainRockExt {
+                rock_albedo: None,
+                rock_normal: None,
+                moss_albedo: None,
+                moss_normal: None,
+                params: Vec4::ZERO,
+                ambient: Vec4::ZERO,
+                diffuse: Vec4::ZERO,
+                sun_travel: Vec4::ZERO,
+            },
+        });
+        spawn_lane_rig(commands, cam, None, &plain_mesh, plain_aabb.as_ref(), mat, &mut count);
+    }
+    if let Some(store) = lanes.cards.as_mut() {
+        let mat = store.add(crate::custom_gltf::tree_lod::TreeCardMaterial {
+            base: StandardMaterial::default(),
+            extension: Default::default(),
+        });
+        spawn_lane_rig(commands, cam, None, &uv1_mesh, plain_aabb.as_ref(), mat, &mut count);
+    }
+
     // The minimap interior composite's tile quad: a `Material2d` pipeline is keyed on the mesh
     // layout too, and its `Rectangle` differs from the HUD batch mesh. The composite's camera is
     // inactive outside a WMO interior, but its view key equals the player-UI camera's, so this
@@ -676,7 +719,11 @@ mod tests {
         // `FfxCombinePipeline` compiles covered the same way (first frame, pre-world, a bake's
         // fixed format; a world view's pair every frame in `prepare_textures`); this mention of
         // its name is what passes it here.
-        let exempt = ["UiGammaPipeline"];
+        // - CloudMarchPipelines / FogMarchPipelines (`cloud_march`, `fog_march`): full-screen passes
+        //   specialised once per world view in `prepare_views`, keyed on the view's colour format
+        //   and MSAA only, so the first frame of the world camera (which the menagerie itself
+        //   rides, under the cover) compiles them; a resize re-asks for the same cached key.
+        let exempt = ["UiGammaPipeline", "CloudMarchPipelines", "FogMarchPipelines"];
         let own_src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let warm_src = std::fs::read_to_string(own_src.join("pipe_warm/mod.rs")).unwrap()
             + &std::fs::read_to_string(own_src.join("pipe_warm/menagerie.rs")).unwrap();

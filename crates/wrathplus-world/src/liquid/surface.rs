@@ -533,6 +533,15 @@ pub(super) fn liquid_ext(
     }
 }
 
+/// Registers [`sync_painted_sky`] after this frame's lighting resolve: it reads the sky stops and
+/// the sun from `WowLighting`, so unordered the lake mirrors last frame's sky.
+pub(super) fn register_painted_sky_sync(app: &mut App) {
+    app.add_systems(
+        Update,
+        sync_painted_sky.in_set(crate::lighting::LightingConsumeSet),
+    );
+}
+
 /// Copy the time-of-day sky stops and the sun into the painted lake materials, so its mirror's
 /// sky matches the dome (`sky.rs::update_sky_colors`, same quantization, write-gated).
 pub(super) fn sync_painted_sky(
@@ -652,8 +661,11 @@ mod tests {
         }
     }
 
-    /// An MH2O mesh has exactly the MCLQ ADT mesh's vertex layout, so the shared ADT material
-    /// specializes the same pipeline for both: MH2O adds no shader, layout or binding.
+    /// An MH2O mesh has exactly the vertex layout of an MCLQ mesh that carries a vertex colour (an
+    /// interior WMO pool's body colour), so the shared material specializes that same
+    /// `VERTEX_COLORS` pipeline, which the pipe_warm menagerie warms: MH2O adds no shader, layout
+    /// or binding of its own. Since 159c87ac8 it carries the downhill flow in vertex colour, so it
+    /// no longer matches the colourless MCLQ ADT layout (the stride is 56, not 40).
     #[test]
     fn mh2o_meshes_share_the_mclq_adt_vertex_layout() {
         use bevy::mesh::MeshVertexBufferLayouts;
@@ -664,7 +676,7 @@ mod tests {
             indices: vec![0, 1, 2],
         };
         let mut layouts = MeshVertexBufferLayouts::default();
-        let mclq = liquid_bevy_mesh(&one_sheet([0.0; 3]), None)
+        let mclq = liquid_bevy_mesh(&one_sheet([0.0; 3]), Some([1.0; 3]))
             .get_mesh_vertex_buffer_layout(&mut layouts);
         let mh2o = super::super::wrath_surface::wrath_bevy_mesh(&inputs)
             .get_mesh_vertex_buffer_layout(&mut layouts);

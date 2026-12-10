@@ -50,17 +50,34 @@ pub fn coverage(rgba: &[u8], scale: f32, cutoff: f32) -> f32 {
 }
 
 /// Scale alpha so `coverage` at `cutoff` reaches `target` (bisection on the scale).
+///
+/// The bisection tests the alpha bytes as they will be stored (scaled, rounded, clamped), and
+/// the scale kept is one of the two that bracket `target`, never a bare midpoint: a midpoint scale could land
+/// a hair under a texel's threshold and round that texel's byte below the cutoff, losing the
+/// whole coverage band it was meant to keep (a thin card's far mips went to nothing).
 pub fn match_coverage(rgba: &mut [u8], target: f32, cutoff: f32) {
+    let stored = |a: u8, scale: f32| (a as f32 * scale).round().min(255.0) / 255.0;
+    let reach = |scale: f32| {
+        let n = rgba.len() / 4;
+        if n == 0 {
+            return 0.0;
+        }
+        let hit = rgba.chunks_exact(4).filter(|p| stored(p[3], scale) >= cutoff).count();
+        hit as f32 / n as f32
+    };
     let (mut lo, mut hi) = (0.0f32, 4.0f32);
     for _ in 0..16 {
         let mid = 0.5 * (lo + hi);
-        if coverage(rgba, mid, cutoff) < target {
+        if reach(mid) < target {
             lo = mid;
         } else {
             hi = mid;
         }
     }
-    let scale = 0.5 * (lo + hi);
+    // `lo` falls just short of `target` and `hi` just reaches it; keep whichever lands nearer
+    // (a level of few distinct alphas jumps a whole band at once, and overshooting it is as wrong
+    // as undershooting it).
+    let scale = if (reach(hi) - target).abs() <= (target - reach(lo)).abs() { hi } else { lo };
     for p in rgba.chunks_exact_mut(4) {
         p[3] = (p[3] as f32 * scale).round().min(255.0) as u8;
     }
@@ -289,7 +306,38 @@ mod tests {
         let tail = build_mip_tail(&base, n, n, true, 0.5);
         let mut off = 0usize;
         let mut s = (n / 2) as usize;
-        while s >= 4 {
+        // Only the first level: this stripe's 2x2 averages take two or three distinct alphas, so
+        // from the 16 px level down coverage can only move in bands of 0.5 or 1 and no scale
+        // reaches 0.25 (see `coverage_tracks_the_target_on_a_varied_card`, which goes to 8 px).
+        while s >= 32 {
+            let len = s * s * 4;
+            let c = coverage(&tail[off..off + len], 1.0, 0.5);
+            assert!((c - target).abs() < 0.04, "mip {s}: {c} vs {target}");
+            off += len;
+            s /= 2;
+        }
+    }
+
+    /// A card whose alphas vary smoothly (a blob, not a regular stripe), so each level has enough
+    /// distinct values for a scale to hit the target share down to 8 px.
+    #[test]
+    fn coverage_tracks_the_target_on_a_varied_card() {
+        let n = 64u32;
+        let mut base = vec![0u8; (n * n * 4) as usize];
+        for y in 0..n {
+            for x in 0..n {
+                let (dx, dy) = (x as f32 - 31.5, y as f32 - 31.5);
+                let r = (dx * dx + dy * dy).sqrt();
+                let wobble = 4.0 * ((x as f32 * 0.7).sin() + (y as f32 * 0.9).cos());
+                let a = (255.0 - (r + wobble) * 7.0).clamp(0.0, 255.0) as u8;
+                base[((y * n + x) * 4) as usize + 3] = a;
+            }
+        }
+        let target = coverage(&base, 1.0, 0.5);
+        assert!(target > 0.05 && target < 0.95, "fixture coverage {target}");
+        let tail = build_mip_tail(&base, n, n, false, 0.5);
+        let (mut off, mut s) = (0usize, (n / 2) as usize);
+        while s >= 8 {
             let len = s * s * 4;
             let c = coverage(&tail[off..off + len], 1.0, 0.5);
             assert!((c - target).abs() < 0.04, "mip {s}: {c} vs {target}");

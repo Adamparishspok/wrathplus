@@ -145,10 +145,10 @@ impl LodProps {
 pub(super) struct CoverFade;
 
 /// The impostor material: StandardMaterial plus the dithered distance fade of `tree_card.wgsl`.
-pub(super) type TreeCardMaterial = ExtendedMaterial<StandardMaterial, CardExt>;
+pub(crate) type TreeCardMaterial = ExtendedMaterial<StandardMaterial, CardExt>;
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Default)]
-pub(super) struct CardExt {}
+pub(crate) struct CardExt {}
 
 impl MaterialExtension for CardExt {
     fn fragment_shader() -> ShaderRef {

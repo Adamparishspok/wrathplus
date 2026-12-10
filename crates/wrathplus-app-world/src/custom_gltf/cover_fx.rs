@@ -67,10 +67,10 @@ pub(super) fn pack(root_x: f32, root_z: f32, height: f32) -> [f32; 2] {
     [q(root_x) * 4096.0 + q(root_z), height.max(0.0)]
 }
 
-pub(super) type CoverMaterial = ExtendedMaterial<StandardMaterial, CoverExt>;
+pub(crate) type CoverMaterial = ExtendedMaterial<StandardMaterial, CoverExt>;
 
 #[derive(ShaderType, Clone, Copy, Debug)]
-pub(super) struct CoverPush {
+pub(crate) struct CoverPush {
     pub units: [Vec4; SLOTS],
     pub params: Vec4,
 }
@@ -82,7 +82,7 @@ impl Default for CoverPush {
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Default)]
-pub(super) struct CoverExt {
+pub(crate) struct CoverExt {
     #[uniform(100)]
     pub push: CoverPush,
 }

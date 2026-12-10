@@ -16,7 +16,8 @@ fn the_roster_reads_characters_then_accounts() {
     );
     assert_eq!(
         format!("{} {}", race(wifey.race), class(wifey.class)),
-        "Human Priest"
+        // Race 1 is Haldfolk: the game ships two races and no stock race names in player text.
+        "Haldfolk Priest"
     );
     assert!(parse_roster("broken row\n").is_err());
     assert!(parse_roster("--\n").unwrap().characters.is_empty());

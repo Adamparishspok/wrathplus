@@ -84,6 +84,10 @@ const VERDICTS: &[(&str, Verdict)] = &[
     ),
     // ── Not input at all ────────────────────────────────────────────────────────────────────
     ("ButtonState", Plumbing),
+    // `use bevy::input::ButtonState::{Pressed, Released}`: the variants of the row above, named by
+    // the hover probe's test, which only checks the synthetic click it sends (it reads no input).
+    ("Pressed", Plumbing),
+    ("Released", Plumbing),
     // Cursor outputs WrathPlus writes; nothing arrives through them.
     ("CursorGrabMode", Plumbing),
     ("CursorIcon", Plumbing),
