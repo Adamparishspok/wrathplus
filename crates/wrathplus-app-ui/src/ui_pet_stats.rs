@@ -20,6 +20,11 @@ use crate::ui_pet::PetUnit;
 /// `UNIT_FIELD_BYTES_0` byte 1, Hunter: the class the stat gate tests (`0x611752`). The enum is
 /// pinned by `GetComboPoints` (`0x51a190`), which tests 4 and 0xB, Rogue and Druid, on that byte.
 const CLASS_HUNTER: u8 = 3;
+/// Lab: every character is wire class 2 (classless paths); a beast companion (server patch 029) is a hunter pet under it.
+const CLASS_LAB: u8 = 2;
+fn is_tamer_class(c: u8) -> bool {
+    c == CLASS_HUNTER || c == CLASS_LAB
+}
 
 /// Power index 4, the happiness `GetPetHappiness` buckets: read by index, as a pet's displayed
 /// power is focus.
@@ -97,8 +102,9 @@ fn stats_for(
     // only for a pet we control. Labelled: 12340 (`0x71b630`) reads the creator's class, which for
     // our own pet is ours.
     let hunter = has_ui
-        && self_store.map(|s| ((s.0.unit_bytes_0().unwrap_or(0) >> 8) & 0xff) as u8)
-            == Some(CLASS_HUNTER);
+        && self_store
+            .map(|s| ((s.0.unit_bytes_0().unwrap_or(0) >> 8) & 0xff) as u8)
+            .is_some_and(is_tamer_class);
     if !hunter {
         // The family word passes the gate and the icon and diet do not (module doc): a
         // mind-controlled boar under a non-hunter (family 5, food mask 63) gets "Boar" alone.
@@ -148,7 +154,7 @@ fn modifiers_for(
     };
     let creator_is_hunter_self = self_store.is_some_and(|(store, guid)| {
         guid.is_some_and(|g| fields.unit_created_by() == Some(g.0))
-            && ((store.0.unit_bytes_0().unwrap_or(0) >> 8) & 0xff) as u8 == CLASS_HUNTER
+            && is_tamer_class(((store.0.unit_bytes_0().unwrap_or(0) >> 8) & 0xff) as u8)
     });
     if creator_is_hunter_self {
         return (1.0, 1.0);
