@@ -193,7 +193,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         thick = 1.0 - exp(-od_total * 0.55);
     }
 
-    if vol {
+    // The marched lane (3) carries its own detail and lighting (cloud_march.wgsl); the hash-noise finish below
+    // crisped its edges into cut-outs, so only the in-dome lane (2) still gets it.
+    if vol && cw.weather.x < 2.5 {
         // Full-resolution finish on the marched result (ChatGPT, build 46: "boundaries look blurry and smeared",
         // "flat, opaque cutouts"). The half-resolution march cannot carry fine detail, so it is added here:
         // the rim is eaten by a fine noise and the alpha step tightened, and a relief term (the noise's slope
@@ -220,17 +222,24 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let grey0 = dot(texel.rgb, vec3<f32>(0.3, 0.5, 0.2));
         let base = mix(texel.rgb, vec3<f32>(min(grey0 * 1.12, 1.0)) * vec3<f32>(0.985, 0.995, 1.0), 0.75 * high);
         let lc = mix(cw.light.rgb, vec3<f32>(1.0, 0.99, 0.97), 0.7 * high);
-        let top = mix(base, lc, 0.25);
-        let under = base * mix(vec3<f32>(0.62, 0.66, 0.80), vec3<f32>(0.38, 0.40, 0.46), cw.weather.w);
-        col = mix(under * select(1.0, 0.80, vol), top, select(lit, lit * lit * (3.0 - 2.0 * lit), vol));
+        let top = mix(base, lc, select(0.25, 0.42 + 0.30 * (1.0 - high), vol && cw.weather.x > 2.5));
+        let under_c = select(vec3<f32>(0.62, 0.66, 0.80), vec3<f32>(0.70, 0.75, 0.90), cw.weather.x > 2.5);
+        let under = base * mix(under_c, vec3<f32>(0.38, 0.40, 0.46), cw.weather.w);
+        col = mix(under * select(1.0, select(0.80, 0.94, cw.weather.x > 2.5), vol), top, select(lit, lit * lit * (3.0 - 2.0 * lit), vol));
         col += lc * (1.0 - thick) * 0.12 * (1.0 - 0.7 * cw.weather.w);
         col *= 1.0 - 0.35 * cw.weather.w * thick;
+        if vol && cw.weather.x > 2.5 {
+            // Low sun: less light on the cloud, and a warm cast on all of it (the pale grey read as day at dusk).
+            col *= mix(0.60, 1.0, smoothstep(0.04, 0.45, l.y)) * mix(vec3<f32>(1.0, 0.88, 0.78), vec3<f32>(1.0), smoothstep(0.04, 0.40, l.y));
+        }
         // Internal billows, so a thick core is never one flat grey.
-        col *= 0.86 + 0.28 * fbm(p * 3.1 + vec2<f32>(5.2, 1.3), 3);
+        if !(vol && cw.weather.x > 2.5) {
+            col *= 0.86 + 0.28 * fbm(p * 3.1 + vec2<f32>(5.2, 1.3), 3);
+        }
         // Night clouds stay dim and greyed, moonlit only at the rims.
         let night = 1.0 - cw.light.w;
         let grey = dot(col, vec3<f32>(0.3, 0.5, 0.2));
-        col = mix(col, vec3<f32>(grey) * vec3<f32>(0.75, 0.8, 1.0), 0.5 * night) * mix(1.0, 0.45, night);
+        col = mix(col, vec3<f32>(grey) * vec3<f32>(0.75, 0.8, 1.0), 0.5 * night) * mix(1.0, select(0.45, 0.30, vol && cw.weather.x > 2.5), night);
         col = mix(col, vec3<f32>(0.85, 0.88, 1.0), cw.weather.z * 0.7);
         // Moonlit silver lining (2026-12-10): night clouds were one flat slate. Thin rims and the flank toward the moon
         // pick up the moon's colour, the thick bellies stay dark, so the mass reads as lit volume against the stars.
@@ -266,7 +275,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let far = 1.0 - smoothstep(0.04, 0.38, dir.y);
         let g_far = dot(col, vec3<f32>(0.3, 0.5, 0.2));
         let haze = mix(vec3<f32>(g_far), cw.deck.rgb, 0.5) * vec3<f32>(0.97, 1.0, 1.06);
-        col = mix(col, haze, 0.30 * far);
+        col = mix(col, haze, select(0.30, 0.55, cw.weather.x > 2.5) * far);
     }
     var a = body * a_rim * horizon * (0.72 + 0.28 * thick);
     if painted {

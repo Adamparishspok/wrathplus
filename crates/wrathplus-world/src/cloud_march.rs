@@ -37,7 +37,7 @@ use bevy::render::render_graph::{
     NodeRunError, RenderGraphContext, RenderGraphExt, RenderLabel, ViewNode, ViewNodeRunner,
 };
 use bevy::render::render_resource::binding_types::{
-    sampler, texture_2d, uniform_buffer, uniform_buffer_sized,
+    sampler, texture_2d, texture_3d, uniform_buffer, uniform_buffer_sized,
 };
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
@@ -57,8 +57,151 @@ pub const SCALE: u32 = 2;
 /// The new frame's share of the temporal blend: about eight frames of memory.
 const TEMPORAL_BLEND: f32 = 0.125;
 const MARCH_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
-const UNIFORM_FLOATS: usize = 4 + 16;
+const UNIFORM_FLOATS: usize = 4 + 16 + 4;
 const UNIFORM_BYTES: u64 = UNIFORM_FLOATS as u64 * 4;
+
+
+/// Edge of the tileable cloud-shape noise volume, in texels, and its mip count (64 down to 2).
+const NOISE_SIZE: u32 = 64;
+const NOISE_MIPS: u32 = 6;
+
+fn hash3(x: i32, y: i32, z: i32, seed: u32) -> u32 {
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ (z as u32).wrapping_mul(0xcb1a_b31f)
+        ^ seed.wrapping_mul(0x9e37_79b1);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297a_2d39);
+    h ^ (h >> 15)
+}
+
+fn unit(h: u32) -> f32 {
+    (h >> 8) as f32 / 16_777_216.0
+}
+
+/// Tileable Worley (cellular) distance in a `cells`^3 lattice that wraps: `1 - F1`, so a cell centre is 1.
+fn worley3(p: Vec3, cells: i32, seed: u32) -> f32 {
+    let q = p * cells as f32;
+    let base = q.floor();
+    let f = q - base;
+    let (bx, by, bz) = (base.x as i32, base.y as i32, base.z as i32);
+    let mut best = 4.0f32;
+    for dz in -1..=1 {
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (cx, cy, cz) = ((bx + dx).rem_euclid(cells), (by + dy).rem_euclid(cells), (bz + dz).rem_euclid(cells));
+                let pt = Vec3::new(
+                    unit(hash3(cx, cy, cz, seed)),
+                    unit(hash3(cx, cy, cz, seed ^ 0x55)),
+                    unit(hash3(cx, cy, cz, seed ^ 0xaa)),
+                );
+                let d = Vec3::new(dx as f32, dy as f32, dz as f32) + pt - f;
+                best = best.min(d.length_squared());
+            }
+        }
+    }
+    1.0 - best.sqrt().min(1.0)
+}
+
+/// Tileable gradient noise (Perlin) with `cells` lattice cells per tile, about -1..1.
+fn perlin3(p: Vec3, cells: i32, seed: u32) -> f32 {
+    let q = p * cells as f32;
+    let base = q.floor();
+    let f = q - base;
+    let u = f * f * f * (f * (f * 6.0 - Vec3::splat(15.0)) + Vec3::splat(10.0));
+    let (bx, by, bz) = (base.x as i32, base.y as i32, base.z as i32);
+    let corner = |dx: i32, dy: i32, dz: i32| -> f32 {
+        let h = hash3((bx + dx).rem_euclid(cells), (by + dy).rem_euclid(cells), (bz + dz).rem_euclid(cells), seed);
+        let g = Vec3::new(unit(h) * 2.0 - 1.0, unit(h.rotate_left(11) ^ 0x9e37) * 2.0 - 1.0, unit(h.rotate_left(21) ^ 0x7f4a) * 2.0 - 1.0)
+            .normalize_or_zero();
+        g.dot(f - Vec3::new(dx as f32, dy as f32, dz as f32))
+    };
+    let x00 = corner(0, 0, 0) + (corner(1, 0, 0) - corner(0, 0, 0)) * u.x;
+    let x10 = corner(0, 1, 0) + (corner(1, 1, 0) - corner(0, 1, 0)) * u.x;
+    let x01 = corner(0, 0, 1) + (corner(1, 0, 1) - corner(0, 0, 1)) * u.x;
+    let x11 = corner(0, 1, 1) + (corner(1, 1, 1) - corner(0, 1, 1)) * u.x;
+    let y0 = x00 + (x10 - x00) * u.y;
+    let y1 = x01 + (x11 - x01) * u.y;
+    (y0 + (y1 - y0) * u.z) * 1.6
+}
+
+/// The cloud-shape volume, RGBA8, all mips, tileable on every axis:
+/// r Perlin-Worley (the mass: lumps with Perlin's smooth gaps), g, b, a inverted Worley at 4, 8 and 16 cells
+/// (billows, cauliflower, wisps). Each channel is stretched to fill 0..1 so the shader's thresholds are stable.
+fn build_noise_volume() -> Vec<u8> {
+    let n = NOISE_SIZE as usize;
+    let mut raw = vec![[0.0f32; 4]; n * n * n];
+    for z in 0..n {
+        for y in 0..n {
+            for x in 0..n {
+                let p = (Vec3::new(x as f32, y as f32, z as f32) + Vec3::splat(0.5)) / n as f32;
+                let perlin = 0.5 * perlin3(p, 4, 1) + 0.28 * perlin3(p, 8, 2) + 0.14 * perlin3(p, 16, 3) + 0.08 * perlin3(p, 32, 4);
+                let w4 = worley3(p, 4, 11);
+                let w8 = worley3(p, 8, 12);
+                let w16 = worley3(p, 16, 13);
+                // Perlin-Worley: Perlin remapped up from the Worley field, so the gaps stay smooth and the lumps round.
+                let wl = 0.625 * w4 + 0.25 * w8 + 0.125 * w16;
+                let pw = ((perlin * 0.5 + 0.5) - (1.0 - wl) * 0.55).max(0.0);
+                raw[(z * n + y) * n + x] = [pw, w4, w8, w16];
+            }
+        }
+    }
+    let mut lo = [f32::MAX; 4];
+    let mut hi = [f32::MIN; 4];
+    for v in &raw {
+        for c in 0..4 {
+            lo[c] = lo[c].min(v[c]);
+            hi[c] = hi[c].max(v[c]);
+        }
+    }
+    for v in &mut raw {
+        for c in 0..4 {
+            v[c] = (v[c] - lo[c]) / (hi[c] - lo[c]).max(1e-4);
+        }
+    }
+    // The mass channel is rank-normalised (a uniform histogram), so a threshold t covers exactly 1 - t of the sky.
+    let mut order: Vec<usize> = (0..raw.len()).collect();
+    order.sort_by(|&a, &b| raw[a][0].total_cmp(&raw[b][0]));
+    let last = (order.len() - 1) as f32;
+    for (rank, &i) in order.iter().enumerate() {
+        raw[i][0] = rank as f32 / last;
+    }
+    // Mip chain by box filter (the volume wraps, but a plain 2x2x2 average is exact for a power of two).
+    let mut out = Vec::new();
+    let mut level = raw;
+    let mut size = n;
+    for mip in 0..NOISE_MIPS {
+        out.extend(level.iter().flat_map(|v| v.iter().map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)));
+        if mip + 1 == NOISE_MIPS {
+            break;
+        }
+        let half = size / 2;
+        let mut next = vec![[0.0f32; 4]; half * half * half];
+        for z in 0..half {
+            for y in 0..half {
+                for x in 0..half {
+                    let mut sum = [0.0f32; 4];
+                    for dz in 0..2 {
+                        for dy in 0..2 {
+                            for dx in 0..2 {
+                                let v = level[((z * 2 + dz) * size + (y * 2 + dy)) * size + (x * 2 + dx)];
+                                for c in 0..4 {
+                                    sum[c] += v[c] * 0.125;
+                                }
+                            }
+                        }
+                    }
+                    next[(z * half + y) * half + x] = sum;
+                }
+            }
+        }
+        level = next;
+        size = half;
+    }
+    out
+}
 
 /// The resolved-cloud image at `size`: a render target the dome material samples (filtered) and the
 /// pass copies into its history. No CPU data: the GPU texture is created empty.
@@ -125,6 +268,9 @@ struct CloudMarchPipelines {
     shader: Handle<Shader>,
     fullscreen: FullscreenShader,
     history_sampler: Sampler,
+    /// The tileable cloud-shape volume and its repeating trilinear sampler (the march's bindings 4 and 5).
+    noise_view: TextureView,
+    noise_sampler: Sampler,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -143,7 +289,17 @@ fn layout(stage: Stage) -> BindGroupLayoutDescriptor {
     match stage {
         Stage::March => BindGroupLayoutDescriptor::new(
             "cloud_march_layout",
-            &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, shared),
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::FRAGMENT,
+                (
+                    shared.0,
+                    shared.1,
+                    shared.2,
+                    shared.3,
+                    texture_3d(TextureSampleType::Float { filterable: true }),
+                    sampler(SamplerBindingType::Filtering),
+                ),
+            ),
         ),
         // Separate from the march's: the march writes `raw`, which the resolve reads.
         Stage::Resolve => BindGroupLayoutDescriptor::new(
@@ -204,6 +360,7 @@ impl SpecializedRenderPipeline for CloudMarchPipelines {
 fn init_pipelines(
     mut commands: Commands,
     render_device: Res<RenderDevice>,
+    render_queue: Res<RenderQueue>,
     fullscreen: Res<FullscreenShader>,
     asset_server: Res<AssetServer>,
 ) {
@@ -213,10 +370,37 @@ fn init_pipelines(
         mag_filter: FilterMode::Linear,
         ..default()
     });
+    let noise = render_device.create_texture_with_data(
+        &render_queue,
+        &TextureDescriptor {
+            label: Some("cloud_shape_noise"),
+            size: Extent3d { width: NOISE_SIZE, height: NOISE_SIZE, depth_or_array_layers: NOISE_SIZE },
+            mip_level_count: NOISE_MIPS,
+            sample_count: 1,
+            dimension: TextureDimension::D3,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        bevy::render::render_resource::TextureDataOrder::LayerMajor,
+        &build_noise_volume(),
+    );
+    let noise_sampler = render_device.create_sampler(&SamplerDescriptor {
+        label: Some("cloud_shape_noise"),
+        address_mode_u: AddressMode::Repeat,
+        address_mode_v: AddressMode::Repeat,
+        address_mode_w: AddressMode::Repeat,
+        min_filter: FilterMode::Linear,
+        mag_filter: FilterMode::Linear,
+        mipmap_filter: FilterMode::Linear,
+        ..default()
+    });
     commands.insert_resource(CloudMarchPipelines {
         shader: asset_server.load("embedded://wrathplus_world/shaders/cloud_march.wgsl"),
         fullscreen: fullscreen.clone(),
         history_sampler,
+        noise_view: noise.create_view(&TextureViewDescriptor::default()),
+        noise_sampler,
     });
 }
 
@@ -237,10 +421,25 @@ struct CloudMarchView {
     resolve: CachedRenderPipelineId,
 }
 
+/// Dev tuning knobs for the cloud shape (`LAB_CLOUD_TUNE=a,b,c,d`, density, shadow, erosion, tower roughness; 1.2,2.2,1.6,1.4 when unset).
+fn tune() -> [f32; 4] {
+    static T: std::sync::OnceLock<[f32; 4]> = std::sync::OnceLock::new();
+    *T.get_or_init(|| {
+        let mut t = [1.2, 2.2, 1.6, 1.4];
+        if let Ok(v) = std::env::var("LAB_CLOUD_TUNE") {
+            for (i, x) in v.split(',').take(4).enumerate() {
+                t[i] = x.trim().parse().unwrap_or(1.0);
+            }
+        }
+        t
+    })
+}
+
 fn uniform(cover: f32, jitter: f32, blend: f32, prev_clip_from_world: Mat4) -> [f32; UNIFORM_FLOATS] {
     let mut out = [0.0; UNIFORM_FLOATS];
     out[..4].copy_from_slice(&[cover.clamp(0.0, 1.0), jitter, blend, 0.0]);
     out[4..20].copy_from_slice(&prev_clip_from_world.to_cols_array());
+    out[20..24].copy_from_slice(&tune());
     out
 }
 
@@ -393,9 +592,14 @@ impl ViewNode for CloudMarchNode {
                 lights_binding.clone(),
                 globals_binding.clone(),
                 state.params.as_entire_binding(),
+                &pipelines.noise_view,
+                &pipelines.noise_sampler,
             )),
         );
-        {
+        // `LAB_CLOUD_REPEAT=N` (dev): draw the march N times, so its GPU cost shows as frame time when the frame is CPU-bound.
+        static REPEAT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        let repeat = *REPEAT.get_or_init(|| std::env::var("LAB_CLOUD_REPEAT").ok().and_then(|v| v.parse().ok()).unwrap_or(1).max(1));
+        for _ in 0..repeat {
             let mut pass = render_context
                 .command_encoder()
                 .begin_render_pass(&RenderPassDescriptor {

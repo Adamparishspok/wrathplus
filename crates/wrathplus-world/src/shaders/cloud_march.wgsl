@@ -18,12 +18,20 @@ struct CloudMarchParams {
     misc: vec4<f32>,
     // Last frame's clip_from_world, to find where a ray was on screen then.
     prev_clip_from_world: mat4x4<f32>,
+    // Dev knobs (LAB_CLOUD_TUNE): x density, y shadow, z erosion, w tower roughness.
+    tune: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<uniform> lights: Lights;
 @group(0) @binding(2) var<uniform> globals: Globals;
 @group(0) @binding(3) var<uniform> params: CloudMarchParams;
+#ifdef MARCH
+// A tileable 64^3 volume built once on the CPU (`cloud_march.rs`): r Perlin-Worley (the mass), g b a inverted
+// Worley at 4, 8 and 16 cells (billows, cauliflower, wisps).
+@group(0) @binding(4) var noise3: texture_3d<f32>;
+@group(0) @binding(5) var noise_s: sampler;
+#endif
 #ifdef RESOLVE
 @group(0) @binding(4) var raw_tex: texture_2d<f32>;
 @group(0) @binding(5) var history_tex: texture_2d<f32>;
@@ -79,27 +87,7 @@ fn worley(p: vec2<f32>) -> f32 {
     return sqrt(m);
 }
 
-fn vol_dens(q: vec2<f32>, hn: f32, thr: f32, oct: i32) -> f32 {
-    if hn < 0.0 || hn > 1.0 {
-        return 0.0;
-    }
-    // A domain warp: value noise on a lattice makes facets; bending the lookup turns them into billows.
-    let wq = q * 0.7;
-    let qw = q + (vec2<f32>(vnoise(wq + vec2<f32>(5.1, 9.7)), vnoise(wq + vec2<f32>(2.3, 4.4))) - 0.5) * 1.1;
-    let n = fbm(qw, oct);
-    // Weather: a slow coverage field, so some regions carry big banks that reach the slab's top and others stay
-    // small or open. Flat base, rounded tops (a squared rise, not a cone), edges feathered over a wide band.
-    let cov = fbm(q * 0.21 + vec2<f32>(31.0, 17.0), 2);
-    let t = thr + 0.02 + (0.5 - cov) * 0.30 + 0.17 * hn * hn;
-    // 2026-12-10: the step was 0.045 wide and the lumps below were min-distance creases: stepped, spiky, cone-shaped
-    // silhouettes. The edge now ramps over 0.20 and the lumps are smoothed.
-    var d = smoothstep(t, t + 0.20, n) * smoothstep(0.0, 0.12, hn);
-    if d > 0.0 && d < 0.999 && oct > 3 {
-        let w = worley(q * 4.0 + vec2<f32>(hn * 1.5, 0.0)) * 0.7 + worley(q * 9.0 + vec2<f32>(3.1, hn * 2.0)) * 0.3;
-        d = clamp(d - (1.0 - d) * smoothstep(0.1, 1.0, w) * (0.30 + 0.45 * hn), 0.0, 1.0);
-    }
-    return d;
-}
+// (cloud_march no longer uses cloud.wgsl's vol_dens: the density is the shape-volume model below.)
 
 // --- end of the copy ---
 
@@ -119,9 +107,54 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
 }
 
 #ifdef MARCH
+// Cumulus: a low-frequency coverage map (Perlin-Worley) shaped by a height profile (flat base, cauliflower top that
+// rises where the coverage is deep), eroded by billow and wisp Worley from the volume, most at the top and at the
+// thin edges. `lod` is the mip for the pixel's footprint (the deck is squashed near the horizon).
+const MASS_FREQ: f32 = 0.26;  // one volume tile over ~3.8 deck units: a mass is about a unit wide
+const SLAB_K: f32 = 2.2;      // slab heights per deck unit, for the sun taps and the vertical texture axis
+
+fn vol_sample(q: vec2<f32>, hn: f32, lod: f32) -> vec4<f32> {
+    return textureSampleLevel(noise3, noise_s, vec3<f32>(q.x, hn * 0.45, q.y), lod);
+}
+
+// The mass: coverage ramp (wide, so edges feather) times the height profile. x density 0..1, y coverage, z billow.
+fn mass_dens(q: vec2<f32>, hn: f32, thr: f32, lod: f32) -> vec3<f32> {
+    // Two scales of weather: the mass field, and a slow bank field over it that opens clear gaps and merges banks.
+    let bank = vol_sample(q * MASS_FREQ * 0.30, 0.5, lod).r;
+    let m = vol_sample(q * MASS_FREQ, 0.0, lod).r + 0.52 * (bank - 0.5);
+    let cov = smoothstep(thr, thr + 0.30, m);
+    let b = vol_sample(q * MASS_FREQ * 1.3, hn * 0.5, lod + 0.3).b;
+    let tw = params.tune.w;
+    // Tops rise where the mass is deep and vary lump to lump (towers and domes); bases hang in bumps.
+    let top = (0.30 + 0.70 * cov) * (1.0 - tw * 0.50 * (1.0 - b));
+    let b0 = tw * 0.12 * (1.0 - b) * cov;
+    let bot = smoothstep(b0, b0 + 0.08, hn);
+    let tf = 1.0 - smoothstep(top * 0.45, top, hn);
+    return vec3<f32>(cov * bot * tf, cov, b);
+}
+
+fn cloud_dens(q: vec2<f32>, hn: f32, thr: f32, lod: f32, fine: bool) -> f32 {
+    if hn < 0.0 || hn > 1.0 {
+        return 0.0;
+    }
+    let ms = mass_dens(q, hn, thr, lod);
+    var d = ms.x;
+    if fine && d > 0.002 {
+        // Billows (cauliflower), then wisps; erosion grows with height and toward the thin edge.
+        let w = vol_sample(q * MASS_FREQ * 2.9, hn * 1.0, lod + 0.9).a;
+        let det = ms.z * 0.58 + w * 0.42;
+        let e = clamp(((0.26 + 0.50 * hn) * (1.0 - 0.35 * ms.y) + 0.12 * (1.0 - ms.y)) * params.tune.z, 0.0, 0.92);
+        d = clamp((d - (1.0 - det) * e) / (1.0 - e), 0.0, 1.0);
+    }
+    return d;
+}
+
 @fragment
 fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let dir = view_ray(in.uv);
+    // The deck coordinate and its screen-space footprint come first: derivatives need uniform control flow.
+    let pd = dir.xz / (max(dir.y, 0.0) * 0.85 + 0.10) * 1.9;
+    let fp = max(length(dpdx(pd)), length(dpdy(pd)));
     // Below the horizon the dome fades to nothing, and the planar projection divides by ~0 there:
     // a NaN would live on in the history.
     if dir.y <= 0.0 {
@@ -133,44 +166,53 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     let drift = vec2<f32>(0.010, 0.004) * globals.time;
     let p = dir.xz / (dir.y * 0.85 + 0.10) * 1.9 + drift;
-    // The dome's painted threshold without the kernel texel's 0.035 nudge (the march has no kernel tile).
-    let thr = 0.555 - 0.36 * params.misc.x;
+    let thr = 0.60 - 0.42 * params.misc.x;
+    let q0 = pd + drift * 0.6;
+    // The mip for this pixel's footprint on the deck (a half-resolution pixel), for the lowest octave.
+    let lod0 = clamp(log2(max(fp * MASS_FREQ * 64.0, 1e-4)), 0.0, 5.0);
+    // Distance fade: far clouds thin into the haze instead of ending at a crisp line.
+    let far = smoothstep(0.015, 0.20, dir.y);
 
-    // Fixed count: the temporal blend supplies the rest.
-    const STEPS: i32 = 12;
-    const SLAB: f32 = 0.26; // slab thickness as a share of the base height
-    let pd = dir.xz / (dir.y * 0.85 + 0.10) * 1.9 * 2.4; // a higher deck: more, smaller clouds
+    const STEPS: i32 = 14;
     let ln = normalize(l);
-    let dq = ln.xz * 1.9 * 2.4 * 0.085;
-    let dh = ln.y * 0.085 / SLAB;
-    // A new start offset each frame (golden-ratio walk on top of the per-pixel pattern).
     let jit = fract(interleaved_noise(floor(in.position.xy)) + params.misc.y);
     let n_steps = f32(STEPS);
+    // Phase: forward scatter toward the sun gives the silver lining on thin edges.
+    let cos_t = max(dot(dir, ln), 0.0);
+    let fwd = pow(cos_t, 6.0);
     var acc = 0.0;
     var light = 0.0;
     var od_total = 0.0;
     for (var i = 0; i < STEPS; i++) {
         let hn = (f32(i) + jit) / n_steps;
-        let q = pd * (1.0 + 0.04 * hn) + drift * 2.4;
-        let d = vol_dens(q, hn, thr, 5);
-        if d > 0.01 {
+        let q = q0 * (1.0 + 0.03 * hn);
+        let d = cloud_dens(q, hn, thr, lod0, true) * far;
+        if d > 0.004 {
+            // Three taps toward the sun, further apart each: the cloud's own shadow on this step.
             var od = 0.0;
-            for (var j = 1; j <= 3; j++) {
-                od += vol_dens(q + dq * f32(j), hn + dh * f32(j), thr, 3);
+            for (var j = 0; j < 3; j++) {
+                let s = 0.07 * pow(2.6, f32(j));
+                od += cloud_dens(q + ln.xz * s, hn + ln.y * s * SLAB_K, thr, lod0 + 0.5, j == 0) * (1.0 + f32(j) * 0.9);
             }
-            let t_sun = exp(-od * 2.0);
-            let a_i = 1.0 - exp(-d * 16.0 / n_steps);
-            // Bases sit in the cloud's own shade; tops take the sun and the sky.
-            light += (1.0 - acc) * a_i * (t_sun * 0.86 + 0.16 * hn + 0.05) * (0.60 + 0.40 * smoothstep(0.0, 0.5, hn));
+            let t_sun = exp(-od * 1.9 * params.tune.y) + 0.22 * exp(-od * 0.45 * params.tune.y);
+            let a_i = 1.0 - exp(-d * 4.5 * params.tune.x / n_steps);
+            // Sun through the cloud (a little of it scatters on even when shaded), silver lining toward the sun on
+            // thin parts, an ambient sky term that grows with height (flatter, darker bases).
+            let silver = fwd * (1.0 - smoothstep(0.0, 0.5, d)) * 0.6;
+            let powder = 1.0 - 0.55 * exp(-d * 6.0);
+            let sun = t_sun * (0.86 + silver) * mix(1.0, powder, 0.6);
+            let amb = 0.04 + 0.28 * hn + 0.22 * (1.0 - smoothstep(0.02, 0.32, dir.y));
+            let rad = min(sun * 0.82 + amb, 1.2);
+            light += (1.0 - acc) * a_i * rad;
             acc += (1.0 - acc) * a_i;
-            od_total += d * 8.0 / n_steps;
+            od_total += d * 4.0 / n_steps;
         }
-        if acc > 0.97 {
+        if acc > 0.985 {
             break;
         }
     }
-    let cirrus = smoothstep(thr + 0.08, thr + 0.34, fbm(vec2<f32>(p.x * 0.8 + p.y * 0.15, p.y * 1.25) + (vec2<f32>(fbm(p * 0.35 + vec2<f32>(3.0, 7.0), 3), fbm(p * 0.35 + vec2<f32>(9.0, 1.0), 3)) - 0.5) * 1.6 + vec2<f32>(11.0, 4.0), 5)) * 0.24 * (1.0 - acc);
-    let lit = clamp(light / max(acc, 0.001), 0.0, 1.0);
+    let cirrus = smoothstep(thr + 0.12, thr + 0.40, fbm(vec2<f32>(p.x * 0.8 + p.y * 0.15, p.y * 1.25) + (vec2<f32>(fbm(p * 0.35 + vec2<f32>(3.0, 7.0), 3), fbm(p * 0.35 + vec2<f32>(9.0, 1.0), 3)) - 0.5) * 1.6 + vec2<f32>(11.0, 4.0), 5)) * 0.20 * (1.0 - acc) * far;
+    let lit = clamp(light / max(acc, 0.001) * 1.22, 0.0, 1.0);
     let thick = 1.0 - exp(-od_total * 0.55);
     return vec4<f32>(acc, lit, thick, cirrus);
 }
