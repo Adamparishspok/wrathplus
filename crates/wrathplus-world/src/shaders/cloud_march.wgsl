@@ -83,15 +83,20 @@ fn vol_dens(q: vec2<f32>, hn: f32, thr: f32, oct: i32) -> f32 {
     if hn < 0.0 || hn > 1.0 {
         return 0.0;
     }
-    let n = fbm(q, oct);
+    // A domain warp: value noise on a lattice makes facets; bending the lookup turns them into billows.
+    let wq = q * 0.7;
+    let qw = q + (vec2<f32>(vnoise(wq + vec2<f32>(5.1, 9.7)), vnoise(wq + vec2<f32>(2.3, 4.4))) - 0.5) * 1.1;
+    let n = fbm(qw, oct);
     // Weather: a slow coverage field, so some regions carry big banks that reach the slab's top and others stay
-    // small or open (ChatGPT, build 42: even "cotton blobs floating separately"). Flat base, tops set by the noise.
+    // small or open. Flat base, rounded tops (a squared rise, not a cone), edges feathered over a wide band.
     let cov = fbm(q * 0.21 + vec2<f32>(31.0, 17.0), 2);
-    let t = thr + 0.02 + (0.5 - cov) * 0.16 + 0.26 * pow(hn, 1.5);
-    var d = smoothstep(t, t + 0.045, n) * smoothstep(0.0, 0.03, hn);
+    let t = thr + 0.02 + (0.5 - cov) * 0.30 + 0.17 * hn * hn;
+    // 2026-12-10: the step was 0.045 wide and the lumps below were min-distance creases: stepped, spiky, cone-shaped
+    // silhouettes. The edge now ramps over 0.20 and the lumps are smoothed.
+    var d = smoothstep(t, t + 0.20, n) * smoothstep(0.0, 0.12, hn);
     if d > 0.0 && d < 0.999 && oct > 3 {
-        let w = worley(q * 5.5 + vec2<f32>(hn * 1.5, 0.0)) * 0.65 + worley(q * 12.0 + vec2<f32>(3.1, hn * 2.0)) * 0.35;
-        d = clamp(d - (1.0 - d) * w * (0.7 + 1.2 * hn), 0.0, 1.0);
+        let w = worley(q * 4.0 + vec2<f32>(hn * 1.5, 0.0)) * 0.7 + worley(q * 9.0 + vec2<f32>(3.1, hn * 2.0)) * 0.3;
+        d = clamp(d - (1.0 - d) * smoothstep(0.1, 1.0, w) * (0.30 + 0.45 * hn), 0.0, 1.0);
     }
     return d;
 }
@@ -129,7 +134,7 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let drift = vec2<f32>(0.010, 0.004) * globals.time;
     let p = dir.xz / (dir.y * 0.85 + 0.10) * 1.9 + drift;
     // The dome's painted threshold without the kernel texel's 0.035 nudge (the march has no kernel tile).
-    let thr = 0.61 - 0.36 * params.misc.x;
+    let thr = 0.555 - 0.36 * params.misc.x;
 
     // Fixed count: the temporal blend supplies the rest.
     const STEPS: i32 = 12;
@@ -146,7 +151,7 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var od_total = 0.0;
     for (var i = 0; i < STEPS; i++) {
         let hn = (f32(i) + jit) / n_steps;
-        let q = pd * (1.0 + SLAB * hn) + drift * 2.4;
+        let q = pd * (1.0 + 0.04 * hn) + drift * 2.4;
         let d = vol_dens(q, hn, thr, 5);
         if d > 0.01 {
             var od = 0.0;

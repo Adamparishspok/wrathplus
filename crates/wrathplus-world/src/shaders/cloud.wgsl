@@ -85,16 +85,20 @@ fn vol_dens(q: vec2<f32>, hn: f32, thr: f32, oct: i32) -> f32 {
     if hn < 0.0 || hn > 1.0 {
         return 0.0;
     }
-    let n = fbm(q, oct);
+    // A domain warp: value noise on a lattice makes facets; bending the lookup turns them into billows.
+    let wq = q * 0.7;
+    let qw = q + (vec2<f32>(vnoise(wq + vec2<f32>(5.1, 9.7)), vnoise(wq + vec2<f32>(2.3, 4.4))) - 0.5) * 1.1;
+    let n = fbm(qw, oct);
     // Weather: a slow coverage field, so some regions carry big banks that reach the slab's top and others stay
-    // small or open (ChatGPT, build 42: even "cotton blobs floating separately"). Flat base, tops set by the noise.
+    // small or open. Flat base, rounded tops (a squared rise, not a cone), edges feathered over a wide band.
     let cov = fbm(q * 0.21 + vec2<f32>(31.0, 17.0), 2);
-    let t = thr + 0.02 + (0.5 - cov) * 0.16 + 0.26 * pow(hn, 1.5);
-    var d = smoothstep(t, t + 0.045, n) * smoothstep(0.0, 0.03, hn);
+    let t = thr + 0.02 + (0.5 - cov) * 0.30 + 0.17 * hn * hn;
+    // 2026-12-10: the step was 0.045 wide and the lumps below were min-distance creases: stepped, spiky, cone-shaped
+    // silhouettes. The edge now ramps over 0.20 and the lumps are smoothed.
+    var d = smoothstep(t, t + 0.20, n) * smoothstep(0.0, 0.12, hn);
     if d > 0.0 && d < 0.999 && oct > 3 {
-        // lumps: more eaten higher up (cauliflower tops), almost none at the flat base
-        let w = worley(q * 5.5 + vec2<f32>(hn * 1.5, 0.0)) * 0.65 + worley(q * 12.0 + vec2<f32>(3.1, hn * 2.0)) * 0.35;
-        d = clamp(d - (1.0 - d) * w * (0.7 + 1.2 * hn), 0.0, 1.0);
+        let w = worley(q * 4.0 + vec2<f32>(hn * 1.5, 0.0)) * 0.7 + worley(q * 9.0 + vec2<f32>(3.1, hn * 2.0)) * 0.3;
+        d = clamp(d - (1.0 - d) * smoothstep(0.1, 1.0, w) * (0.30 + 0.45 * hn), 0.0, 1.0);
     }
     return d;
 }
@@ -124,7 +128,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if painted {
         // The 128-texel kernel only nudges the threshold here: at full weight its near-binary
         // coverage cut blocky outlines low in the sky. Weather cover closes the deck.
-        thr = 0.61 - 0.035 * texel.a - 0.36 * cover;
+        thr = 0.555 - 0.035 * texel.a - 0.36 * cover;
     }
     // Edges soften toward the horizon, where the projection stretches the noise.
     let soft = select(0.0, 0.14 * (1.0 - smoothstep(0.0, 0.35, dir.y)), painted);
@@ -165,7 +169,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         var od_total = 0.0;
         for (var i = 0; i < steps; i++) {
             let hn = (f32(i) + jit) / f32(steps);
-            let q = pd * (1.0 + SLAB * hn) + drift * 2.4;
+            let q = pd * (1.0 + 0.04 * hn) + drift * 2.4;
             let d = vol_dens(q, hn, thr, 5);
             if d > 0.01 {
                 var od = 0.0;
@@ -228,6 +232,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let grey = dot(col, vec3<f32>(0.3, 0.5, 0.2));
         col = mix(col, vec3<f32>(grey) * vec3<f32>(0.75, 0.8, 1.0), 0.5 * night) * mix(1.0, 0.45, night);
         col = mix(col, vec3<f32>(0.85, 0.88, 1.0), cw.weather.z * 0.7);
+        // Moonlit silver lining (2026-12-10): night clouds were one flat slate. Thin rims and the flank toward the moon
+        // pick up the moon's colour, the thick bellies stay dark, so the mass reads as lit volume against the stars.
+        let moon_near = pow(max(dot(dir, normalize(l)), 0.0), 5.0);
+        col += cw.light.rgb * night * (0.07 * (1.0 - thick) + 0.38 * moon_near * (1.0 - 0.45 * thick)) * (0.4 + 0.6 * lit);
     }
 
     if painted {
