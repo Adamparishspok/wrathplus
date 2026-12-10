@@ -37,8 +37,8 @@
 use std::path::Path;
 
 mod aura_models;
-mod cover_fx;
-mod terrain_rock;
+pub(crate) mod cover_fx;
+pub(crate) mod terrain_rock;
 mod flames;
 mod gameobjects;
 mod glass;
@@ -49,8 +49,9 @@ mod scatter;
 mod spells;
 mod swirl;
 mod texcap;
-mod tree_lod;
+pub(crate) mod tree_lod;
 mod trunks;
+pub(crate) mod unit_anim;
 
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::animation::AnimationTargetId;
@@ -1577,7 +1578,7 @@ fn dress_units(
             wrathplus_protocol::EntityKind::Unit => match npc_source(&catalog, stores.get(unit).ok())
                 .or_else(|| display_source(net.display_id))
             {
-                Some(s) if gt.translation() != Vec3::ZERO => s,
+                Some((s, k)) if gt.translation() != Vec3::ZERO => (unit_anim::model(s), k),
                 _ => continue,
             },
             // The catalog's base for the player's race and gender, else PLAYER_ENV.
@@ -2324,7 +2325,7 @@ fn drive_clips(
         let (gltf, graph) = clips
             .0
             .entry(f.src.clone())
-            .or_insert_with(|| (assets.load(f.src.clone()), None));
+            .or_insert_with(|| (assets.load(unit_anim::clips(&f.src)), None));
         if graph.is_none() {
             let Some(g) = gltfs.get(&*gltf) else { continue };
             // Each clip once, full body for the base; the overlay copies come on demand.
