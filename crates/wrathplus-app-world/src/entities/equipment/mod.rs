@@ -19,6 +19,7 @@ pub(super) use resolve::{resolve_corpse_equipment, resolve_equipment};
 mod spawn;
 pub(super) use spawn::attach_held_items;
 mod garment;
+mod gear_fit;
 pub(super) use garment::{preview_garments, wear_garments};
 
 /// The held-item descriptor slots, in vmangos `WeaponAttackType` order: mainhand, offhand, ranged.
@@ -167,6 +168,8 @@ struct HeldSlot {
     attach: u16,
     /// The `ItemVisuals.dbc` glow, the display's own else its first enchant's; usually 0.
     visual: i32,
+    /// The wearer's (race, sex) for a helm or shoulder, which `gear_fit` fits per body; (0, 0) for everything else.
+    body: (u8, u8),
 }
 
 impl HeldSlot {

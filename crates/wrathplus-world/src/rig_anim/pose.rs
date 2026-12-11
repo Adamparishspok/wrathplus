@@ -133,6 +133,11 @@ impl RigPose {
         Some(anchor)
     }
 
+    /// Every bone's composed model matrix (rig space, pivots folded in): a studio fit probe reconstructs the posed body from them.
+    pub fn model_affines(&self) -> &[Affine3A] {
+        &self.model
+    }
+
     /// The world point `offset` under `bone` at the composed pose, without an anchor entity; it
     /// skips the camera billboard, which no attachment point or event marker sits on.
     pub fn posed_point(

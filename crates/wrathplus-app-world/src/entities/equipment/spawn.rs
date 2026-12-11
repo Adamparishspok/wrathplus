@@ -251,9 +251,14 @@ fn spawn_slot(
     let parts = dm.parts.as_ref()?;
     let &(bone, offset) = bones.points.get(&hs.attach)?;
     let joint = pose?.anchor_for(commands, entity, bone)?;
+    // Helm and shoulders: the per-body correction of `gear_fit.json` (identity for everything else).
+    let fit = super::gear_fit::fit_for(hs.kind, hs.display, hs.body);
     let root = commands
         .spawn((
-            Transform::from_translation(offset),
+            Transform {
+                translation: offset + fit.translation,
+                ..fit
+            },
             Visibility::default(),
             // Chained to the wearer (`0x712f70` sets `[model+0x1cc]`): the wearer's render alpha
             // multiplies everything under this root, glow instances included.
@@ -372,7 +377,9 @@ fn spawn_slot(
                 wrathplus_world::rig_rider::RigRider {
                     host: entity,
                     bone,
-                    local: offset,
+                    // The rider's frame is bone x translation only: the fit's shift rides here
+                    // (its rotation and scale apply to the static-mesh path alone).
+                    local: offset + fit.translation,
                     slot,
                 },
             ));
@@ -756,6 +763,7 @@ mod tests {
             kind: KIND,
             attach: attach_id::SHOULDER_LEFT,
             visual: NO_GLOW,
+            body: (0, 0),
         });
         let skin = wrathplus_world::rig_palette::RigSkin::allocate_bones(
             app.world_mut()
@@ -844,6 +852,7 @@ mod tests {
             kind: HELM_KIND,
             attach: attach_id::HELM,
             visual: NO_GLOW,
+            body: (0, 0),
         });
         let skin = rigged.then(|| {
             wrathplus_world::rig_palette::RigSkin::allocate_bones(
@@ -1036,6 +1045,7 @@ mod tests {
                 kind: ItemModelKind::Weapon,
                 attach,
                 visual: NO_GLOW,
+                body: (0, 0),
             });
             let wearer = app
                 .world_mut()
@@ -1163,6 +1173,7 @@ mod tests {
             kind: SHOULDER_KIND,
             attach: attach_id::SHOULDER_RIGHT,
             visual: NO_GLOW,
+            body: (0, 0),
         });
         let wearer = app
             .world_mut()
@@ -1250,6 +1261,7 @@ mod tests {
             kind: KIND,
             attach: attach_id::HAND_RIGHT,
             visual: NO_GLOW,
+            body: (0, 0),
         });
         // The wearer's own fade is still pending.
         let wearer = app
@@ -1342,6 +1354,7 @@ mod tests {
             kind: KIND,
             attach: attach_id::HAND_RIGHT,
             visual: NO_GLOW,
+            body: (0, 0),
         });
         let wearer = app
             .world_mut()
@@ -1446,12 +1459,14 @@ mod tests {
             kind: ItemModelKind::Weapon,
             attach: attach_id::HAND_RIGHT,
             visual: NO_GLOW,
+            body: (0, 0),
         });
         items.slots[4] = Some(HeldSlot {
             display: 8,
             kind: ItemModelKind::ShoulderRight,
             attach: attach_id::SHOULDER_RIGHT,
             visual: NO_GLOW,
+            body: (0, 0),
         });
         let wearer = app
             .world_mut()
