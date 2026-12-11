@@ -82,6 +82,18 @@ pub(in crate::entities) fn ensure_glow_models(
         .cloned()
         .collect();
     for path in wanted {
+        if super::spell_fx::own_vfx::is_vfx_path(&path) {
+            // Ours (`.vfx`, our own enchant looks): no M2 to load. A ready shell with no parts, so every
+            // "glow models built" gate passes; `attach_item_glows` reads the preset itself.
+            glows.models.insert(
+                path,
+                DisplayModel {
+                    parts: Some(Vec::new()),
+                    ..super::empty_shell()
+                },
+            );
+            continue;
+        }
         let handle = ModelHandle::M2(asset_server.load(m2_url(&path)));
         glows.models.insert(
             path,
@@ -184,6 +196,12 @@ pub(super) fn attach_item_glows(
     mut anim_table: ResMut<wrathplus_world::mat_anim_table::MatAnimTable>,
     ibps: Res<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>,
     mut palettes: ResMut<wrathplus_world::rig_palette::RigPalettes>,
+    // Our own `.vfx` glows ([`super::spell_fx::own_vfx`]) are read off the chain here.
+    (mut own_vfx, world_assets, asset_server): (
+        Option<ResMut<super::spell_fx::own_vfx::OwnVfx>>,
+        Option<Res<wrathplus_assets::WorldAssets>>,
+        Res<AssetServer>,
+    ),
     // The session's first spawned glow is logged once at info level.
     mut logged: Local<bool>,
 ) {
@@ -218,6 +236,7 @@ pub(super) fn attach_item_glows(
             let Some(dm) = glows.models.get(path) else {
                 continue;
             };
+            let ours = super::spell_fx::own_vfx::is_vfx_path(path);
             // A model without this slot's attachment hangs nothing there, as in the reference:
             // `0x712f70` stores `0x710310`'s miss as `0xffff`, whose child `0x7140aa`, `0x718668`
             // and `0x719266` skip. Common: Ironfoe's hammer authors only ids 2 to 4.
@@ -248,6 +267,24 @@ pub(super) fn attach_item_glows(
                 ))
                 .id();
             commands.entity(root).add_child(instance);
+            if ours {
+                if let (Some(vfx), Some(wa)) = (own_vfx.as_mut(), world_assets.as_ref()) {
+                    vfx.ensure(
+                        path,
+                        |p| {
+                            use wrathplus_assets::LockRecover;
+                            wa.chain.lock_recover().read_file(p)
+                        },
+                        &asset_server,
+                    );
+                    if let Some(fx) = vfx.get(path) {
+                        // Persistent: an enchant look lives as long as the item does.
+                        super::spell_fx::own_vfx::spawn_own(&mut commands, instance, fx, true);
+                        spawned += 1;
+                    }
+                }
+                continue;
+            }
             // The portrait mirrors, at the item's seat plus this slot's point. The shared spell-fx
             // lane stamps none, as a spell's effect must never reach a portrait, so the glow's
             // come from here; 32 of the 35 shipped glow models are pure emitters.

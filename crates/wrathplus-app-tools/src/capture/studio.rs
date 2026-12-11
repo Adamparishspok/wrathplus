@@ -122,10 +122,16 @@ pub(crate) enum Subject {
         /// (equipment slot 0..18, item entry).
         #[serde(default)]
         items: Vec<(u32, u32)>,
+        /// (equipment slot, permanent `SpellItemEnchantment` id): the visible-item enchant field, as another player's weapon glow.
+        #[serde(default)]
+        enchants: Vec<(u32, u32)>,
         #[serde(default)]
         mount: u32,
         #[serde(default)]
         drawn: bool,
+        /// `UNIT_NPC_EMOTESTATE` (a looping state emote), for a held arm pose in a fit sheet; 0 = none.
+        #[serde(default)]
+        emote: u32,
         /// Weapons held by a creature display (main hand, off hand, ranged item entries); a creature may hold gear too.
         #[serde(default = "d_scale")]
         scale: f32,
@@ -166,6 +172,13 @@ pub(crate) struct Shot {
     pub clip: Vec<String>,
     #[serde(default)]
     pub frac: f32,
+    /// Aim the camera at this fraction (0 feet, 1 head top) of the subject's bounds height instead of its centre
+    /// (a head or shoulder close-up: raise `zoom` to fill the frame with the part).
+    #[serde(default)]
+    pub aim_y: Option<f32>,
+    /// Aim sideways (bounds half-widths, along the camera's right) for a one-shoulder close-up.
+    #[serde(default)]
+    pub aim_x: f32,
     /// Frames to wait before the shot (default: the spec's `settle`).
     #[serde(default)]
     pub wait: Option<u32>,
@@ -250,6 +263,7 @@ pub(crate) fn scenario(app: &mut App) -> Scenario {
     });
     app.add_systems(Update, drive.in_set(wrathplus_world::schedule::WorldStage::Present));
     app.add_systems(Update, seed_templates);
+    app.add_systems(Update, fit_probe);
     if neutral {
         std::env::set_var("WOW_STUDIO_NEUTRAL", "1");
         app.add_systems(
@@ -474,7 +488,7 @@ fn drive(
                         Visibility::default(),
                     ));
                 }
-                Some(Subject::Player { display, race, sex, class, look, items, mount, drawn, scale }) => {
+                Some(Subject::Player { display, race, sex, class, look, items, enchants, mount, drawn, emote, scale }) => {
                     use wrathplus_protocol::types::ObjectFields;
                     let mut slots = vec![
                         (Field::UnitHealth, 0, 100),
@@ -491,8 +505,14 @@ fn drive(
                     for (slot, entry) in items {
                         slots.push((Field::PlayerVisibleItems, 2 * *slot as u16, *entry));
                     }
+                    for (slot, ench) in enchants {
+                        slots.push((Field::PlayerVisibleItems, 2 * *slot as u16 + 1, *ench));
+                    }
                     if *mount != 0 {
                         slots.push((Field::UnitMountDisplayId, 0, *mount));
+                    }
+                    if *emote != 0 {
+                        slots.push((Field::UnitNpcEmotestate, 0, *emote));
                     }
                     commands.spawn((
                         crate::net::Guid(0x4D_0001),
@@ -624,7 +644,13 @@ fn drive(
                         let dir = Vec3::new(az.sin() * el.cos(), el.sin(), -az.cos() * el.cos());
                         // Fit the bounding sphere in the narrower of the two fields of view.
                         let dist = run.radius * 1.08 / (fov * 0.5).sin() / shot.zoom.max(0.05);
-                        Transform::from_translation(run.center + dir * dist).looking_at(run.center, Vec3::Y)
+                        let mut aim = run.center;
+                        if let Some(f) = shot.aim_y {
+                            aim.y = run.center.y - run.half.y + 2.0 * run.half.y * f;
+                        }
+                        let right = Vec3::new(-az.cos(), 0.0, -az.sin());
+                        aim += right * (shot.aim_x * run.half.x);
+                        Transform::from_translation(aim + dir * dist).looking_at(aim, Vec3::Y)
                     }
                 };
             }
@@ -717,4 +743,58 @@ fn seed_templates(spec: Res<StudioSpec>, items: Option<ResMut<crate::items::Item
         );
     }
     *done = true;
+}
+
+/// Fit probe: with the first shot of a player run saved, write `fit_probe.json` beside it. For tools/fit_probe.py:
+/// the item roots (helm, left and right shoulder) and the body's joints as world points, each root with its parent
+/// anchor's world rotation and scale, so a world offset can be turned into the attachment's own frame.
+#[allow(clippy::type_complexity)]
+fn fit_probe(
+    spec: Res<StudioSpec>,
+    run: Res<StudioRun>,
+    held: Query<&wrathplus_app_world::entities::HeldAttached>,
+    globals: Query<&GlobalTransform>,
+    parents: Query<&ChildOf>,
+    names: Query<(&Name, &GlobalTransform)>,
+    rigs: Query<(&wrathplus_world::rig_anim::RigPose, &GlobalTransform)>,
+    mut done: Local<bool>,
+) {
+    let Phase::Saving { i: 0, .. } = run.phase else { return };
+    if *done || !matches!(spec.0.subject, Some(Subject::Player { .. })) {
+        return;
+    }
+    *done = true;
+    let v = |t: Vec3| serde_json::json!([t.x, t.y, t.z]);
+    let mut roots = serde_json::Map::new();
+    for h in &held {
+        for (name, slot) in wrathplus_app_world::entities::ATTACH_SLOT_NAMES.iter().zip(h.spawned_slots()) {
+            let Some(e) = slot else { continue };
+            let (Ok(g), Ok(par)) = (globals.get(*e), parents.get(*e).and_then(|p| globals.get(p.parent()))) else { continue };
+            let (ps, pr, pt) = par.to_scale_rotation_translation();
+            let (_, rr, _) = g.to_scale_rotation_translation();
+            roots.insert(
+                (*name).into(),
+                serde_json::json!({"pos": v(g.translation()), "rot": [rr.x, rr.y, rr.z, rr.w],
+                    "parent": {"pos": v(pt), "rot": [pr.x, pr.y, pr.z, pr.w], "scale": v(ps)}}),
+            );
+        }
+    }
+    let mut joints = serde_json::Map::new();
+    for (n, g) in &names {
+        if n.as_str().starts_with("mixamorig:") {
+            joints.insert(n.as_str().into(), v(g.translation()));
+        }
+    }
+    // The posed body: the wearer's world matrix and every bone's model matrix (12 floats each, column-major 3x3 then translation).
+    let mut rig = serde_json::Value::Null;
+    if let Some((pose, g)) = rigs.iter().next().and_then(|(p, _)| Some((p, globals.get(p.joints_root).ok()?))) {
+        let flat = |a: &bevy::math::Affine3A| {
+            let m = a.matrix3;
+            vec![m.x_axis.x, m.x_axis.y, m.x_axis.z, m.y_axis.x, m.y_axis.y, m.y_axis.z, m.z_axis.x, m.z_axis.y, m.z_axis.z, a.translation.x, a.translation.y, a.translation.z]
+        };
+        rig = serde_json::json!({"world": flat(&g.affine()), "bones": pose.model_affines().iter().map(flat).collect::<Vec<_>>()});
+    }
+    let Some(shot) = spec.0.shots.first() else { return };
+    let path = Path::new(&shot.file).with_file_name("fit_probe.json");
+    let _ = std::fs::write(path, serde_json::json!({"roots": roots, "joints": joints, "rig": rig}).to_string());
 }

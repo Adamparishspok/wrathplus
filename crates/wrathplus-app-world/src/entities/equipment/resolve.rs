@@ -87,6 +87,8 @@ fn resolve_glow(
     let base = displays.catalog.get(display).map_or(0, |d| d.item_visual);
     let visual = item_glow::effective_visual(glows, enchant_rows, base, enchants);
     item_glow::ensure_glow_models(glows, visual, asset_server);
+    let shown = display;
+    debug!("held glow: item display {shown:?} base {base} → visual {visual}");
     visual
 }
 
@@ -485,6 +487,7 @@ pub(in crate::entities) fn resolve_equipment(
                 kind,
                 attach,
                 visual,
+                body: (0, 0),
             });
         }
         // `held_ready` counts only placed slots: a stowed ranged weapon requests no model, and
@@ -528,6 +531,7 @@ pub(in crate::entities) fn resolve_equipment(
                 kind: ItemModelKind::Ammo,
                 attach,
                 visual,
+                body: (0, 0),
             });
         }
         // The quiver, players only, while the ranged weapon is drawn (`0x611e10`): the first
@@ -562,6 +566,7 @@ pub(in crate::entities) fn resolve_equipment(
                     kind: ItemModelKind::Quiver,
                     attach: attach_id::QUIVER,
                     visual: NO_GLOW,
+                    body: (0, 0),
                 });
             }
         }
@@ -599,6 +604,7 @@ pub(in crate::entities) fn resolve_equipment(
                     kind,
                     attach: attach_id::HELM,
                     visual: NO_GLOW,
+                    body: (race, sex),
                 });
             }
             if shoulder != 0 {
@@ -612,6 +618,7 @@ pub(in crate::entities) fn resolve_equipment(
                         kind,
                         attach,
                         visual: NO_GLOW,
+                        body: (race, sex),
                     });
                 }
             }
@@ -717,6 +724,7 @@ pub(in crate::entities) fn resolve_corpse_equipment(
                     kind,
                     attach: attach_id::HELM,
                     visual: NO_GLOW,
+                    body: (race, sex),
                 });
             }
             // Shoulders have no hide flag: the reference gates only slots 0 and 0xe.
@@ -731,6 +739,7 @@ pub(in crate::entities) fn resolve_corpse_equipment(
                         kind,
                         attach,
                         visual: NO_GLOW,
+                        body: (race, sex),
                     });
                 }
             }

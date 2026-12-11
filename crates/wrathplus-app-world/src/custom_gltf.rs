@@ -2964,16 +2964,18 @@ fn sync_custom_glows(
         let Ok(f) = followers.get(of.follower) else {
             continue;
         };
+        // The hand the part rides decides whose glow it shows: main hand 15, off hand 16, ranged 17
+        // are the first three attach slots of the unit's held roots (`ATTACH_SLOT_NAMES`).
+        let hand = match of.slot {
+            15 => 0,
+            16 => 1,
+            _ => 2,
+        };
         let want = units
             .get(f.unit)
             .ok()
             .flatten()
-            .and_then(|h| {
-                h.spawned_slots()
-                    .iter()
-                    .flatten()
-                    .find_map(|r| glows.get(*r).ok())
-            })
+            .and_then(|h| h.spawned_slots()[hand].and_then(|r| glows.get(r).ok()))
             .map_or(0, |i| i.visual());
         if want == g.shown {
             continue;
@@ -2981,6 +2983,7 @@ fn sync_custom_glows(
         if let Some(root) = g.root.take() {
             commands.entity(root).despawn();
         }
+        info!("custom_gltf: weapon glow of slot {} is now visual {want}", of.slot);
         g.shown = want;
         if want != 0 {
             let points = crate::entities::item_glow::CustomGlowPoints::from_gear(&g.points, g.axis);
@@ -3321,7 +3324,9 @@ fn sync_looks(
             race,
             gender,
             bytes: crate::hero_look::Bytes::from_player_bytes(pb, s.player_bytes_2().unwrap_or(0)),
-            helm: worn.is_some_and(|w| w.0.contains_key(&HELM_SLOT)),
+            // Any worn helm hides the hair: a gear.json part (`Worn`) or an own helm shown by its display (item model).
+            helm: worn.is_some_and(|w| w.0.contains_key(&HELM_SLOT))
+                || s.player_visible_item_entry(HELM_SLOT).is_some_and(|e| e != 0),
             hair_tint,
         };
         if had != Some(&look) {
