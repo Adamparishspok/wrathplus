@@ -12,6 +12,10 @@ use anyhow::{Context, Result};
 use crate::Chain;
 
 const MD5_TRANSLATE: &str = "textures\\Minimap\\md5translate.trs";
+/// A second, optional index beside the first, in the same form: tiles a tool of ours baked (the
+/// Hollowmere Editor's minimap bake). Its lines win over the main file's, and it lets a pack add
+/// tiles without rewriting the main index.
+const MD5_TRANSLATE_OWN: &str = "textures\\Minimap\\md5translate.own.trs";
 
 /// The parsed `md5translate.trs`: every left-hand path (lowercased) to its hashed `.blp` filename.
 pub struct MinimapTranslate {
@@ -65,9 +69,11 @@ pub fn load_minimap_translate(chain: &mut Chain) -> Result<MinimapTranslate> {
         .read_file(MD5_TRANSLATE)
         .context("reading md5translate.trs")?;
     let text = String::from_utf8_lossy(&bytes);
-    Ok(MinimapTranslate {
-        entries: parse_trs(&text),
-    })
+    let mut entries = parse_trs(&text);
+    if let Ok(own) = chain.read_file(MD5_TRANSLATE_OWN) {
+        entries.extend(parse_trs(&String::from_utf8_lossy(&own)));
+    }
+    Ok(MinimapTranslate { entries })
 }
 
 #[cfg(test)]

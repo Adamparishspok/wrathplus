@@ -185,6 +185,7 @@ impl Plugin for CustomGltfPlugin {
             || player_source().is_some()
             || std::env::var_os(DISPLAYS_ENV).is_some();
         app.init_resource::<Brightened>();
+        app.init_resource::<LayoutReload>();
         // Prop texture cap and mips on the compute pool (texcap.rs); `finish` writes results back and unhides props.
         app.init_resource::<texcap::CapJobs>().add_systems(Update, texcap::finish);
         // CPU mip chains for the `custom://` glTF textures (`WOW_MODEL_MIPS=0` to A/B).
@@ -425,6 +426,15 @@ pub struct PropKey {
 #[derive(Resource)]
 struct LoadedLayout(Layout);
 
+/// Set `requested` to read the layout file again and place its props afresh (a tool rewrote the file
+/// while the game runs: the Hollowmere Editor's object save).
+#[derive(Resource, Default)]
+pub struct LayoutReload {
+    pub requested: bool,
+    /// Counts the reloads, so the streamed props (scatter) know theirs were removed.
+    pub(crate) generation: u32,
+}
+
 /// Spawn one layout prop now, as `place_props` would: `{"model", "pos": [wow x, y, z], "yaw",
 /// "scale", "radius", "kind", "map"}`. For the lab's edit mode (a placed or duplicated prop).
 pub struct SpawnProp(pub serde_json::Value);
@@ -528,7 +538,18 @@ fn place_props(
     map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
     placed: Query<Entity, With<PlacedProp>>,
     assets: Res<AssetServer>,
+    mut reload: ResMut<LayoutReload>,
 ) {
+    if reload.requested {
+        reload.requested = false;
+        reload.generation += 1;
+        *read = false;
+        *placed_on = None;
+        for e in &placed {
+            commands.entity(e).despawn();
+        }
+        info!("custom_gltf: layout reload asked for, props removed");
+    }
     if !*read {
         *read = true;
         if let Some(l) = read_layout() {

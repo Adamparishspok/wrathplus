@@ -101,6 +101,8 @@ pub(super) struct ScatterState {
     reach: f32,
     /// Settings sliders the live cover was spawned with.
     seen: (f32, f32),
+    /// The layout reload this state was built for (`LayoutReload`).
+    generation: u32,
 }
 
 fn tile_of(x: f32, y: f32) -> (i32, i32) {
@@ -423,11 +425,13 @@ pub(super) fn stream_scatter(
     camera: Query<&GlobalTransform, With<WorldCamera>>,
     assets: Res<AssetServer>,
     grass: Option<Res<GrassSettings>>,
+    reload: Res<super::LayoutReload>,
 ) {
     let (Some(layout), Some(map), Ok(cam)) = (layout, map, camera.single()) else {
         return;
     };
-    if st.map != Some(map.0) {
+    if st.map != Some(map.0) || st.generation != reload.generation {
+        st.generation = reload.generation;
         // place_props despawns every PlacedProp on a map change; ours included.
         st.tiles.clear();
         st.map = Some(map.0);
