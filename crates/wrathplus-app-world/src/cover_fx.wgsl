@@ -65,7 +65,7 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
                         amp = exp(-3.2 * u.w) * cos(u.w * 12.0);
                     }
                     let k = s * amp * (1.0 - smoothstep(1.8, 3.0, dy));
-                    let push = k * 0.35 * hn2;
+                    let push = k * 0.2 * hn2;
                     off.x += d.x * push;
                     off.z += d.y * push;
                     off.y -= abs(push) * 0.3;

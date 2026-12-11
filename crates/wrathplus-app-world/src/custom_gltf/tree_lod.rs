@@ -319,11 +319,17 @@ fn extra_tufts(rows: &[[f32; 5]], more: f32) -> Vec<[f32; 5]> {
             let sc = r[4] * (0.8 + 0.35 * hash(r[0], r[1], kf + 2.0));
             if near.is_empty() {
                 let a = hash(r[0], r[1], kf + 3.0) * std::f32::consts::TAU;
-                out.push([r[0] + a.cos() * 0.7, r[1] + a.sin() * 0.7, r[2], yaw, sc]);
+                let d = 0.8 + 1.0 * hash(r[0], r[1], kf + 6.0);
+                out.push([r[0] + a.cos() * d, r[1] + a.sin() * d, r[2], yaw, sc]);
             } else {
                 let o = &rows[near[(hash(r[0], r[1], kf + 4.0) * near.len() as f32) as usize % near.len()]];
                 let t = 0.3 + 0.4 * hash(r[0], r[1], kf + 5.0);
-                out.push([r[0] + (o[0] - r[0]) * t, r[1] + (o[1] - r[1]) * t, r[2] + (o[2] - r[2]) * t, yaw, sc]);
+                // Spread outward: from the point between the two, 0.8 to 1.8 yd away from the line's middle, so
+                // extras fill the gaps round a clump instead of piling into it.
+                let (mx, my) = (r[0] + (o[0] - r[0]) * t, r[1] + (o[1] - r[1]) * t);
+                let a = hash(r[0], r[1], kf + 3.0) * std::f32::consts::TAU;
+                let d = 0.8 + 1.0 * hash(r[0], r[1], kf + 6.0);
+                out.push([mx + a.cos() * d, my + a.sin() * d, r[2] + (o[2] - r[2]) * t, yaw, sc]);
             }
         }
     }
