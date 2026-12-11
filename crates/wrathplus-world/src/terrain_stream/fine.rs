@@ -105,9 +105,17 @@ fn baked_dir(map_dir: &str) -> Option<PathBuf> {
         .clone()
 }
 
+static CACHE: OnceLock<Mutex<HashMap<(String, i32, i32), Option<Heights>>>> = OnceLock::new();
+
+/// Forgets every decoded tile, so the next mesh reads the baked files again (a tile was rebuilt on disk).
+pub(super) fn forget_heights() {
+    if let Some(Ok(mut cache)) = CACHE.get().map(Mutex::lock) {
+        cache.clear();
+    }
+}
+
 /// A tile's decoded heights, or `None` (cached) when it has no baked file or the file is unreadable.
 fn tile_heights(map_dir: &str, key: (i32, i32)) -> Option<Heights> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, i32, i32), Option<Heights>>>> = OnceLock::new();
     let dir = baked_dir(map_dir)?;
     let mut cache = CACHE.get_or_init(Default::default).lock().ok()?;
     if cache.len() > 96 {

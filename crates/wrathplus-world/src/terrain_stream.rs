@@ -85,6 +85,12 @@ pub struct TerrainStreamer {
     settled: bool,
     /// The off-grid focus tile last warned about, so the warning fires once per tile.
     off_grid_reported: Option<(i32, i32)>,
+    /// Tiles whose files changed on disk (an editor rebuilt them): push a tile here and the streamer drops it,
+    /// forgets its baked heights and loads it again from the files.
+    pub reload: Vec<(i32, i32)>,
+    /// Tiles dropped for a reload, and the frames left before they are asked for again: time for the old
+    /// asset to be freed or read again.
+    reload_hold: bevy::platform::collections::HashMap<(i32, i32), u32>,
     /// Extra view points (wow x, y) whose windows stay wanted and resident beside the focus's: a
     /// cinematic's whole flight path, prefetched under black so no tile streams mid-shot.
     prefetch: Vec<[f32; 2]>,
@@ -589,6 +595,8 @@ fn stream_terrain(
     // Skip an unchanged frame only in a paced, complete, presentable world, since the tail it
     // bypasses releases a load; even then the undrawn count stays fresh, so a rebake un-skips it.
     if same_window
+        && state.reload.is_empty()
+        && state.reload_hold.is_empty()
         && state.prefetch.is_empty()
         && state.settled
         && focus.paced
@@ -673,6 +681,24 @@ fn stream_terrain(
         stale.sort_by_key(|&(tx, ty)| std::cmp::Reverse((tx - cx).abs().max((ty - cy).abs())));
         stale.truncate(unload_budget);
     }
+    // Tiles rebuilt on disk leave now, whatever the budget, and come back once the hold has run out.
+    state.reload_hold.retain(|_, frames| {
+        *frames = frames.saturating_sub(1);
+        *frames > 0
+    });
+    for c in std::mem::take(&mut state.reload) {
+        fine::forget_heights();
+        if state.tiles.contains_key(&c) {
+            if let Some(dir) = &state.map_dir {
+                asset_server.reload(format!("mpq://World/Maps/{dir}/{dir}_{}_{}.adt", c.0, c.1));
+            }
+            info!("terrain: tile {},{} reloads from disk", c.0, c.1);
+            if !stale.contains(&c) {
+                stale.push(c);
+            }
+            state.reload_hold.insert(c, 30);
+        }
+    }
     for c in stale {
         if let Some(t) = state.tiles.remove(&c) {
             despawn_tile_owned(&mut commands, &t);
@@ -704,7 +730,7 @@ fn stream_terrain(
         let mut fresh: Vec<(i32, i32)> = desired
             .iter()
             .copied()
-            .filter(|c| !state.tiles.contains_key(c))
+            .filter(|c| !state.tiles.contains_key(c) && !state.reload_hold.contains_key(c))
             .collect();
         fresh_empty = fresh.is_empty();
         if live && fresh.len() > 1 {
