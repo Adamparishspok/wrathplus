@@ -179,6 +179,12 @@ pub(crate) struct Shot {
     /// Aim sideways (bounds half-widths, along the camera's right) for a one-shoulder close-up.
     #[serde(default)]
     pub aim_x: f32,
+    /// A reference height (half the bounds height) and bounding radius to frame by instead of the live bounds, so a
+    /// raised-arm pose is framed like the Stand pose (tools/fit_sheets.py measures them from a Stand run).
+    #[serde(default)]
+    pub ref_half_y: Option<f32>,
+    #[serde(default)]
+    pub ref_radius: Option<f32>,
     /// Frames to wait before the shot (default: the spec's `settle`).
     #[serde(default)]
     pub wait: Option<u32>,
@@ -643,10 +649,10 @@ fn drive(
                         let (az, el) = (shot.az.to_radians(), shot.el.clamp(-89.0, 89.0).to_radians());
                         let dir = Vec3::new(az.sin() * el.cos(), el.sin(), -az.cos() * el.cos());
                         // Fit the bounding sphere in the narrower of the two fields of view.
-                        let dist = run.radius * 1.08 / (fov * 0.5).sin() / shot.zoom.max(0.05);
+                        let dist = shot.ref_radius.unwrap_or(run.radius) * 1.08 / (fov * 0.5).sin() / shot.zoom.max(0.05);
                         let mut aim = run.center;
                         if let Some(f) = shot.aim_y {
-                            aim.y = run.center.y - run.half.y + 2.0 * run.half.y * f;
+                            aim.y = run.center.y - run.half.y + 2.0 * shot.ref_half_y.unwrap_or(run.half.y) * f;
                         }
                         let right = Vec3::new(-az.cos(), 0.0, -az.sin());
                         aim += right * (shot.aim_x * run.half.x);

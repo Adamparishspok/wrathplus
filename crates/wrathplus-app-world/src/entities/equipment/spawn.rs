@@ -377,10 +377,10 @@ fn spawn_slot(
                 wrathplus_world::rig_rider::RigRider {
                     host: entity,
                     bone,
-                    // The rider's frame is bone x translation only: the fit's shift rides here
-                    // (its rotation and scale apply to the static-mesh path alone).
                     local: offset + fit.translation,
                     slot,
+                    fit_rot: fit.rotation,
+                    fit_scale: fit.scale.x,
                 },
             ));
             slot

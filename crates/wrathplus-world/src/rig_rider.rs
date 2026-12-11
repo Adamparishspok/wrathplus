@@ -29,6 +29,10 @@ pub struct RigRider {
     pub local: Vec3,
     /// The palette slot written; a bind-pose rider repeats one frame into every row.
     pub slot: u16,
+    /// A fit correction applied after the placement, about the attachment point: rotation, then
+    /// uniform scale (identity for every item but a fitted helm or pauldron).
+    pub fit_rot: Quat,
+    pub fit_scale: f32,
 }
 
 /// Writes every rider's frame, with the palette's writers ([`crate::rig_palette::plugin`]): after
@@ -62,7 +66,14 @@ pub(crate) fn write_rig_riders(
         let origin = rebase_origin(root_g.translation());
         let mut basis = root_g.affine();
         basis.translation -= bevy::math::Vec3A::from(origin);
-        let frame = basis * *bone * bevy::math::Affine3A::from_translation(rider.local);
+        let frame = basis
+            * *bone
+            * bevy::math::Affine3A::from_translation(rider.local)
+            * bevy::math::Affine3A::from_scale_rotation_translation(
+                Vec3::splat(rider.fit_scale),
+                rider.fit_rot,
+                Vec3::ZERO,
+            );
         // A prop with its own pose: its bone frames compose onto the placement and are written as
         // a body's rows.
         let posed = poses
@@ -127,6 +138,8 @@ mod tests {
                 bone: 1,
                 local,
                 slot,
+                fit_rot: Quat::IDENTITY,
+                fit_scale: 1.0,
             },
         ));
         app.add_systems(Update, write_rig_riders);
@@ -198,6 +211,8 @@ mod tests {
                 bone: 1,
                 local: Vec3::ZERO,
                 slot,
+                fit_rot: Quat::IDENTITY,
+                fit_scale: 1.0,
             },
         ));
         app.add_systems(Update, write_rig_riders);
