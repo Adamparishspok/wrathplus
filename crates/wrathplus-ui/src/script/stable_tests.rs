@@ -106,13 +106,13 @@ fn a_miss_answers_three_values_and_a_family_without_a_tree_four() {
         None,
         None,
     ])));
-    assert_eq!(s.arity("GetStablePetInfo(1)").unwrap(), 4);
+    assert_eq!(s.arity("GetStablePetInfo(1)").unwrap(), 5);
     for call in [
         "GetStablePetInfo(3)",
         "GetStablePetInfo(4)",
         "GetStablePetInfo(9)",
     ] {
-        assert_eq!(s.arity(call).unwrap(), 3, "{call} arity");
+        assert_eq!(s.arity(call).unwrap(), 5, "{call} arity");
         // Still falsy for the stock window's `if ( GetStablePetInfo(i) )`.
         assert!(s.eval::<bool>(&format!("return not {call}")).unwrap());
         assert_eq!(
@@ -413,7 +413,7 @@ fn index_five_is_rejected_by_read_select_pickup_drop_and_unstable() {
     assert_eq!(slot_index(4), Some(4));
     assert_eq!(slot_index(5), None);
     assert_eq!(slot_index(-1), None);
-    assert_eq!(s.arity("GetStablePetInfo(5)").unwrap(), 3);
+    assert_eq!(s.arity("GetStablePetInfo(5)").unwrap(), 5);
     assert!(s.eval::<bool>("return GetStablePetInfo(5) == nil").unwrap());
     assert_eq!(s.arity("GetStablePetFoodTypes(5)").unwrap(), 0);
     s.eval::<()>("ClickStablePet(4) ClickStablePet(5)").unwrap();

@@ -59,8 +59,33 @@ pub fn race_names(race: u8) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// The class id to `UnitClass`'s display name and uppercase `classFileName`.
+/// The loaded `ChrClasses.dbc` rows, `(id, display name, file name)`: our pack rewords the stock
+/// names (class 2 is the Recruit, the others our path names), and every place that names a unit's
+/// class by its byte reads these first. Set once at boot.
+static CLASS_ROWS: std::sync::OnceLock<Vec<(u8, &'static str, &'static str)>> =
+    std::sync::OnceLock::new();
+
+/// Install the pack's class names (leaked: a handful of strings, once per process).
+pub fn install_class_names(rows: Vec<(u32, String, String)>) {
+    let rows = rows
+        .into_iter()
+        .filter_map(|(id, name, file)| {
+            let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+            Some((u8::try_from(id).ok()?, leak(name), leak(file)))
+        })
+        .collect();
+    let _ = CLASS_ROWS.set(rows);
+}
+
+/// The class id to `UnitClass`'s display name and uppercase `classFileName`: the pack's
+/// `ChrClasses.dbc` row when it has one, else the stock table.
 pub fn class_names(class: u8) -> Option<(&'static str, &'static str)> {
+    if let Some(&(_, name, file)) = CLASS_ROWS
+        .get()
+        .and_then(|rows| rows.iter().find(|r| r.0 == class))
+    {
+        return Some((name, file));
+    }
     Some(match class {
         1 => ("Warrior", "WARRIOR"),
         2 => ("Paladin", "PALADIN"),

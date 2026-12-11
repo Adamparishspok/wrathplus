@@ -196,7 +196,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
 
     // GetStablePetInfo(index) (`0x5a1330`): an index below 1 is the current pet (`js` at
     // `0x5a1388`). A row whose creature record or family row is missing misses (`0x5a13da`,
-    // `0x5a140a`) as nil, nil, 0; a hit is icon, name, level, family, then the talent tree if any.
+    // `0x5a140a`) as nil, nil, 0; a hit is icon, name, level, family, talent tree (nil without one); ours answers five wide on a miss too.
     g.set(
         "GetStablePetInfo",
         lua.create_function(|lua, i: Value| {
@@ -208,10 +208,13 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                 state.and_then(|s| s.slots.get(slot)?.clone())
             };
             let Some((pet, family)) = pet.and_then(|p| Some((p.clone(), p.family?))) else {
+                // A miss is five wide as well, so the stock unpack of five reads the same shape.
                 return Ok(MultiValue::from_vec(vec![
                     Value::Nil,
                     Value::Nil,
                     Value::Number(0.0),
+                    Value::Nil,
+                    Value::Nil,
                 ]));
             };
             let text = |s: &str| lua.create_string(s).map(Value::String);
@@ -221,9 +224,9 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                 Value::Number(f64::from(pet.level)),
                 text(&family)?,
             ];
-            if let Some(talent) = &pet.talent {
-                out.push(text(talent)?);
-            }
+            // The fifth value is always there (the stock `PetStableFrame` unpacks five): the
+            // talent tree name, nil for a pet without one.
+            out.push(pet.talent.as_deref().map_or(Ok(Value::Nil), text)?);
             Ok(MultiValue::from_vec(out))
         })?,
     )?;

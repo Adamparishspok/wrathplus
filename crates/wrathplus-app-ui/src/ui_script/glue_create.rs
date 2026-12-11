@@ -131,7 +131,16 @@ pub(crate) fn catalog(
             "Horde"
         }
     };
+    // The pairs first: the screen offers a race or class only where `CharBaseInfo` allows a
+    // character (ours: Haldfolk 1 and Aurenai 10, the Recruit). An install with no pair rows keeps
+    // the stock ten.
+    let pairs: Vec<(u8, u8)> = create_races()
+        .flat_map(|race| cat.classes_for_race(race).into_iter().map(move |c| (race, c)))
+        .collect();
+    let offered_race = |race: u8| pairs.is_empty() || pairs.iter().any(|&(r, _)| r == race);
+    let offered_class = |class: u8| pairs.is_empty() || pairs.iter().any(|&(_, c)| c == class);
     let races = create_races()
+        .filter(|&id| offered_race(id))
         .map(|id| {
             let token = |sex| {
                 cat.facial_hair_customization(id, sex)
@@ -150,13 +159,18 @@ pub(crate) fn catalog(
             }
         })
         .collect();
-    // `ChrClasses` in id order, the rows `GetAvailableClasses` walks, beside their ids.
-    let names = classes.map(ChrClasses::localized_names).unwrap_or_default();
+    // `ChrClasses` rows by id, the rows `GetAvailableClasses` walks: only the classes a pair uses.
+    let names: HashMap<u32, (String, String, String)> = classes
+        .map(ChrClasses::localized_names_by_id)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, file, male, female)| (id, (file, male, female)))
+        .collect();
     let classes = CLASS_SLOTS
         .iter()
-        .enumerate()
-        .map(|(i, &id)| {
-            let (file, male, female) = names.get(i).cloned().unwrap_or_default();
+        .filter(|&&id| offered_class(id) && (names.is_empty() || names.contains_key(&u32::from(id))))
+        .map(|&id| {
+            let (file, male, female) = names.get(&u32::from(id)).cloned().unwrap_or_default();
             GlueCreateClass {
                 id,
                 names: [male, female],

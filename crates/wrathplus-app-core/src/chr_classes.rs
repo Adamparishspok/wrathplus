@@ -27,7 +27,10 @@ fn load_chr_classes(mut commands: Commands, assets: Option<Res<WorldAssets>>) {
         wrathplus_formats::load_chr_classes(&mut chain)
     };
     match loaded {
-        Ok(table) => commands.insert_resource(ChrClassTable(table)),
+        Ok(table) => {
+            crate::app_core::catalogs::install_class_names(table.names_by_id());
+            commands.insert_resource(ChrClassTable(table));
+        }
         Err(e) => warn!(
             "chr_classes: ChrClasses.dbc failed to load — every pet book tab reads the client's \
              own \"PET\" fallback, so a warlock's says Pet rather than Demon, no class reads \

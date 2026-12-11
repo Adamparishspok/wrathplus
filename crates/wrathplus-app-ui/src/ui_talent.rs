@@ -183,14 +183,14 @@ fn feed_talents(
                     .ok()
                     .filter(|t| !t.is_empty())
             };
+            let own_tabs = own_tab_list(&talents.catalog, race, class, &store.0);
             let build = |rank: &dyn Fn(&Talent) -> u32, points| {
-                build_pages_by(
+                build_tab_pages(
                     &talents.catalog,
+                    own_tabs.clone(),
                     rank,
                     &|spell| actions.spells.contains(&spell),
                     &spells.catalog,
-                    race,
-                    class,
                     points,
                     &get,
                 )
@@ -317,6 +317,47 @@ fn inactive_group(
         pages = build(&rank, (free, active.points.1));
     }
     Some((index as u32, pages))
+}
+
+/// True when the run is the stock Blizzard interface (`scripts/run-stock-ui.sh` exports
+/// `LAB_STOCK_UI=1`). Our own interface reads every tree of the class (`Paths.lua`, nine tabs); the
+/// stock `TalentFrame` has room for three, so only there is the page list narrowed.
+pub(crate) fn stock_ui() -> bool {
+    static STOCK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STOCK.get_or_init(|| std::env::var("LAB_STOCK_UI").is_ok_and(|v| v == "1"))
+}
+
+/// The tabs the talent API reports, in order, and the ones `LearnTalent(tab, i)` indexes: our
+/// interface gets the class's whole list; the stock one a stock-shaped model: the trees of the
+/// paths the player walks (the skill line with the tab's id is held, patch 019), at most three,
+/// or the first three while none is walked, so the frame always has tabs to build.
+pub(crate) fn own_tab_list<'a>(
+    catalog: &'a TalentCatalog,
+    race: u8,
+    class: u8,
+    store: &wrathplus_protocol::ObjectFields,
+) -> Vec<&'a wrathplus_formats::TalentTabInfo> {
+    let all = catalog.tabs_for_class(race, class);
+    if !stock_ui() {
+        return all;
+    }
+    let held: BTreeSet<u32> = (0..64u8)
+        .filter_map(|slot| store.player_skill(slot))
+        .map(|s| u32::from(s.skill_id))
+        .filter(|&id| id != 0)
+        .collect();
+    stock_shaped_tabs(all, &held)
+}
+
+/// [`own_tab_list`]'s narrowing, over the held skill-line ids.
+fn stock_shaped_tabs<'a>(
+    all: Vec<&'a wrathplus_formats::TalentTabInfo>,
+    held: &BTreeSet<u32>,
+) -> Vec<&'a wrathplus_formats::TalentTabInfo> {
+    let walked: Vec<_> = all.iter().copied().filter(|t| held.contains(&t.id)).collect();
+    let mut tabs = if walked.is_empty() { all } else { walked };
+    tabs.truncate(3);
+    tabs
 }
 
 /// A talent's rank in a packet group: its 0-based rank plus one, capped.
@@ -537,7 +578,7 @@ fn drain_talent_learns(
     };
     let race = store.0.unit_race().unwrap_or(0);
     let class = store.0.unit_class().unwrap_or(0);
-    let tabs = talents.catalog.tabs_for_class(race, class);
+    let tabs = own_tab_list(&talents.catalog, race, class, &store.0);
     for (tab, index, _) in clicks {
         // 1-based Lua-facing pair; a 0 from a stray script is a miss, never an underflow.
         let Some(t) = (tab as usize)
@@ -562,6 +603,39 @@ fn drain_talent_learns(
             talent_id: t.id,
             rank,
         });
+    }
+}
+
+#[cfg(test)]
+mod stock_shape_tests {
+    use super::*;
+
+    fn tab(id: u32) -> wrathplus_formats::TalentTabInfo {
+        wrathplus_formats::TalentTabInfo {
+            id,
+            name: format!("Path {id}"),
+            race_mask: 511,
+            class_mask: 2,
+            pet_talent_mask: 0,
+            background: String::new(),
+            icon: None,
+        }
+    }
+
+    #[test]
+    fn stock_model_lists_the_walked_paths_up_to_three() {
+        let tabs: Vec<_> = (9011..9014).chain(9021..9024).map(tab).collect();
+        fn all(t: &[wrathplus_formats::TalentTabInfo]) -> Vec<&wrathplus_formats::TalentTabInfo> {
+            t.iter().collect()
+        }
+        let held: BTreeSet<u32> = [9012, 9022, 9033, 5].into_iter().collect();
+        let ids: Vec<u32> = stock_shaped_tabs(all(&tabs), &held).iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![9012, 9022]);
+        let none = BTreeSet::new();
+        let ids: Vec<u32> = stock_shaped_tabs(all(&tabs), &none).iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![9011, 9012, 9013]);
+        let four: BTreeSet<u32> = [9011, 9012, 9013, 9021].into_iter().collect();
+        assert_eq!(stock_shaped_tabs(all(&tabs), &four).len(), 3);
     }
 }
 

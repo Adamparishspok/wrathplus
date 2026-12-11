@@ -109,6 +109,32 @@ impl ChrClasses {
 
     /// Every class as `(file name, male name, female name)` in id order, each name picked as
     /// `0x7159e0` picks it: the gendered name, else the other gender's, else the plain name.
+    /// Every class as `(id, display name, file name)` in id order: the rows a client lists a unit's
+    /// class from, our own names where the pack rewords them.
+    pub fn names_by_id(&self) -> Vec<(u32, String, String)> {
+        let mut ids: Vec<_> = self.0.keys().copied().collect();
+        ids.sort_unstable();
+        ids.into_iter()
+            .filter_map(|id| {
+                let c = &self.0[&id];
+                (!c.name.is_empty() && !c.file_name.is_empty())
+                    .then(|| (id, c.name.clone(), c.file_name.clone()))
+            })
+            .collect()
+    }
+
+    /// [`Self::localized_names`] with each class's id: `(id, file name, male, female)`.
+    pub fn localized_names_by_id(&self) -> Vec<(u32, String, String, String)> {
+        let mut ids: Vec<_> = self.0.keys().copied().collect();
+        ids.sort_unstable();
+        let names = self.localized_names();
+        ids.into_iter()
+            .filter(|id| !self.0[id].file_name.is_empty())
+            .zip(names)
+            .map(|(id, (file, male, female))| (id, file, male, female))
+            .collect()
+    }
+
     pub fn localized_names(&self) -> Vec<(String, String, String)> {
         let mut ids: Vec<_> = self.0.keys().copied().collect();
         ids.sort_unstable();

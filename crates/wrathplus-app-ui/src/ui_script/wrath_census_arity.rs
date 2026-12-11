@@ -38,10 +38,6 @@ const SHORT_REVIEWED: &[(&str, &str)] = &[
         "GetInboxInvoiceInfo",
         "pending fix (owner: mail): seven answered, the stock MailFrame unpacks ten; invoice rows only show on auction mail",
     ),
-    (
-        "GetStablePetInfo",
-        "pending fix (owner: pets): three answered, the stock StableFrame unpacks five (icon, name, level, family, talents)",
-    ),
 ];
 
 /// Names no probe reaches with a hit or a full-width miss, by reason.

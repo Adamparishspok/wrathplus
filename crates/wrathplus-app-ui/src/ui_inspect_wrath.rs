@@ -70,13 +70,29 @@ pub(crate) fn talents(
                 .iter()
                 .map(|&(id, rank)| (id, u32::from(rank) + 1))
                 .collect();
-            let mut pages = crate::ui_talent::build_pages_by(
+            let rank_of = |t: &wrathplus_formats::Talent| {
+                ranks.get(&t.id).copied().unwrap_or(0).min(t.max_rank())
+            };
+            let mut tabs = catalog.tabs_for_class(race, class);
+            if crate::ui_talent::stock_ui() {
+                // The stock frame holds three tabs: the inspected player's trees with points.
+                let spent = |tab: &wrathplus_formats::TalentTabInfo| -> u32 {
+                    catalog.talents_in_tab(tab.id).iter().map(rank_of).sum()
+                };
+                let mut with_points: Vec<_> =
+                    tabs.iter().copied().filter(|t| spent(t) > 0).collect();
+                if with_points.is_empty() {
+                    with_points = tabs.clone();
+                }
+                with_points.truncate(3);
+                tabs = with_points;
+            }
+            let mut pages = crate::ui_talent::build_tab_pages(
                 catalog,
-                &|t| ranks.get(&t.id).copied().unwrap_or(0).min(t.max_rank()),
+                tabs,
+                &rank_of,
                 &|_| true,
                 spells,
-                race,
-                class,
                 (0, 0),
                 get,
             );
