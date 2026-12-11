@@ -34,6 +34,14 @@ const SHORT_REVIEWED: &[(&str, &str)] = &[
         "GetAchievementInfoFromCriteria",
         "0x5b1720: seven; the stock ten-wide unpack reads nils",
     ),
+    (
+        "GetInboxInvoiceInfo",
+        "pending fix (owner: mail): seven answered, the stock MailFrame unpacks ten; invoice rows only show on auction mail",
+    ),
+    (
+        "GetStablePetInfo",
+        "pending fix (owner: pets): three answered, the stock StableFrame unpacks five (icon, name, level, family, talents)",
+    ),
 ];
 
 /// Names no probe reaches with a hit or a full-width miss, by reason.
@@ -62,6 +70,8 @@ const UNPROBED_REVIEWED: &[&str] = &[
     "GetVoiceSessionInfo",
     // QuestPOIFrame's blob hit test answers nothing off a drawn blob (the map's blobs, Wire A).
     "UpdateMouseOverTooltip",
+    // The flight map needs an open taxi session; the census VM has none.
+    "TaxiNodePosition",
 ];
 
 /// The widest unpack seen for one name: values wanted, where, and how many unpacking sites.
