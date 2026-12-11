@@ -22,6 +22,12 @@ pub struct DurabilityTables {
     costs: HashMap<u32, Vec<u32>>,
     /// Row id → the quality multiplier (the client keys this with `2·Quality + 1`).
     qualities: HashMap<u32, f32>,
+    /// Price by the rule of the server that charges the repair (AzerothCore `Player::DurabilityRepair`)
+    /// instead of the reference client's, so the cost shown is the cost charged: quality row
+    /// `(Quality + 1)·2`, the base and the discounted price truncated, at least 1 copper.
+    /// Set by [`load_durability_tables`] (our server is the only one this client runs against);
+    /// [`DurabilityTables::from_rows`] keeps the reference arithmetic.
+    server_rule: bool,
 }
 
 impl DurabilityTables {
@@ -34,6 +40,7 @@ impl DurabilityTables {
         Self {
             costs: costs.into_iter().collect(),
             qualities: qualities.into_iter().collect(),
+            server_rule: false,
         }
     }
 
@@ -65,6 +72,15 @@ impl DurabilityTables {
         let Some(col) = self.column(item_level, class, subclass) else {
             return 0;
         };
+        if self.server_rule {
+            let Some(&mult) = self.qualities.get(&((quality + 1) * 2)) else {
+                return 0;
+            };
+            let base = (f64::from(points_lost) * f64::from(col) * f64::from(mult)) as u32;
+            let factor = (1.0 - discount) as f32;
+            let charged = (base as f32 * factor) as u32;
+            return charged.max(1);
+        }
         let Some(&mult) = self.qualities.get(&(2 * quality + 1)) else {
             return 0;
         };
@@ -121,7 +137,11 @@ pub fn load_durability_tables(chain: &mut Chain) -> Result<DurabilityTables> {
         qualities.insert(id, mult);
     }
 
-    Ok(DurabilityTables { costs, qualities })
+    Ok(DurabilityTables {
+        costs,
+        qualities,
+        server_rule: true,
+    })
 }
 
 #[cfg(test)]
@@ -137,7 +157,11 @@ mod tests {
         costs.insert(23, row);
         let mut qualities = HashMap::new();
         qualities.insert(3, 0.6f32); // the client's row for quality 1 (2·1+1)
-        DurabilityTables { costs, qualities }
+        DurabilityTables {
+            costs,
+            qualities,
+            server_rule: false,
+        }
     }
 
     #[test]
@@ -153,6 +177,35 @@ mod tests {
         assert_eq!(t.repair_cost(0, 23, 1, 2, 7, 0.0), 0);
         assert_eq!(t.repair_cost(10, 23, 1, 15, 0, 0.0), 0, "not weapon/armor");
         assert_eq!(t.repair_cost(10, 99, 1, 2, 7, 0.0), 0, "no level row");
+    }
+
+    /// The server's rule (AzerothCore `Player::DurabilityRepair`): the quality row is `(Quality + 1)·2`,
+    /// the products are truncated, never less than 1. Checked against a repair our server charged:
+    /// a rare (quality 3) shield of item level 45, 48 points lost, 25 per point, row 8 = 1.25: 1500.
+    #[test]
+    fn server_rule_matches_what_the_server_charges() {
+        let mut costs = HashMap::new();
+        let mut row = vec![0u32; 29];
+        row[21 + 6] = 25; // armor subclass 6 (shield)
+        row[21 + 4] = 3;
+        costs.insert(45, row);
+        let mut qualities = HashMap::new();
+        qualities.insert(8, 1.25f32); // quality 3: (3 + 1)·2
+        qualities.insert(5, 9.0f32); // the client's row for quality 2: must not be read
+        qualities.insert(6, 0.8f32); // quality 2 by the server's key
+        let t = DurabilityTables {
+            costs,
+            qualities,
+            server_rule: true,
+        };
+        assert_eq!(t.repair_cost(48, 45, 3, 4, 6, 0.0), 1500);
+        // 7 points · 3 · 0.8 = 16.8 is charged 16 (truncated; the client rule rounds to 17).
+        assert_eq!(t.repair_cost(7, 45, 2, 4, 4, 0.0), 16);
+        assert_eq!(t.repair_cost(1, 45, 2, 4, 4, 0.0), 2);
+        assert_eq!(t.repair_cost(1, 45, 2, 4, 0, 0.0), 1, "a zero product still charges 1");
+        // Ten percent off 1500 = 1350.
+        assert_eq!(t.repair_cost(48, 45, 3, 4, 6, 0.1), 1350);
+        assert_eq!(t.repair_cost(0, 45, 3, 4, 6, 0.0), 0);
     }
 
     #[test]

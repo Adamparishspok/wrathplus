@@ -127,6 +127,35 @@ impl RelationInputs<'_, '_> {
         super::ring::can_attack_from_player(factions, reps, target, me, self.context())
     }
 
+    /// The reputation rank (0..=7, Hated to Exalted) the server prices a repair or a taxi fare by
+    /// (AzerothCore `Player::GetReputationPriceDiscount`): the player's standing with the vendor
+    /// template's faction, Neutral (3) when that faction has no reputation slot. Not the vendor's
+    /// reaction ([`Self::ring_reaction`]): a vendor of the player's own banner is Friendly by
+    /// template there, which the server does not discount.
+    pub fn price_rank(&self, vendor: &ObjectStore, me: &ObjectStore) -> u8 {
+        const NEUTRAL: u8 = 3;
+        let Some(catalog) = self.factions.as_deref().map(|f| &f.0) else {
+            return NEUTRAL;
+        };
+        let Some(template) = vendor
+            .0
+            .unit_faction_template()
+            .and_then(|id| catalog.template(id))
+        else {
+            return NEUTRAL;
+        };
+        let Some(info) = catalog.reputation_faction(template.faction) else {
+            return NEUTRAL;
+        };
+        let (_, standing) = usize::try_from(info.rep_index)
+            .ok()
+            .and_then(|i| self.reputations().0.get(i))
+            .copied()
+            .unwrap_or((0, 0));
+        let base = info.base_for(me.0.unit_race().unwrap_or(0), me.0.unit_class().unwrap_or(0));
+        wrathplus_formats::reputation_rank(base + standing)
+    }
+
     pub(super) fn reputations(&self) -> &crate::net::Reputations {
         static NONE: crate::net::Reputations = crate::net::Reputations(Vec::new());
         self.reputations.as_deref().unwrap_or(&NONE)

@@ -958,7 +958,12 @@ pub(crate) fn race_name(race: u8) -> &'static str {
     }
 }
 
+/// The class name for the roster, the delete prompt and the glue's rows: the pack's `ChrClasses.dbc`
+/// name when the pack has the row (ours: class 2 is "Recruit"), else the stock table below.
 pub(crate) fn class_name(class: u8) -> &'static str {
+    if let Some((name, _)) = crate::app_core::catalogs::class_names(class) {
+        return name;
+    }
     match class {
         1 => "Warrior",
         2 => "Paladin",

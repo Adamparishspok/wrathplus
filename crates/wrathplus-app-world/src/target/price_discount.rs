@@ -19,14 +19,16 @@ fn wrath_price_discount(reaction: u8) -> f64 {
     0.05 * f64::from(reaction.saturating_sub(NEUTRAL))
 }
 
-/// [`wrath_price_discount`] for `vendor` and the player: the vendor's reaction toward the player
-/// on the live inputs ([`super::RelationInputs::ring_reaction`]).
+/// [`wrath_price_discount`] for `vendor` and the player, by the player's reputation rank with the
+/// vendor's faction ([`super::RelationInputs::price_rank`]): what the server charges, so the cost
+/// shown is the cost taken. (The vendor's reaction stood in for the rank before; it is Friendly for
+/// every vendor of the player's own banner, 5% off on screen and nothing at the till.)
 pub fn vendor_price_discount(
     relations: &super::RelationInputs,
     vendor: &ObjectStore,
     player: &ObjectStore,
 ) -> f64 {
-    wrath_price_discount(relations.ring_reaction(Some(vendor), Some(player)))
+    wrath_price_discount(relations.price_rank(vendor, player))
 }
 
 /// A fixture off the install's `Faction.dbc`: the catalog, a `FactionTemplate` of Stormwind
