@@ -1,4 +1,6 @@
-//! Worn garments as their own model files (`LAB_GARMENTS=<garments.json>`; unset, nothing here runs).
+//! Worn garments as their own model files (`LAB_GARMENTS=<garments.json>`, else the `garments.json`
+//! beside the `WRATHPLUS_OWN_GEAR` remap, as `gear_fit.json`; neither, nothing here runs). The lab's
+//! `tools/armor_fit.py` writes the table and the files.
 //!
 //! A garment file is an M2 fitted to one body and carrying that body's bone list in the same order,
 //! so its vertices index the wearer's bones directly. Its parts spawn as children of the wearer,
@@ -31,7 +33,11 @@ const GARMENTS_ENV: &str = "LAB_GARMENTS";
 fn table() -> &'static HashMap<u32, String> {
     static TABLE: std::sync::OnceLock<HashMap<u32, String>> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
-        let Some(bytes) = std::env::var_os(GARMENTS_ENV).and_then(|p| std::fs::read(p).ok()) else {
+        let path = std::env::var_os(GARMENTS_ENV).map(std::path::PathBuf::from).or_else(|| {
+            std::env::var_os("WRATHPLUS_OWN_GEAR")
+                .map(|p| std::path::Path::new(&p).with_file_name("garments.json"))
+        });
+        let Some(bytes) = path.and_then(|p| std::fs::read(p).ok()) else {
             return HashMap::new();
         };
         let Ok(serde_json::Value::Object(rows)) = serde_json::from_slice(&bytes) else {
