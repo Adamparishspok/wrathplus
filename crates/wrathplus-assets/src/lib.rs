@@ -37,7 +37,7 @@ pub use model::{
 mod adt;
 mod terrain;
 mod wdt;
-pub use adt::{chunk_to_mesh, chunks_to_mesh, AdtTile, ChunkShading, WrathAdtLoader};
+pub use adt::{chunk_to_mesh, chunks_to_mesh, ground_layer_set, paint_alpha_image, AdtTile, ChunkShading, GroundLayerSet, WrathAdtLoader};
 pub use wdt::{WdtIndex, WdtIndexLoader};
 mod blp;
 pub use blp::{BlpImageLoader, BlpLoaderSettings, BlpVariant};

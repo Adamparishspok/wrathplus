@@ -356,6 +356,75 @@ async fn read_layer(ctx: &mut LoadContext<'_>, key: &str) -> Option<RawLayer> {
     Some(RawLayer { chain, matte: true })
 }
 
+/// Ground textures packed as one layer array with its matching PBR array: what a tile's ground material
+/// binds. For a host that repaints the ground while it runs (the lab's world editor) and so needs textures
+/// a tile did not load with. `index[i]` is the array layer of `names[i]`, 0 (the fallback) if it failed
+/// to read.
+pub struct GroundLayerSet {
+    pub layer_array: Image,
+    pub pbr_array: Image,
+    pub pbr_on: bool,
+    pub index: Vec<u32>,
+}
+
+/// Reads and packs `names` (internal paths such as `Tileset\\Lab\\LabRock.blp`) the way a tile load does.
+pub async fn ground_layer_set(server: AssetServer, names: Vec<String>) -> GroundLayerSet {
+    let mut layers: Vec<RawLayer> = Vec::new();
+    let mut layer_pbr = Vec::new();
+    let mut index = Vec::with_capacity(names.len());
+    for name in &names {
+        let key = normalize_path(name);
+        match read_layer_from_source(&server, &key).await {
+            Some(layer) => {
+                layers.push(layer);
+                layer_pbr.push(crate::ground_pbr::material_for(&key));
+                index.push(layers.len() as u32);
+            }
+            None => index.push(0),
+        }
+    }
+    let layer_count = layers.len() as u32 + 1;
+    let layer_array = layer_array_image(layer_tex_size(), layer_count, pack_layers([107, 133, 82, 0], layers));
+    let pbr_img = crate::ground_pbr::tile_array(&layer_pbr);
+    let pbr_on = pbr_img.is_some();
+    GroundLayerSet {
+        layer_array,
+        pbr_array: pbr_img.unwrap_or_else(crate::ground_pbr::dummy_image),
+        pbr_on,
+        index,
+    }
+}
+
+/// An alpha array like a tile's (64 x 64 RGBA per slice: R, G, B are layers 1, 2 and 3), kept in the main
+/// world as well so a host can rewrite its bytes.
+pub fn paint_alpha_image(slice_count: u32, rgba: Vec<u8>) -> Image {
+    let mut image = alpha_array_image(ALPHA_MAP_SIZE, slice_count, rgba);
+    image.asset_usage = RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD;
+    image
+}
+
+/// [`read_layer`] outside a loader: straight from the `mpq` asset source.
+async fn read_layer_from_source(server: &AssetServer, key: &str) -> Option<RawLayer> {
+    async fn bytes(server: &AssetServer, key: &str) -> Option<Vec<u8>> {
+        let source = server.get_source("mpq").ok()?;
+        let path = key.replace('\\', "/");
+        let mut reader = source.reader().read(Path::new(&path)).await.ok()?;
+        let mut out = Vec::new();
+        reader.read_to_end(&mut out).await.ok()?;
+        Some(out)
+    }
+    if let Some(spec) = key.strip_suffix(".blp").map(|stem| format!("{stem}_s.blp")) {
+        if let Some(b) = bytes(server, &spec).await {
+            if let Ok(chain) = blp_bytes_to_native_chain(&b) {
+                return Some(RawLayer { chain, matte: false });
+            }
+        }
+    }
+    let b = bytes(server, key).await?;
+    let chain = blp_bytes_to_native_chain(&b).ok()?;
+    Some(RawLayer { chain, matte: true })
+}
+
 /// An internal path as an `mpq://` URL.
 fn mpq_url(key: &str) -> String {
     format!("mpq://{}", key.replace('\\', "/"))
