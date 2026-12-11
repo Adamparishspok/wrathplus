@@ -31,7 +31,22 @@ pub fn showcase_active() -> bool {
 }
 
 pub fn offline_active() -> bool {
-    scenario_active() || showcase_active()
+    scenario_active() || showcase_active() || offline_host()
+}
+
+/// A program on top of the client (the lab's world editor) asked for a session with no server:
+/// no net thread, straight into the world, the host drives the camera. Off unless the host calls
+/// [`set_offline_host`] before the app is built, so the client itself is unchanged.
+static OFFLINE_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called by a host program before `run_with`: this run has no server and starts in the world.
+pub fn set_offline_host() {
+    OFFLINE_HOST.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Did a host program ask for a server-less session ([`set_offline_host`])?
+pub fn offline_host() -> bool {
+    OFFLINE_HOST.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The capture harness's answers to the two questions asked before any plugin builds, installed
@@ -109,7 +124,7 @@ pub fn fatal_when_driverless(why: &str) -> bool {
 /// a glue capture on the screen it photographs. Needed before the plugins build, so it asks the
 /// installed [`DevSeam`] rather than reading a resource; with none, the login screen.
 pub fn start_state() -> crate::app_core::state::ClientState {
-    if showcase_active() {
+    if showcase_active() || offline_host() {
         crate::app_core::state::ClientState::InWorld
     } else {
         DEV_SEAM
