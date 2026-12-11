@@ -66,13 +66,48 @@ struct File {
     shoulder_r: Section,
 }
 
+/// Where `gear_fit.json` is (or would be): `WRATHPLUS_GEAR_FIT`, else beside the `WRATHPLUS_OWN_GEAR` remap.
+pub fn fit_path() -> Option<std::path::PathBuf> {
+    std::env::var_os(ENV).map(std::path::PathBuf::from).or_else(|| {
+        std::env::var_os(OWN_GEAR_ENV).map(|p| std::path::Path::new(&p).with_file_name("gear_fit.json"))
+    })
+}
+
+/// Which of the three fitted pieces a root is (the live fit editor, crates/lab/src/fit_edit.rs).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum FitSlot {
+    Helm,
+    ShoulderL,
+    ShoulderR,
+}
+
+/// Stamped on a helm or shoulder root: what the editor needs to re-seat it by hand. `base` is the fit
+/// the table gave (`offset` is the attachment point's own offset, the root's translation is `offset + base.translation`).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct FitTag {
+    pub slot: FitSlot,
+    pub display: u32,
+    pub body: (u8, u8),
+    pub offset: Vec3,
+    pub base: Transform,
+}
+
+impl FitTag {
+    pub(crate) fn new(kind: ItemModelKind, display: u32, body: (u8, u8), offset: Vec3, base: Transform) -> Option<Self> {
+        let slot = match kind {
+            ItemModelKind::Helm { .. } => FitSlot::Helm,
+            ItemModelKind::ShoulderLeft => FitSlot::ShoulderL,
+            ItemModelKind::ShoulderRight => FitSlot::ShoulderR,
+            _ => return None,
+        };
+        Some(Self { slot, display, body, offset, base })
+    }
+}
+
 fn table() -> &'static File {
     static T: std::sync::OnceLock<File> = std::sync::OnceLock::new();
     T.get_or_init(|| {
-        let path = std::env::var_os(ENV).map(std::path::PathBuf::from).or_else(|| {
-            std::env::var_os(OWN_GEAR_ENV)
-                .map(|p| std::path::Path::new(&p).with_file_name("gear_fit.json"))
-        });
+        let path = fit_path();
         let Some(path) = path else {
             return File::default();
         };
@@ -87,7 +122,7 @@ fn table() -> &'static File {
 }
 
 /// The body key of a race and sex: the helm file suffix (`HuM`).
-fn body_key(race: u8, sex: u8) -> String {
+pub fn body_key(race: u8, sex: u8) -> String {
     super::helm_model("", race, sex)
         .trim_start_matches('_')
         .trim_end_matches(".m2")

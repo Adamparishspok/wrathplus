@@ -95,6 +95,8 @@ pub use equipment::ItemDisplays;
 pub use equipment::{BarberPreview, BoneAttach, Equipment};
 // For the `WOW_DRESS_CENSUS` instrument: what a body wears against what it resolved.
 pub use equipment::{attach_id, DressKey, HeldAttached, ATTACH_SLOT_NAMES};
+// The live fit editor (crates/lab/src/fit_edit.rs).
+pub use equipment::{fit_body_key, fit_path, FitSlot, FitTag};
 // Only the tests that build a `DressKey` name this type.
 #[cfg(test)]
 pub(crate) use equipment::ItemModelKind;

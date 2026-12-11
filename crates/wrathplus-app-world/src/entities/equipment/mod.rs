@@ -20,6 +20,7 @@ mod spawn;
 pub(super) use spawn::attach_held_items;
 mod garment;
 mod gear_fit;
+pub use gear_fit::{body_key as fit_body_key, fit_path, FitSlot, FitTag};
 pub(super) use garment::{preview_garments, wear_garments};
 
 /// The held-item descriptor slots, in vmangos `WeaponAttackType` order: mainhand, offhand, ranged.

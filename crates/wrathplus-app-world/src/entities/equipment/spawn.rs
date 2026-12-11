@@ -267,6 +267,9 @@ fn spawn_slot(
         .vis_chain_only()
         .id();
     commands.entity(joint).add_child(root);
+    if let Some(tag) = super::gear_fit::FitTag::new(hs.kind, hs.display, hs.body, offset, fit) {
+        commands.entity(root).insert(tag);
+    }
     // The glow hangs off the item's own attachment points, so it lives and dies with this root.
     if hs.visual != NO_GLOW {
         commands
