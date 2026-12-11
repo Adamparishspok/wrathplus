@@ -257,12 +257,16 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
-    // `0x502dc0`, `0x502ea0`, `0x502f80`, `0x503070`: one string each, without `.blp`.
-    for (name, upper, background) in [
-        ("GetUpperBackgroundFileName", true, true),
-        ("GetLowerBackgroundFileName", false, true),
-        ("GetUpperEmblemFileName", true, false),
-        ("GetLowerEmblemFileName", false, false),
+    // `0x502dc0`, `0x502ea0`, `0x502f80`, `0x503070`: one string each, without `.blp`. The two Border names
+    // are ours (the reference has no border getter: its designer paints the border into the model only), so
+    // a 2D swatch can stack the trim between field and symbol; a missing file draws nothing.
+    for (name, upper, kind) in [
+        ("GetUpperBackgroundFileName", true, 0),
+        ("GetLowerBackgroundFileName", false, 0),
+        ("GetUpperEmblemFileName", true, 1),
+        ("GetLowerEmblemFileName", false, 1),
+        ("GetUpperBorderFileName", true, 2),
+        ("GetLowerBorderFileName", false, 2),
     ] {
         m.set(
             name,
@@ -273,13 +277,16 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                     design(&model, h)
                 };
                 let half = if upper { "TU" } else { "TL" };
-                Ok(if background {
-                    format!("Textures\\GuildEmblems\\Background_{:02}_{half}_U", five[4])
-                } else {
-                    format!(
+                Ok(match kind {
+                    0 => format!("Textures\\GuildEmblems\\Background_{:02}_{half}_U", five[4]),
+                    1 => format!(
                         "Textures\\GuildEmblems\\Emblem_{:02}_{:02}_{half}_U",
                         five[0], five[1]
-                    )
+                    ),
+                    _ => format!(
+                        "Textures\\GuildEmblems\\Border_{:02}_{:02}_{half}_U",
+                        five[2], five[3]
+                    ),
                 })
             })?,
         )?;

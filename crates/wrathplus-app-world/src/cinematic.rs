@@ -175,10 +175,30 @@ impl Plugin for CinematicPlugin {
                 drive_letterbox.in_set(WorldStage::Input).after(drive),
             )
             .add_systems(Update, send_opening_cinematic.in_set(WorldStage::Input))
+            // The intro is shot in daylight: while a shot is on, a night or dusk clock reads late morning.
+            .add_systems(
+                Update,
+                cinematic_daylight
+                    .in_set(WorldStage::Net)
+                    .after(crate::net::publish_world_time),
+            )
             // Leaving the world drops a cinematic with no ack, as the reference's teardown does
             // (`0x490a80` clears the flag and sends no `CMSG_COMPLETE_CINEMATIC`).
             .add_systems(OnExit(ClientState::InWorld), abandon_on_leaving_world);
     }
+}
+
+/// The opening cinematic is filmed in daylight whatever the realm clock says: outside 09:00 to 15:00 the sky
+/// and sun read 11:00 for as long as a shot is active (the moment it ends the real time comes back).
+fn cinematic_daylight(
+    cine: Res<Cinematic>,
+    mut world_time: ResMut<wrathplus_world::lighting::WorldTime>,
+) {
+    if !cine.is_active() || (540..=900).contains(&world_time.minute) {
+        return;
+    }
+    world_time.minute = 660;
+    world_time.minute_f = 660.0;
 }
 
 /// The two bars, spawned once and parked hidden.
