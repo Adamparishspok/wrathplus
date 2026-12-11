@@ -81,6 +81,10 @@ fn setup_wdl(
     let (Some(_config), Some(world_assets)) = (config, world_assets) else {
         return; // no client data → no terrain at all, so no WDL
     };
+    // Own-data mode: no stock Azeroth.wdl exists and our maps stream none, so do not ask for it.
+    if wrathplus_formats::own_data_only() {
+        return;
+    }
     // Azeroth (Eastern Kingdoms), matching `world_map`'s `DEFAULT_MAP_ID`.
     let wdl = match WdlFile::load(&mut world_assets.chain.lock_recover(), "Azeroth") {
         Ok(w) => {

@@ -277,8 +277,9 @@ pub(super) fn merge_cover(
     use bevy::mesh::PrimitiveTopology;
     let Ok(MergedCover(inst)) = cover.get(ready.entity) else { return };
     // tree_lod's layout cells (CoverFade) never cast; the scatter cells cast with the stock material, as with WOW_COVER_FX=0
-    let no_cast = fade.get(ready.entity).is_ok() || !super::cover_fx::shadow();
-    let fx = super::cover_fx::enabled() && no_cast;
+    let no_cast = !super::cover_fx::shadow() && (fade.get(ready.entity).is_ok() || !super::cover_fx::shadow());
+    // WOW_COVER_SHADOW=1 (trial): every cell casts and keeps the sway material
+    let fx = super::cover_fx::enabled() && (no_cast || super::cover_fx::shadow());
     let mut cover_mats = cover_mats;
     for e in children.iter_descendants(ready.entity) {
         let Ok(Mesh3d(h)) = mesh_q.get(e) else { continue };

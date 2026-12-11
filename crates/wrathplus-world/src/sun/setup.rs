@@ -168,6 +168,10 @@ pub(super) fn setup_sun(
     let star_subs = world_assets
         .as_mut()
         .and_then(|a| {
+            // Own-data mode has no stock Stars.m2: the procedural field stands in, with no request for the file.
+            if wrathplus_formats::own_data_only() {
+                return None;
+            }
             load_m2_mesh(&mut a.chain.lock_recover(), "Environments\\Stars\\Stars.m2").ok()
         })
         .filter(|s| !s.is_empty());
