@@ -119,7 +119,20 @@ pub fn chunks_to_mesh(parts: &[(&ChunkMesh, &ChunkShading)]) -> Option<Mesh> {
             [shading.alpha as f32, shading.shadow],
             n,
         ));
-        colors.extend(std::iter::repeat_n(col, n));
+        if chunk.tint.len() == n {
+            // A tinted vertex carries its tint in the same floats: layer index + 1024 * (tint byte + 1).
+            // The terrain shader splits them again; 0 in the upper part means "no tint".
+            colors.extend(chunk.tint.iter().map(|t| {
+                [
+                    col[0] + 1024.0 * (t[0] as f32 + 1.0),
+                    col[1] + 1024.0 * (t[1] as f32 + 1.0),
+                    col[2] + 1024.0 * (t[2] as f32 + 1.0),
+                    col[3],
+                ]
+            }));
+        } else {
+            colors.extend(std::iter::repeat_n(col, n));
+        }
         uvs.extend_from_slice(&chunk.uvs);
         indices.extend(chunk.indices.iter().map(|i| i + base));
         positions.extend(chunk_positions);

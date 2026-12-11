@@ -269,6 +269,29 @@ fn fine_chunk(chunk: &ChunkMesh, key: (i32, i32), h: &[u16], step: usize, map_di
         return None;
     }
     let mut out = chunk.clone();
+    // The tint of the 9 x 9 outer vertices, bilinear onto the fine grid.
+    if chunk.tint.len() == 145 {
+        let at = |r: usize, c: usize| chunk.tint[r.min(8) * 17 + c.min(8)];
+        let mut tint = Vec::with_capacity(n * n);
+        for a in 0..n {
+            for b in 0..n {
+                let (fi, fj) = ((a * step) as f32 / 4.0, (b * step) as f32 / 4.0);
+                let (i0, j0) = ((fi as usize).min(7), (fj as usize).min(7));
+                let (ti, tj) = (fi - i0 as f32, fj - j0 as f32);
+                let mut px = [0u8; 3];
+                for (k, out) in px.iter_mut().enumerate() {
+                    let v = |r: usize, c: usize| at(r, c)[k] as f32;
+                    let top = v(i0, j0) + (v(i0, j0 + 1) - v(i0, j0)) * tj;
+                    let bottom = v(i0 + 1, j0) + (v(i0 + 1, j0 + 1) - v(i0 + 1, j0)) * tj;
+                    *out = (top + (bottom - top) * ti).round() as u8;
+                }
+                tint.push(px);
+            }
+        }
+        out.tint = tint;
+    } else {
+        out.tint.clear();
+    }
     out.positions = positions;
     out.normals = normals;
     out.uvs = uvs;

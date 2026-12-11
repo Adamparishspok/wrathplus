@@ -381,6 +381,7 @@ mod tests {
             uvs: Vec::new(),
             indices: Vec::new(),
             holes: 0,
+            tint: Vec::new(),
             base_texture: None,
             layer_textures: Vec::new(),
             layer_effect_ids: Vec::new(),

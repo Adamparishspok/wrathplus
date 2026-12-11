@@ -224,6 +224,9 @@ pub struct McnkChunk {
     pub layers: Option<MclyChunk>,
     pub alpha: Option<McalChunk>,
     pub shadow: Option<McshChunk>,
+    /// MCCV: the 145 vertex colours as stored (blue, green, red, alpha; 0x7F is neutral). Wrath and later,
+    /// present when header flag 0x40 is set.
+    pub vertex_colors: Option<Vec<[u8; 4]>>,
     /// The MCLQ liquid blocks in disk order: none on a dry chunk, two at a river mouth.
     pub liquids: Vec<MclqChunk>,
 }
@@ -458,6 +461,7 @@ fn read_mcnk(data: &[u8]) -> Result<McnkChunk> {
         layers: None,
         alpha: None,
         shadow: None,
+        vertex_colors: None,
         liquids: Vec::new(),
     };
 
@@ -551,6 +555,13 @@ fn read_mcnk(data: &[u8]) -> Result<McnkChunk> {
         let k = sub.len().min(512);
         shadow_map[..k].copy_from_slice(&sub[..k]);
         chunk.shadow = Some(McshChunk { shadow_map });
+    }
+    // MCCV: only where the header says so (flag 0x40); the offset field means something else before Wrath.
+    if h.u32_at(0).unwrap_or(0) & 0x40 != 0 {
+        if let Some((p, n)) = h.u32_at(0x74).and_then(|o| locate(o, b"VCCM")).filter(|&(_, n)| n >= 145 * 4) {
+            let sub = slice(p, n);
+            chunk.vertex_colors = Some(sub.chunks_exact(4).take(145).map(|c| [c[0], c[1], c[2], c[3]]).collect());
+        }
     }
     // MCLQ's length is the header's `size_liquid` too: its own declared size is always 0.
     if let Some((p, _)) = locate(

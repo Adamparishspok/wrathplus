@@ -64,6 +64,8 @@ pub struct ChunkMesh {
     pub uvs: Vec<[f32; 2]>,
     /// Triangle-list indices: four fan triangles per cell, holed blocks omitted.
     pub indices: Vec<u32>,
+    /// Vertex tint from MCCV as red, green, blue with 127 neutral, one per position; empty without MCCV.
+    pub tint: Vec<[u8; 3]>,
     /// Low-res hole bitmap (`MCNK+0x3C`): bit `(cellY>>1)·4 + (cellX>>1)` drops that 2×2 block.
     pub holes: u16,
     pub base_texture: Option<String>,
@@ -483,6 +485,7 @@ pub fn adt_to_tile_mesh_with_options(
             normals,
             uvs,
             indices,
+            tint: mcnk.vertex_colors.as_ref().map(|v| v.iter().map(|c| [c[2], c[1], c[0]]).collect()).unwrap_or_default(),
             holes,
             base_texture,
             layer_textures,
@@ -703,6 +706,7 @@ mod tests {
             uvs: Vec::new(),
             indices,
             holes: 0,
+            tint: Vec::new(),
             base_texture: None,
             layer_textures: Vec::new(),
             layer_effect_ids: Vec::new(),

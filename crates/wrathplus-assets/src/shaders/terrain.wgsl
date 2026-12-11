@@ -103,6 +103,8 @@ struct TerrainVsOut {
     @location(8) sun: vec3<f32>,
     @location(9) non_sun: vec3<f32>,
     @location(10) @interpolate(flat) instance_index: u32,
+    // Vertex tint (ADT MCCV), 1.0 = neutral.
+    @location(11) tint: vec3<f32>,
 }
 
 // Terrain's point-light candidacy half-width (yd): `w + 10`, `w` being the chunk's bounding-sphere
@@ -189,7 +191,10 @@ fn vertex(in: Vertex) -> TerrainVsOut {
     let world_normal = mesh_functions::mesh_normal_local_to_world(in.normal, in.instance_index);
     out.uv = in.uv;
     out.uv_b = in.uv_b;
-    out.color = in.color;
+    // A tinted vertex packs its tint above the layer index: index + 1024 * (tint byte + 1); 0 = no tint.
+    let packed = floor(in.color.xyz / 1024.0);
+    out.color = vec4<f32>(in.color.xyz - packed * 1024.0, in.color.w);
+    out.tint = select((packed - vec3<f32>(1.0)) / 127.0, vec3<f32>(1.0), packed < vec3<f32>(0.5));
 
     // Sun specular per vertex: white material, row-9 colour, shininess `light_spec.w` (20), local
     // viewer; clamped here, then Gouraud-interpolated.
@@ -442,6 +447,7 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     specmask = mix(specmask, s2.a, a.g);
     specmask = mix(specmask, s3.a, a.b);
 
+    color *= in.tint;
     var primary = in.primary;
     var sun_visibility = 1.0;
     if (wow_light.sh_c16.w > 0.5 && (mesh[in.instance_index].flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u) {
