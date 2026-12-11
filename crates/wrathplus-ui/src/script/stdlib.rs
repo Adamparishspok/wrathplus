@@ -265,6 +265,24 @@ do
     -- `__index` cannot reach them either.
     local _format, _find, _sub, _len = string.format, string.find, string.sub, string.len
     local CONV = "diouxXeEfgGqscp"  -- Lua 5.1 conversion letters
+    local _pcall, _error, _debugstack = pcall, error, debugstack
+
+    -- The reference errors on a nil `%s` argument ("bad argument #N to 'format'"), and so do we; the only
+    -- addition is a record of WHICH format string and caller, kept in `LAB_FORMAT_FAULTS` (agent: `/run
+    -- for k, v in pairs(LAB_FORMAT_FAULTS) do print(k, v) end`), so a caller that passes nil can be found and fixed
+    -- at its source. At most 40 distinct records.
+    local function checked(fmt, args, n)
+        local ok, r = _pcall(_format, fmt, unpack(args, 1, n))
+        if ok then return r end
+        local seen = LAB_FORMAT_FAULTS
+        if not seen then seen = { n = 0 }; LAB_FORMAT_FAULTS = seen end
+        if not seen[fmt] and seen.n < 40 then
+            seen.n = seen.n + 1
+            local where = _debugstack and _debugstack(3, 3, 0) or ""
+            seen[fmt] = r .. " | " .. where
+        end
+        _error(r, 0)
+    end
 
     local function reformat(fmt, ...)
         if type(fmt) ~= "string" then
@@ -272,7 +290,7 @@ do
         end
         -- fast path: no "%<digit>" at all ⇒ definitely no positional spec.
         if not _find(fmt, "%%%d") then
-            return _format(fmt, unpack(arg, 1, arg.n))
+            return checked(fmt, arg, arg.n)
         end
 
         local args = arg
@@ -325,7 +343,7 @@ do
                 out[k] = args[idx]
             end
         end
-        return _format(table.concat(pieces, "", 1, npieces), unpack(out, 1, norder))
+        return checked(table.concat(pieces, "", 1, npieces), out, norder)
     end
 
     string.format = reformat

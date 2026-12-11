@@ -78,9 +78,12 @@ impl Plugin for UiMerchantPlugin {
                         .in_set(UiFeed),
                     // Before `feed_char`: the `UNIT_INVENTORY_CHANGED` a repair fires refreshes the
                     // Repair All button from this total (`PaperDollFrame.lua:717-724`).
+                    // Also before `feed_merchant`: its `MERCHANT_SHOW` paints the Repair All
+                    // button from `GetRepairAllCost`, so the total must already be pushed.
                     feed_repair_costs
                         .in_set(UiFeed)
-                        .before(crate::ui_char::feed_char),
+                        .before(crate::ui_char::feed_char)
+                        .before(feed_merchant),
                     drain_merchant.after(UiInput),
                 ),
             );
@@ -474,9 +477,16 @@ pub fn feed_repair_costs(
         .is_none_or(|(t, c)| *t != total || *c != costs)
     {
         gate.audit("feed_repair_costs", "the repair costs");
+        let total_moved = memo.pushed.as_ref().is_none_or(|(t, _)| *t != total);
         script.set_repair_all_cost(total.0, total.1);
         script.set_repair_costs(costs.clone());
         memo.pushed = Some((total, costs));
+        // Stock `MerchantFrame` reads `GetRepairAllCost` only on `MERCHANT_SHOW`/`MERCHANT_UPDATE`;
+        // a total that lands later (item templates, the vendor unit streaming in) would stay 0 on
+        // the Repair All plate without one.
+        if repairer && total_moved {
+            script.fire_event("MERCHANT_UPDATE", vec![]);
+        }
     }
 }
 

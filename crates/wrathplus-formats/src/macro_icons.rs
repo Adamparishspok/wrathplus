@@ -40,6 +40,18 @@ fn icon_stem(path: &str) -> Option<&str> {
     (!stem.is_empty()).then_some(stem)
 }
 
+/// The stock-interface test ground (`LAB_STOCK_UI=1`) lists only OUR icons in the chooser: names with the `_Hm_` marker
+/// (`Ability_Hm_*`) or the `Lab_` prefix. The stock `Interface\Icons` names stay, redirected to our art by the skin pack, but are
+/// never offered, so no stock icon shows up in the macro window.
+fn own_icons_only() -> bool {
+    std::env::var_os("LAB_STOCK_UI").is_some_and(|v| v == "1")
+}
+
+fn is_own_icon(stem: &str) -> bool {
+    let l = stem.to_ascii_lowercase();
+    l.starts_with("lab_") || l.contains("_hm_")
+}
+
 fn has_prefix(stem: &str, prefixes: &[&str]) -> bool {
     prefixes.iter().any(|prefix| {
         stem.len() >= prefix.len()
@@ -58,7 +70,9 @@ fn has_prefix(stem: &str, prefixes: &[&str]) -> bool {
 /// (`0x4f0140`-`0x4f01a4`): the order is alphabetical, and a stock 5875 install yields 517 icons.
 pub fn load_macro_icons(chain: &mut Chain) -> Result<Vec<String>> {
     let mut names: Vec<String> = Vec::new();
-    for entry in chain.list_filtered(|name| macro_icon_stem(name).is_some())? {
+    for entry in chain.list_filtered(|name| {
+        macro_icon_stem(name).is_some_and(|s| !own_icons_only() || is_own_icon(s))
+    })? {
         let path = entry.name.replace('/', "\\");
         // The listing predicate already rejected every other name before probing archive indexes.
         names.push(
@@ -105,6 +119,16 @@ pub fn load_wrath_macro_icons(chain: &mut Chain) -> Result<WrathMacroIcons> {
         let Some(stem) = icon_stem(&path) else {
             continue;
         };
+        if own_icons_only() {
+            if is_own_icon(stem) {
+                if has_prefix(stem, &["Lab_Item_"]) {
+                    icons.item.push(stem.to_string());
+                } else {
+                    icons.spell.push(stem.to_string());
+                }
+            }
+            continue;
+        }
         if has_prefix(stem, &["Ability_", "Spell_"]) {
             icons.spell.push(stem.to_string());
         }
