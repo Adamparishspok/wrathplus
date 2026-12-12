@@ -420,7 +420,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     var fres = clamp(0.06 + 0.85 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
     if (refl_on) {
         // water-pass-1: ceiling 0.80 -> 0.60, so the teal body shows between the reflections (the lake read as grey glass).
-        fres = clamp(0.06 + 0.55 * pow(1.0 - ndv, 3.0), 0.0, 0.34); // 2026-12-11: ceiling 0.40 -> 0.34, reflections were "overly bright" (PS15) // teal see-through at the shore, a mirror far out
+        fres = clamp(0.06 + 0.50 * pow(1.0 - ndv, 3.0), 0.0, 0.27); // 2026-12-12: ceiling 0.34 -> 0.27 (PS16: reflections too bright, metallic) // 2026-12-11: ceiling 0.40 -> 0.34, reflections were "overly bright" (PS15) // teal see-through at the shore, a mirror far out
     }
     var rgb = mix(body, sky, fres);
     // Drop rings catch the sky: a pale lift on each ring.
@@ -507,7 +507,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
         );
         far_glow += wow_light.points[2u * i + 1u].rgb * (col_w * down * broken * fade);
     }
-    rgb += min(far_glow * 0.21, vec3<f32>(0.9)); // FARGLOW (0.30 -> 0.21: reflections overpowered their lights, PS16)
+    rgb += min(far_glow * 0.16, vec3<f32>(0.9)); // FARGLOW (0.30 -> 0.21: reflections overpowered their lights, PS16)
 
     // Opacity: clear shallows, solid depths, more mirror-like at grazing angles.
     var alpha = mix(0.3, 0.92, k);
@@ -515,7 +515,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
 
     // Shore foam: a ragged band in the shallows that breathes in and out.
     let foam = shore_foam(in.uv, t, d);
-    rgb = mix(rgb, vec3<f32>(0.92, 0.97, 0.97) * mix(0.55, 1.0, lit.g), foam);
+    rgb = mix(rgb, vec3<f32>(0.92, 0.97, 0.97) * mix(0.78, 1.0, lit.g), foam);
     alpha = max(alpha, foam * 0.92);
 
     // Soft waterline: fade to nothing as the surface meets the ground.
@@ -645,7 +645,7 @@ fn shore_foam(uv: vec2<f32>, t: f32, d: f32) -> f32 {
     let breathe = 0.5 + 0.5 * sin(t * 1.1 + fn1 * 6.2832);
     // 2026-12-11 (render lane, PS15: "abrupt shorelines"): a wider breathing band (0.28 to 0.58 yd of depth, was 0.16 to 0.33),
     // plus a thinner broken wash line trailing behind it, so the water edge is a soft foamy margin and not a clean cut.
-    let reach = 0.28 + 0.30 * breathe;
+    let reach = 0.42 + 0.46 * breathe; // 2026-12-12 (PS16 dusk: shore foam missing): wider again
     let band = 1.0 - smoothstep(0.0, reach, d);
     let wash_reach = reach * 1.9;
     let wash = (1.0 - smoothstep(reach * 1.25, wash_reach, d)) * smoothstep(reach * 0.9, reach * 1.25, d);

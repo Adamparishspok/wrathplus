@@ -34,10 +34,12 @@ pub(super) fn push_streaks(
             if hf(h, 1) > (dist / 25.0).clamp(0.12, 1.0) {
                 continue;
             }
-            tail = (STREAK_TAIL * 0.7 * (0.6 + 0.8 * hf(h, 2))).min(dist * 0.10);
-            half_w = (0.018 + 0.0009 * dist).min(0.05) * (0.7 + 0.5 * hf(h, 3));
+            // 2026-12-12 (render lane round 2; PS16: "still conspicuous straight white streaks"): shorter (0.45), thinner
+            // (0.6), and slanted with the wind (about 9 degrees +- 5 on screen), not +-6 about vertical.
+            tail = (STREAK_TAIL * 0.45 * (0.6 + 0.8 * hf(h, 2))).min(dist * 0.07);
+            half_w = (0.012 + 0.0006 * dist).min(0.032) * (0.7 + 0.5 * hf(h, 3));
             let axis = (cam - d.pos).normalize_or(Vec3::X);
-            jitter = Quat::from_axis_angle(axis, (hf(h, 4) - 0.5) * 12.0_f32.to_radians());
+            jitter = Quat::from_axis_angle(axis, (9.0 + (hf(h, 4) - 0.5) * 10.0).to_radians());
         }
         let apex = d.pos + tilt * (jitter * (anti_vel * tail));
         // A streak passing within STREAK_NEAR_CULL of the eye fills the screen as a tall bar. Culled,

@@ -191,7 +191,7 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     // Night lane (extra.z): once the sun is well down the sky is a deep blue with a faint glow
     // along the horizon, never the black of a dark Light.dbc stop.
     let dark = (1.0 - smoothstep(-0.16, -0.02, sun.y)) * sky.extra.z;
-    let night_col = mix(vec3<f32>(0.008, 0.014, 0.04), vec3<f32>(0.065, 0.085, 0.16), exp(-h * 7.0)); // 2026-12-11: a brighter horizon glow, so the castle and tree line read as a silhouette against it
+    let night_col = mix(vec3<f32>(0.012, 0.020, 0.052), vec3<f32>(0.090, 0.110, 0.195), exp(-h * 7.0)); // 2026-12-11: a brighter horizon glow, so the castle and tree line read as a silhouette against it
     col = mix(col, max(col, night_col), dark * (1.0 - 0.5 * heavy));
 
     // Rayleigh-ish: the horizon whitens through the thick air, by day.
@@ -221,6 +221,17 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     // Gold-orange toward the sun, a soft blue with a faint rose blush away from it.
     let warm = mix(vec3<f32>(0.62, 0.62, 0.72), vec3<f32>(1.0, 0.64, 0.30), pow(side, 1.6));
     col = mix(col, warm, band * golden * (0.25 + 0.45 * pow(side, 3.0)) * (1.0 - 0.8 * storm));
+
+    // Dusk gradient (render lane round 2; PS16: "uniform brown-orange wash"): a violet-blue climbing overhead, a rose band
+    // between it and the orange horizon, and the cool side of the sky away from the sun, so the sky has a colour ramp.
+    {
+        let violet = vec3<f32>(0.26, 0.30, 0.60);
+        col = mix(col, mix(col, violet, 0.60), golden * smoothstep(0.16, 0.70, h) * (1.0 - 0.8 * storm));
+        let rose = vec3<f32>(0.90, 0.44, 0.52);
+        let rose_band = smoothstep(0.06, 0.20, h) * (1.0 - smoothstep(0.20, 0.50, h));
+        col = mix(col, rose, golden * 0.30 * rose_band * (0.35 + 0.65 * pow(side, 1.5)) * (1.0 - 0.8 * storm));
+        col = mix(col, vec3<f32>(0.46, 0.50, 0.74), golden * 0.30 * (1.0 - side) * exp(-h * 5.0) * (1.0 - 0.8 * storm));
+    }
 
     // Stars and a faint milky band, behind everything else; they fade out with the dawn.
     // The reference star curve shows them only 22:30 to 04:30; the night lane follows the sun.
@@ -271,7 +282,7 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
                 let nrm = vec3<f32>(uv, sqrt(1.0 - r2));
                 // Light from behind (new) round to in front (full), swinging across the disc.
                 let ldir = vec3<f32>(sin(phase_a), 0.0, -cos(phase_a));
-                let lit = smoothstep(-0.06, 0.12, dot(nrm, ldir));
+                let lit = smoothstep(-0.20, 0.34, dot(nrm, ldir)); // 2026-12-12: a soft, curved terminator (PS16: hard straight edge)
                 let maria = 0.70 + 0.30 * (vnoise3(vec3<f32>(uv * 3.2, 1.7)) * 0.65 + vnoise3(vec3<f32>(uv * 9.0, 4.1)) * 0.35);
                 let limb = 0.75 + 0.25 * nrm.z;
                 let surf = vec3<f32>(0.84, 0.84, 0.80) * maria * limb * lit + vec3<f32>(0.10, 0.12, 0.18) * (1.0 - lit);

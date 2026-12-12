@@ -1098,6 +1098,13 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         let night_rim = vec3<f32>(0.10, 0.14, 0.26) * (fres * m2_knobs.x * dim_day);
         lit_rgb += min(sky_rim, RIM_CAP * lit_rgb) + torch_rim + night_rim;
     }
+    // White and pale cloth (NPC robes) lit to 1.0 reads as a flat white cutout (render lane round 2; PS16 village lane: "NPC white robes flat and
+    // too bright"). A hue-preserving shoulder above 0.72 keeps the folds' shading below white, and a slight cool on the shaded half.
+    if (is_entity && !is_emissive && !is_interior) {
+        let me = max(lit_rgb.r, max(lit_rgb.g, lit_rgb.b));
+        let mo = select(me, 0.72 + (me - 0.72) * 0.45, me > 0.72);
+        lit_rgb = lit_rgb * (mo / max(me, 0.0001));
+    }
     // Plate glint (`points[511].z`, WOW_M2_SPEC): Blinn on the shared key, opaque character
     // batches only, masked by the INVERTED texel alpha (1 − a), so an unmasked opaque texture
     // (alpha 1) gets none; capped at 0.35 × the albedo so it reads as painted steel, not chrome.
@@ -1109,6 +1116,13 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         let key_c = wow_light.light_diffuse.rgb * sun_visibility + 0.5 * min(in.point_lit, vec3<f32>(1.0));
         let spec = key_c * (pow(max(dot(n_lit, hv), 0.0), 28.0) * (1.0 - clamp(base_color.a, 0.0, 1.0)) * m2_knobs.z);
         lit_rgb += min(spec, 0.35 * albedo);
+    }
+    // Cast shadows by day take the sky's cool tint and go deeper (as the ground, terrain.wgsl): a character or prop in a tree's
+    // shadow reads as shaded, not just dimmer. Exterior only; the sun's strength gates it.
+    if (!is_interior && !is_emissive && wow_light.point_count.z > 0.5) {
+        let sdv = wow_light.light_diffuse.rgb;
+        let dayk = smoothstep(0.25, 0.55, max(sdv.r, max(sdv.g, sdv.b)));
+        lit_rgb *= mix(vec3<f32>(1.0), vec3<f32>(0.72, 0.80, 0.95), (1.0 - sun_visibility) * dayk);
     }
     // Rain wetness on everything outdoors (render lane 2026-12-11; PS16: "ground does not appear wet", wet rooftops, darker timber):
     // the lab packs wetness into row 20.z as 1 + wet. Albedo darkens and turns a little richer, and faces turned up (roofs, tops of
@@ -1168,7 +1182,12 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
             let hd = length(in.world_position.xyz - view.world_position.xyz);
             let fl = dot(fog_rgb, vec3<f32>(0.30, 0.55, 0.15));
             let warm = mix(fog_rgb, vec3<f32>(fl) * vec3<f32>(0.90, 1.0, 1.10), 0.55);
-            fog_rgb = mix(warm, fog_rgb, smoothstep(300.0, 650.0, hd));
+            // Aerial perspective, as the ground (terrain.wgsl): a warm (dusk) fog leans to a cool blue-violet grey with distance.
+            let warmth = clamp((fog_rgb.r - fog_rgb.b) * 2.2, 0.0, 1.0);
+            let cool = vec3<f32>(fl) * vec3<f32>(0.86, 0.95, 1.22);
+            let far_rgb = mix(fog_rgb, cool, 0.55 * warmth);
+            fog_rgb = mix(warm, far_rgb, smoothstep(300.0, 650.0, hd));
+            fog_rgb = mix(fog_rgb, mix(fog_rgb, cool, 0.5 * warmth), smoothstep(150.0, 300.0, hd) * (1.0 - smoothstep(300.0, 650.0, hd)));
         }
         if (fog_policy == 1u) { fog_rgb = vec3<f32>(0.0); }
         else if (fog_policy == 2u) { fog_rgb = vec3<f32>(1.0); }

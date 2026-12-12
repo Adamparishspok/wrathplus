@@ -40,6 +40,9 @@ pub struct AdtTile {
     pub pbr_array: Handle<Image>,
     /// At least one layer of this tile has PBR maps (never under `WOW_NO_PBR_GROUND=1`).
     pub pbr_on: bool,
+    /// Layer-array index of the lab's cliff rock (`Tileset\\Lab\\LabCliff.blp`), appended to every tile that has PBR maps
+    /// so the terrain shader can lay triplanar rock on steep faces; 0 when absent (the shader then keeps its old steep path).
+    pub cliff_layer: u32,
     /// M2 doodad placements (raw WoW coords).
     pub doodads: Vec<Doodad>,
     /// WMO building placements (raw WoW coords).
@@ -245,6 +248,9 @@ fn matching_wdt_filename(path: &Path) -> std::io::Result<String> {
     Ok(format!("{map}.wdt"))
 }
 
+/// The normalised BLP path of the lab's cliff rock.
+const CLIFF_KEY: &str = "tileset\\lab\\labcliff.blp";
+
 async fn finish_tile(tile: TileMesh, ctx: &mut LoadContext<'_>) -> Result<AdtTile, std::io::Error> {
     // Layer array: a solid-green fallback at index 0, then each unique layer texture, packed
     // once the whole tile is read.
@@ -319,6 +325,17 @@ async fn finish_tile(tile: TileMesh, ctx: &mut LoadContext<'_>) -> Result<AdtTil
         shadow_count = 1;
     }
 
+    // The cliff rock rides every tile (once, at the end), whether or not a chunk paints it: steep faces of any chunk take it.
+    let mut cliff_layer = 0u32;
+    if !layers.is_empty() && crate::ground_pbr::material_for(CLIFF_KEY).is_some() {
+        if let Some(&i) = layer_index.get(CLIFF_KEY) {
+            cliff_layer = i;
+        } else if let Some(layer) = read_layer(ctx, CLIFF_KEY).await {
+            layers.push(layer);
+            layer_pbr.push(crate::ground_pbr::material_for(CLIFF_KEY));
+            cliff_layer = layers.len() as u32;
+        }
+    }
     let layer_count = layers.len() as u32 + 1;
     let packed = pack_layers([107, 133, 82, 0], layers);
     // Per tile, so a log shows which tiles fell back to the decoded format.
@@ -343,6 +360,7 @@ async fn finish_tile(tile: TileMesh, ctx: &mut LoadContext<'_>) -> Result<AdtTil
         shadow_array: ctx.add_labeled_asset("shadow_array".to_string(), shadow_array),
         pbr_array: ctx.add_labeled_asset("pbr_array".to_string(), pbr_array),
         pbr_on,
+        cliff_layer,
         doodads: tile.doodads,
         wmos: tile.wmos,
         chunks: tile.chunks,

@@ -779,7 +779,7 @@ fn stream_terrain(
                 params: Vec4::new(
                     wrathplus_formats::TERRAIN_LAYER_TILES,
                     if adt.pbr_on { 1.0 } else { 0.0 },
-                    0.0,
+                    adt.cliff_layer as f32,
                     0.0,
                 ),
                 tune: Vec4::from(wrathplus_assets::ground_pbr::tune().0),

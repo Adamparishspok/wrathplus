@@ -319,7 +319,26 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         cos_start = cos(radians(t.tune2.y));
         cos_full = min(cos(radians(t.tune2.z)), cos_start - 0.01);
     }
-    let steep = select(0.0, 1.0 - smoothstep(cos_full, cos_start, abs(wn.y)), wow_light.point_count.z > 0.5);
+    var steep = select(0.0, 1.0 - smoothstep(cos_full, cos_start, abs(wn.y)), wow_light.point_count.z > 0.5);
+    // Slope blend with real rock (render lane round 2, ChatGPT PS16 terrain 4.3): `params.z` is the cliff rock's layer
+    // (appended to every tile by the loader; 0 = none, the old steep path below). Grass stays on the flats; a transition band
+    // (about 18 to 33 degrees) goes to warm scree and dirt, broken by noise so it never draws a contour line; past about 33
+    // degrees it is the cliff tile projected triplanar in world space (the grain never stretches down a face), with its normal
+    // map lit and a slow macro bank so a smooth slope reads as a rock face.
+    let cliff_i = i32(round(t.params.z));
+    let wp_r = in.world_position.xyz;
+    var rock_w = 0.0;
+    var scree_w = 0.0;
+    var rock_n = wn;
+    var rock_ao = 1.0;
+    if (cliff_i > 0 && wow_light.point_count.z > 0.5) {
+        let nj = (tp_noise(wp_r.xz / 9.0 + vec2<f32>(wp_r.y * 0.11, 3.0)) - 0.5) * 0.17
+               + (tp_noise(wp_r.xz / 2.3 + vec2<f32>(5.0, wp_r.y * 0.3)) - 0.5) * 0.06;
+        let ny = abs(wn.y) + nj;
+        rock_w = 1.0 - smoothstep(0.30, 0.54, ny);
+        scree_w = smoothstep(0.84, 0.52, ny) * (1.0 - rock_w) * 0.5;
+        steep = max(steep, rock_w);
+    }
     // `[terrain] steep_planar_cut`: the colour leaves the top-down sample (stretched down the slope, so a blurry
     // low mip) earlier in the band than the lighting terms do. 0 keeps the stock even cross-fade.
     let steep_col = clamp(steep / (1.0 - 0.9 * clamp(t.tune2.w, 0.0, 1.0)), 0.0, 1.0);
@@ -410,6 +429,38 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         pbr_relief = max(dot(pbr_pn, l_to), 0.0) - max(dot(wn, l_to), 0.0);
     }
 
+    // The cliff rock, triplanar (cliff_i > 0: a uniform branch, so the implicit-derivative samples stay valid).
+    var rock_col = vec3<f32>(0.0);
+    if (cliff_i > 0) {
+        let rs = 1.0 / 7.0; // world units per repeat 7 (the material's tile_yd is 8; a touch tighter so the grain is chunky)
+        var w3 = pow(abs(wn), vec3<f32>(5.0));
+        w3 = w3 / max(w3.x + w3.y + w3.z, 1e-4);
+        let uvx = vec2<f32>(wp.z, -wp.y) * rs;
+        let uvy = wp.xz * rs;
+        let uvz = vec2<f32>(wp.x, -wp.y) * rs;
+        let cx_ = textureSampleBias(layer_array, splat_samp, uvx, cliff_i, view.mip_bias).rgb;
+        let cy_ = textureSampleBias(layer_array, splat_samp, uvy, cliff_i, view.mip_bias).rgb;
+        let cz_ = textureSampleBias(layer_array, splat_samp, uvz, cliff_i, view.mip_bias).rgb;
+        rock_col = cx_ * w3.x + cy_ * w3.y + cz_ * w3.z;
+        if (rock_w > 0.01 || scree_w > 0.01) {
+            // Normal detail and occlusion from the tile's maps (slices 2i, 2i+1), side planes only.
+            let nx_ = textureSampleBias(pbr_array, splat_samp, uvx, cliff_i * 2, view.mip_bias);
+            let nz_ = textureSampleBias(pbr_array, splat_samp, uvz, cliff_i * 2, view.mip_bias);
+            let ny_ = textureSampleBias(pbr_array, splat_samp, uvy, cliff_i * 2, view.mip_bias);
+            let ox_ = textureSampleBias(pbr_array, splat_samp, uvx, cliff_i * 2 + 1, view.mip_bias).r;
+            let oz_ = textureSampleBias(pbr_array, splat_samp, uvz, cliff_i * 2 + 1, view.mip_bias).r;
+            let dx = nx_.rg * 2.0 - 1.0;
+            let dz = nz_.rg * 2.0 - 1.0;
+            let dy = ny_.rg * 2.0 - 1.0;
+            let pert = vec3<f32>(0.0, dx.y, dx.x) * w3.x + vec3<f32>(dy.x, 0.0, -dy.y) * w3.y + vec3<f32>(dz.x, dz.y, 0.0) * w3.z;
+            rock_n = normalize(wn + pert * 1.5);
+            rock_ao = mix(1.0, (ox_ * w3.x + oz_ * w3.z + w3.y), 0.85);
+        }
+        // Slow bank of light and dark across the face, plus faint horizontal strata, so one tile never reads as one repeat.
+        let bank = 0.78 + 0.44 * tp_noise(vec2<f32>(wp.x + wp.z, wp.y * 1.6) / 31.0)
+                 + 0.12 * (tp_noise(vec2<f32>(wp.x * 0.6 + wp.z * 0.8, wp.y * 4.0) / 3.1) - 0.5);
+        rock_col = rock_col * bank * vec3<f32>(0.90, 0.86, 0.80);
+    }
     let ux = vec2<f32>(wp.z, -wp.y) * tpy;
     let uz = vec2<f32>(wp.x, -wp.y) * tpy;
     var cx = textureSampleBias(layer_array, splat_samp, ux, li.x, view.mip_bias).rgb;
@@ -423,7 +474,19 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     let side_w = abs(wn.x) / max(abs(wn.x) + abs(wn.z), 1e-4);
     // Slow light/dark banks across the face break the remaining repeat.
     let macro_v = 0.80 + 0.40 * tp_noise(vec2<f32>(wp.x + wp.z, wp.y * 1.7) / 38.0);
-    color = mix(color, mix(cz, cx, side_w) * macro_v, steep_col);
+    if (cliff_i > 0 && wow_light.point_count.z > 0.5) {
+        // Scree: the ground's own colour turned to warm gravel, with flecks of the rock, patchy.
+        let patch_n = smoothstep(0.32, 0.68, tp_noise(wp.xz / 1.7 + vec2<f32>(wp.y, 0.0)));
+        let gl = dot(color, vec3<f32>(0.299, 0.587, 0.114));
+        let gravel = mix(color * vec3<f32>(1.12, 0.98, 0.80) * 0.92, rock_col * vec3<f32>(1.10, 1.00, 0.85), 0.30);
+        color = mix(color, gravel, clamp(scree_w * (0.35 + 0.65 * patch_n), 0.0, 0.9));
+        // The rock keeps a third of the ground's hue (lichen and moss on the hillside), so a steep green hill is not a grey sheet.
+        let gcol = color / max(gl, 0.05);
+        let rock_t = mix(rock_col, rock_col * clamp(gcol, vec3<f32>(0.5), vec3<f32>(1.6)), 0.4);
+        color = mix(color, rock_t, rock_w);
+    } else {
+        color = mix(color, mix(cz, cx, side_w) * macro_v, steep_col);
+    }
     // Far macro variation (painted lane, 2026-12-06): past 70 yd the tiled ground reads as one flat sheet, so two slow
     // noise octaves (about 150 and 45 yd) lay light and dark banks and a slight warm/cool drift over it, fading in
     // with distance so the near ground keeps its painted detail untouched.
@@ -470,6 +533,13 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     // Ground PBR relief: the detail normal's sun N.L change scales the whole lit term, so it still shows
     // where the per-vertex sum is already clamped at white (bright daylight). Both factors are 1 elsewhere.
     primary *= pbr_ao * clamp(1.0 + t.tune.x * pbr_relief * sun_visibility, 0.35, 1.5);
+    // Rock face relief: the detail normal's change of N.L against the mesh normal, its sky-fill change, and the tile's occlusion.
+    if (rock_w > 0.01 || scree_w > 0.01) {
+        let l_r = -normalize(wow_light.light_sun.xyz);
+        let rk = clamp(rock_w + scree_w * 0.5, 0.0, 1.0);
+        let relief = max(dot(rock_n, l_r), 0.0) - max(dot(wn, l_r), 0.0);
+        primary *= clamp(1.0 + 1.2 * rk * (relief * sun_visibility + 0.3 * (rock_n.y - wn.y)), 0.45, 1.6) * mix(1.0, rock_ao, rk);
+    }
     // Steep faces, painted lane (2026-12-07, proof far-hill-1): a near-vertical face gets almost no sun at noon and only
     // the flat ambient, so with fog off the hillsides drew near black (slope-noon-nofog.png) and with fog on the fog
     // colour filled them into one blue-grey sheet. Sky fill: a steep face is lit at least by the ambient lifted and a
@@ -477,6 +547,15 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     if (wow_light.point_count.z > 0.5) {
         let sky_fill = wow_light.light_ambient.rgb * 1.3 + wow_light.light_diffuse.rgb * 0.25;
         primary = max(primary, sky_fill * steep);
+    }
+
+    // Cast shadows by day: the real-time sun shadow (trees, buildings, props) goes deeper and takes the sky's cool tint,
+    // so a canopy reads as a shadow on the forest floor and not a faint darker patch (render lane round 2; PS16 lighting 5.5:
+    // "no canopy shadow, too much uniform ambient"). Gated by the sun's strength, so night and overcast keep their light.
+    if (wow_light.point_count.z > 0.5) {
+        let sdv = wow_light.light_diffuse.rgb;
+        let dayk = smoothstep(0.25, 0.55, max(sdv.r, max(sdv.g, sdv.b)));
+        primary *= mix(vec3<f32>(1.0), vec3<f32>(0.70, 0.78, 0.94), (1.0 - sun_visibility) * dayk);
     }
 
     // MCSH baked shadow. With `pixelShaders` and `specular` on, terrain is one pass through
@@ -590,7 +669,14 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
             // 300 yd at dusk, so the village, hills and castle read one layer. Cool blue-grey now (ChatGPT PS16: foreground cool, mid-distance blue-grey, far horizon warm), and the far end of this ramp
             // (300 to 650 yd) is the fog colour, which the lab pulls to the sky's own horizon colour: layers separate by tint.
             let warm = mix(haze_col, vec3<f32>(fl) * vec3<f32>(0.90, 1.0, 1.10), 0.55);
-            haze_col = mix(warm, haze_col, smoothstep(300.0, 650.0, hd));
+            // Aerial perspective (render lane round 2; PS16: "distant ridges flat and exposed, not blue"): at dusk the fog colour
+            // is orange, and every far layer took it. Far layers lean to a luminance-matched blue-violet grey by how warm the fog
+            // is (a blue fog is untouched), more with distance, so ridges recede in cool layers against the warm sky.
+            let warmth = clamp((haze_col.r - haze_col.b) * 2.2, 0.0, 1.0);
+            let cool = vec3<f32>(fl) * vec3<f32>(0.86, 0.95, 1.22);
+            let far_col = mix(haze_col, cool, 0.55 * warmth);
+            haze_col = mix(warm, far_col, smoothstep(300.0, 650.0, hd));
+            haze_col = mix(haze_col, mix(haze_col, cool, 0.5 * warmth), smoothstep(150.0, 300.0, hd) * (1.0 - smoothstep(300.0, 650.0, hd)));
         }
         tuned = mix(haze_col, tuned, factor);
         // Far banks over the haze (painted maps, 2026-12-06, proof combined-build-5): past about 150 yd the haze takes most

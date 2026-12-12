@@ -118,10 +118,10 @@ pub(super) fn fx_assets(
         || img.texture_descriptor.format == TextureFormat::Rgba8Unorm
     {
         if let Some(d) = img.data.as_mut() {
-            // Contrast to 0.45 of the original around neutral grey: dimmer streak, same neutral.
+            // Contrast to 0.30 of the original around neutral grey (was 0.45): lower alpha, same neutral.
             for px in d.chunks_exact_mut(4) {
                 for c in &mut px[..3] {
-                    *c = (128.0 + (*c as f32 - 128.0) * 0.45) as u8;
+                    *c = (128.0 + (*c as f32 - 128.0) * 0.30) as u8;
                 }
             }
         }

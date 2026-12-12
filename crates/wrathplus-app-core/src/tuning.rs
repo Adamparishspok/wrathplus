@@ -45,7 +45,7 @@ pub struct FlameTuning {
 
 impl Default for FlameTuning {
     fn default() -> Self {
-        Self { intensity: 1.0, range: 1.0, flicker: 1.0, tint: [1.0; 3], flicker_speed: 1.0 }
+        Self { intensity: 1.0, range: 1.3, flicker: 1.0, tint: [1.0; 3], flicker_speed: 1.0 } // 2026-12-12: reach 1.3x so lantern light spreads on ground and walls (PS16 night)
     }
 }
 
@@ -241,7 +241,7 @@ impl Default for ModelLightTuning {
             lit: true,
             sun_gain: 1.0,
             ambient_gain: 1.0,
-            day_fill: 0.6,
+            day_fill: 0.45, // 2026-12-12: was 0.6 (PS16: too much uniform ambient by day)
             hemi: 0.6,
             // Set 10 blind A/B: hub 6/6, crypt 5/6.
             rim: 0.8,

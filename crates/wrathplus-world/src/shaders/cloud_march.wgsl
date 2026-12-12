@@ -143,7 +143,7 @@ fn cloud_dens(q: vec2<f32>, hn: f32, thr: f32, lod: f32, fine: bool) -> f32 {
         // Billows (cauliflower), then wisps; erosion grows with height and toward the thin edge.
         let w = vol_sample(q * MASS_FREQ * 2.9, hn * 1.0, lod + 0.9).a;
         let det = ms.z * 0.58 + w * 0.42;
-        let e = clamp(((0.26 + 0.50 * hn) * (1.0 - 0.35 * ms.y) + 0.12 * (1.0 - ms.y)) * params.tune.z, 0.0, 0.92);
+        let e = clamp(((0.22 + 0.66 * hn) * (1.0 - 0.35 * ms.y) + 0.12 * (1.0 - ms.y)) * params.tune.z, 0.0, 0.92); // 2026-12-12: more erosion toward the top, so tops are lumpy not domed
         d = clamp((d - (1.0 - det) * e) / (1.0 - e), 0.0, 1.0);
     }
     return d;
@@ -200,8 +200,10 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             // thin parts, an ambient sky term that grows with height (flatter, darker bases).
             let silver = fwd * (1.0 - smoothstep(0.0, 0.5, d)) * 0.6;
             let powder = 1.0 - 0.55 * exp(-d * 6.0);
-            let sun = t_sun * (0.86 + silver) * mix(1.0, powder, 0.6);
-            let amb = 0.04 + 0.28 * hn + 0.22 * (1.0 - smoothstep(0.02, 0.32, dir.y));
+            // Lit edges: a thin cloud edge (low density) turned to the sun takes a bright rim, so lumps have a lit side and a shaded base.
+            let rim = (1.0 - smoothstep(0.0, 0.4, d)) * (0.15 + 0.5 * cos_t) * 0.5;
+            let sun = t_sun * (0.86 + silver + rim) * mix(1.0, powder, 0.6);
+            let amb = 0.03 + 0.28 * hn + 0.20 * (1.0 - smoothstep(0.02, 0.32, dir.y));
             let rad = min(sun * 0.82 + amb, 1.2);
             light += (1.0 - acc) * a_i * rad;
             acc += (1.0 - acc) * a_i;

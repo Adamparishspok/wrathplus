@@ -962,6 +962,13 @@ pub(crate) fn make_unlit(
         && roots.get(ready.entity).ok().and_then(|r| r.0.path()).map(|p| p.to_string()).is_some_and(|p| {
             p.contains("gen/gear/") && !["shell", "helmet", "breastplate", "legs", "boots", "gloves", "cloak", "lantern", "skin", "newart_"].iter().any(|k| p.contains(k))
         });
+    // Armour plates (chest, legs, boots, gloves, helmet, breastplate shells) take a broad soft sheen, a rougher cousin of the weapons' (render lane
+    // round 2; PS16: "armour loses material definition"): metal catches the sun where cloth stays matte. `LAB_PLATE_SPEC=0` restores the matte look.
+    let is_plate = std::env::var("LAB_PLATE_SPEC").as_deref() != Ok("0")
+        && !is_weapon
+        && roots.get(ready.entity).ok().and_then(|r| r.0.path()).map(|p| p.to_string()).is_some_and(|p| {
+            p.contains("gen/gear/") && ["chest_shell", "legs_shell", "boots_shell", "gloves_shell", "helmet", "breastplate"].iter().any(|k| p.contains(k))
+        });
     let mut n = 0;
     // Images of this prop whose cap is still running on the compute pool (texcap): the prop is hidden until they are back.
     let mut cap_wait: Vec<AssetId<Image>> = Vec::new();
@@ -976,6 +983,9 @@ pub(crate) fn make_unlit(
                 if is_weapon {
                     m.perceptual_roughness = 0.38;
                     m.reflectance = 0.65;
+                } else if is_plate {
+                    m.perceptual_roughness = 0.60;
+                    m.reflectance = 0.40;
                 }
                 lit_set.0.insert(h.0.id());
                 let mname = mat_names.get(e).ok().map(|n| n.0.as_str());
@@ -1262,10 +1272,29 @@ fn sync_model_light(
     inside: Res<CustomIndoors>,
     map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
     sky: Option<Res<wrathplus_world::sky::PaintedSky>>,
+    mut dry: Local<std::collections::HashMap<AssetId<StandardMaterial>, (f32, f32)>>,
+    mut last_wet: Local<f32>,
 ) {
     let t = crate::tuning::WorldTuning::get(&tuning).model_light;
+    let wet_k = if inside.0 { 0.0 } else { sky.as_ref().map_or(0.0, |s| s.wet.clamp(0.0, 1.0)) };
+    // Wet roofs and cobbles go glossy (render lane round 2; PS16: "no wet response on roofs and cobbles"): in rain the matte
+    // props (roughness 1) drop toward 0.5 and take a little reflectance, so the sun and sky catch on up-facing faces; dry values
+    // are kept and restored when it stops. Skipped while the wetness has not moved.
+    if (wet_k - *last_wet).abs() > 0.02 || (wet_k == 0.0 && *last_wet != 0.0) {
+        *last_wet = wet_k;
+        for id in &set.0 {
+            if let Some(m) = materials.get_mut(*id) {
+                let (r0, f0) = *dry.entry(*id).or_insert((m.perceptual_roughness, m.reflectance));
+                // Only the fully matte painted surfaces take the wet gloss; weapons, glass and metals keep their own values.
+                if r0 >= 0.95 {
+                    m.perceptual_roughness = r0 - 0.45 * wet_k;
+                    m.reflectance = f0 + 0.32 * wet_k;
+                }
+            }
+        }
+    }
     // Wet props read darker: rain takes up to 10% off the sun and ambient (outdoors only).
-    let wet = if inside.0 { 1.0 } else { 1.0 - 0.1 * sky.map_or(0.0, |s| s.wet.clamp(0.0, 1.0)) };
+    let wet = if inside.0 { 1.0 } else { 1.0 - 0.1 * wet_k };
     // Our dungeon interiors (crypt 901, spire 902) take their own Light row's ambient (dark, cool), not the village's warm fixed one.
     let warm_indoors = inside.0 && !map.is_some_and(|m| matches!(m.0, 901 | 902));
     if *last != Some(t.lit) {

@@ -95,7 +95,12 @@ fn combine_out(outg: vec3<f32>, alpha: f32, frag_coord: vec2<f32>) -> vec4<f32> 
 fn combine_body(uv: vec2<f32>, frag_coord: vec2<f32>) -> vec4<f32> {
     let scene = textureSample(in_tex, in_samp, uv);
     // Clamped like the downsample taps: the screen term must saturate before the glow add.
-    let sg = clamp(scene.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    // Over-range colour keeps its hue (render lane round 2; PS16 dungeon: "blue brazier light clips to near-white on the wall"): a
+    // channel-wise clamp turns (0.5, 0.9, 2.6) into white; scaled by its largest channel it stays blue. Mostly (70%), so a truly
+    // white light still goes white, and every value at or under 1.0 is untouched.
+    let m0 = max(scene.r, max(scene.g, scene.b));
+    let kept = scene.rgb / max(m0, 1.0);
+    let sg = clamp(mix(scene.rgb, kept, 0.7 * step(1.0, m0)), vec3<f32>(0.0), vec3<f32>(1.0));
     let bg = max(textureSample(blur_tex, in_samp, uv).rgb, vec3<f32>(0.0));
     // Scene alpha passes through; only the transparent-clear create booth reads it.
     if ffx.lane.y > 0.0 {
