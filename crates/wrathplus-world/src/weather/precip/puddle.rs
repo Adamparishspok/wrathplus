@@ -1,4 +1,4 @@
-//! LAB_RAIN_FX=1: discrete ground puddles (dark water, fresnel sky sheen, crisp edge, ripple rings)
+//! Default on since 2026-12-11 (LAB_RAIN_FX=0 restores the stock streaks): discrete ground puddles (dark water, fresnel sky sheen, crisp edge, ripple rings)
 //! near the camera, plus a contrast-softened streak texture. Everything here is inert when the
 //! knob is off: the resources are never created and the systems never run.
 
@@ -15,7 +15,7 @@ use super::{PrecipAssets, Precip};
 
 pub(super) fn knob() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LAB_RAIN_FX").is_ok_and(|v| v == "1"))
+    *ON.get_or_init(|| !std::env::var("LAB_RAIN_FX").is_ok_and(|v| v == "0"))
 }
 
 /// Stable 0..1 hash of (seed, salt).

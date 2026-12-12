@@ -109,7 +109,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
 #ifdef VERTEX_UVS_B
     let ao = mix(0.5, 1.0, smoothstep(0.0, 0.45, in.uv_b.y));
-    pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb * ao, pbr_input.material.base_color.a);
+    // Per-clump variation (the packed tuft root is the clump's identity): grass and flowers lose about a third of their
+    // saturation (the lime read as neon beside everything else), and each clump leans a little warmer or cooler and
+    // lighter or darker, so a field is not one repeated green.
+    let id = fract(sin(in.uv_b.x * 12.9898) * 43758.5453);
+    let id2 = fract(sin(in.uv_b.x * 78.233 + 1.7) * 24634.6345);
+    var rgb = pbr_input.material.base_color.rgb;
+    let lum = dot(rgb, vec3<f32>(0.299, 0.587, 0.114));
+    rgb = mix(vec3<f32>(lum), rgb, 0.68);
+    rgb = rgb * vec3<f32>(1.0 + 0.10 * (id - 0.5), 1.0, 1.0 - 0.16 * (id - 0.5)) * (0.86 + 0.24 * id2);
+    pbr_input.material.base_color = vec4<f32>(rgb * ao, pbr_input.material.base_color.a);
 #endif
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
