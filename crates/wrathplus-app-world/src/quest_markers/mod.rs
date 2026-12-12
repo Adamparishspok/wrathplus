@@ -483,6 +483,9 @@ fn pose_markers(
     }
 }
 
+/// Marker size relative to the stock model (1.0 = stock): about the height of an NPC head.
+const MARKER_SIZE: f32 = 0.55;
+
 /// Bakes each new seat's `1/L` once, as `0x607570` does at attach, skipped at exactly 1.0 (the
 /// reference's identity guard).
 ///
@@ -506,10 +509,8 @@ fn bake_seat_scale(
         if l <= 0.0 {
             continue; // not propagated yet: retry next frame
         }
-        #[allow(clippy::float_cmp)] // the reference's exact identity guard (fcomp 1.0)
-        if l != 1.0 {
-            tf.scale = Vec3::splat(1.0 / l);
-        }
+        // Lab: the stock marker is far larger than a head; keep it head-sized at a constant world size.
+        tf.scale = Vec3::splat(MARKER_SIZE / l);
         seat.scaled = true;
     }
 }
@@ -604,7 +605,7 @@ mod tests {
         assert!(!seat_is_stale(&unbuilt, true, Some(29)));
     }
 
-    /// `0x607570`: `1/L` baked once, never re-baked on a later rescale, and skipped at 1.0.
+    /// `0x607570`: `size/L` baked once, never re-baked on a later rescale.
     #[test]
     fn seat_counter_scale_bakes_once_from_the_attach_basis() {
         let mut app = App::new();
@@ -627,7 +628,7 @@ mod tests {
             .id();
         app.update();
         let scale = |app: &App, e: Entity| app.world().entity(e).get::<Transform>().unwrap().scale;
-        assert_eq!(scale(&app, seat), Vec3::splat(0.5), "1/L off the basis");
+        assert_eq!(scale(&app, seat), Vec3::splat(MARKER_SIZE / 2.0), "size/L off the basis");
 
         // A later joint rescale: the latch holds.
         *app.world_mut()
@@ -635,7 +636,7 @@ mod tests {
             .get_mut::<GlobalTransform>()
             .unwrap() = GlobalTransform::from(Transform::from_scale(Vec3::splat(4.0)));
         app.update();
-        assert_eq!(scale(&app, seat), Vec3::splat(0.5), "one-time latch");
+        assert_eq!(scale(&app, seat), Vec3::splat(MARKER_SIZE / 2.0), "one-time latch");
 
         // An identity basis skips the write (`fcomp 1.0`) but still latches.
         let plain_joint = app
@@ -646,13 +647,13 @@ mod tests {
             .world_mut()
             .spawn((
                 MarkerSeat { scaled: false },
-                Transform::from_scale(Vec3::splat(3.0)), // a sentinel the no-op must not touch
+                Transform::from_scale(Vec3::splat(3.0)),
                 GlobalTransform::default(),
                 ChildOf(plain_joint),
             ))
             .id();
         app.update();
-        assert_eq!(scale(&app, plain_seat), Vec3::splat(3.0), "identity skips");
+        assert_eq!(scale(&app, plain_seat), Vec3::splat(MARKER_SIZE), "size at identity basis");
         assert!(
             app.world()
                 .entity(plain_seat)

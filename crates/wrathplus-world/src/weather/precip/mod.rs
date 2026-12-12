@@ -449,12 +449,16 @@ fn push_precip(
         start,
         spec(streak_tex, EffectBlend::Mod2x, EffectFog::Rain),
     );
-    let start = quads.begin();
-    push_patters(&mut quads.verts, &precip.rain.patters, cam_right, cam_up, fx_on);
-    quads.commit_tris(
-        start,
-        spec(&assets.splash, EffectBlend::Mod2x, EffectFog::Rain),
-    );
+    // The stock splash atlas draws as small translucent triangles on grass: with the rain FX on the
+    // puddle ripple rings stand in for the ground patter.
+    if !fx_on {
+        let start = quads.begin();
+        push_patters(&mut quads.verts, &precip.rain.patters, cam_right, cam_up, fx_on);
+        quads.commit_tris(
+            start,
+            spec(&assets.splash, EffectBlend::Mod2x, EffectFog::Rain),
+        );
+    }
     if let Some(fx) = &fx {
         let (mut pud, mut rip) = (Vec::new(), Vec::new());
         puddle::push_puddles(

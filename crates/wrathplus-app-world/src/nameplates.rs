@@ -331,7 +331,8 @@ fn build_name_mesh(atlas: &mut UiFontAtlas, lines: &[String]) -> Mesh {
             FontSpec {
                 path: None, // UNIT_NAME_FONT = Friz Quadrata, the default face
                 height: Some(BAKE_PX),
-                outline: Outline::None,
+                // Deviation: a thick black ring so a name reads over foliage and bright ground.
+                outline: Outline::Thick,
                 alpha_gradient: None,
             },
             // A world billboard: the glyphs are re-seated in pitch units below, off the UI grid.
