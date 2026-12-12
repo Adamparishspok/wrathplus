@@ -67,7 +67,7 @@ pub struct VPlateMode {
 impl Default for VPlateMode {
     fn default() -> Self {
         Self {
-            enemies: false,
+            enemies: true, // round 4: on in a normal launch (the stock binary registers false)
             enemy_pets: true,
             enemy_guardians: true,
             enemy_totems: true,

@@ -32,9 +32,9 @@ struct FogMarchParams {
     // Ground mist, a thin white layer lying at the base height: x density per yard at the base,
     // y falloff per yard above it, z noise cells per yard, w how broken it is (0 a sheet, 1 patches)
     mist: vec4<f32>,
-    // rgb colour of the mist and spray body, a unused
+    // rgb colour of the mist and spray body, a screen-space ambient occlusion strength (0 off; round 4)
     mist_color: vec4<f32>,
-    // x number of spray volumes, y their density per yard at the centre, z the march target's divisor (2 or 4)
+    // x number of spray volumes, y their density per yard at the centre, z the march target's divisor (2 or 4), w rain 0..1 (round 4)
     spray_info: vec4<f32>,
     // Spray volumes (waterfall feet): xyz centre, w radius (yd); half again as tall as wide
     spray: array<vec4<f32>, 4>,
@@ -361,6 +361,113 @@ fn march(pixel: vec2<f32>, depth: f32) -> Marched {
     return acc;
 }
 
+
+#ifdef COMPOSITE
+// Screen-space ambient occlusion from the scene depth (round 4, contact grounding): the Classic lighting path has no ambient
+// term of its own to occlude, so the occlusion is multiplied over the finished frame in the composite. Twelve taps on a spiral
+// of about 1.4 yd world radius, a normal from the depth gradient, each tap counted by how far it rises above the surface
+// plane and faded by its distance (so a far wall does not darken a near floor); per-pixel rotation, no blur.
+fn ao_at(pixel: vec2<i32>, depth: f32) -> f32 {
+    if depth <= 0.0 || params.mist_color.a <= 0.0 {
+        return 0.0;
+    }
+    let size = vec2<f32>(textureDimensions(scene_depth));
+    let centre = vec2<f32>(pixel) + vec2<f32>(0.5);
+    let p = world_at(centre, depth);
+    let dist = length(p - view.world_position);
+    let fade = 1.0 - smoothstep(60.0, 140.0, dist);
+    if fade <= 0.0 {
+        return 0.0;
+    }
+    // Normal from the closer horizontal and vertical neighbour (no smear over a silhouette).
+    let dx0 = load_depth(pixel + vec2<i32>(-1, 0));
+    let dx1 = load_depth(pixel + vec2<i32>(1, 0));
+    let dy0 = load_depth(pixel + vec2<i32>(0, -1));
+    let dy1 = load_depth(pixel + vec2<i32>(0, 1));
+    let px = select(world_at(centre + vec2<f32>(1.0, 0.0), dx1), world_at(centre - vec2<f32>(1.0, 0.0), dx0), abs(dx0 - depth) < abs(dx1 - depth));
+    let py = select(world_at(centre + vec2<f32>(0.0, 1.0), dy1), world_at(centre - vec2<f32>(0.0, 1.0), dy0), abs(dy0 - depth) < abs(dy1 - depth));
+    let sx = select(1.0, -1.0, abs(dx0 - depth) < abs(dx1 - depth));
+    let sy = select(1.0, -1.0, abs(dy0 - depth) < abs(dy1 - depth));
+    var n = normalize(cross((px - p) * sx, (py - p) * sy));
+    // Face the eye (the cross's sign depends on the winding and the screen's y flip).
+    if dot(n, view.world_position - p) < 0.0 {
+        n = -n;
+    }
+    let radius = 1.4;
+    // World radius to pixels: clip_from_view[1][1] is the focal length over the half height.
+    let px_per_yd = view.clip_from_view[1][1] * size.y * 0.5 / max(dist, 0.5);
+    let r_px = clamp(radius * px_per_yd, 3.0, 56.0);
+    let rot = interleaved_noise(centre) * 6.2831853;
+    var occ = 0.0;
+    const TAPS: i32 = 12;
+    for (var i = 0; i < TAPS; i++) {
+        let f = (f32(i) + 0.5) / f32(TAPS);
+        let ang = rot + f * 6.2831853 * 2.4;
+        let rad = r_px * (0.15 + 0.85 * f);
+        let tap = centre + vec2<f32>(cos(ang), sin(ang)) * rad;
+        let td = load_depth(vec2<i32>(floor(tap)));
+        if td <= 0.0 {
+            continue;
+        }
+        let v = world_at(tap, td) - p;
+        let l = length(v);
+        let rise = dot(n, v) / max(l, 1e-4) - 0.24; // sin of the angle above the surface, less a bias (fine foliage stays clear)
+        let range = 1.0 - smoothstep(radius * 0.6, radius * 1.8, l);
+        occ += max(rise, 0.0) * range;
+    }
+    return clamp(occ / f32(TAPS) * 2.4, 0.0, 1.0) * fade * params.mist_color.a;
+}
+#endif
+
+
+#ifdef COMPOSITE
+// Rain sheets (round 4: "rain should read as weather, not a darkened day"): three layers of slanted streaks in screen space,
+// at 12, 38 and 110 yd. A layer shows only where the scene is behind its plane, so the near drops pass over the far hills
+// and not over the wall in front of the camera; the farther the layer, the finer and paler its streaks, which add up to a
+// grey curtain over the distance. `time` comes from the fog's wind drift (0.0129 per second).
+fn rain_hash(p: vec2<i32>) -> f32 {
+    var h = u32(p.x) * 374761393u + u32(p.y) * 668265263u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return f32(h) * (1.0 / 4294967295.0);
+}
+
+fn rain_sheets(pixel: vec2<i32>, dist: f32) -> f32 {
+    let rain = params.spray_info.w;
+    if rain <= 0.0 {
+        return 0.0;
+    }
+    let size = vec2<f32>(textureDimensions(scene_depth));
+    let focal = view.clip_from_view[1][1] * size.y * 0.5;
+    let t = params.drift.x * 77.7;
+    var sum = 0.0;
+    for (var i = 0; i < 3; i++) {
+        let fi = f32(i);
+        let layer = select(select(12.0, 38.0, i == 1), 110.0, i == 2);
+        let dens = select(select(0.055, 0.12, i == 1), 0.26, i == 2);
+        let gain = select(select(0.60, 0.32, i == 1), 0.20, i == 2);
+        let vis = smoothstep(layer * 0.75, layer * 1.25, dist);
+        if vis <= 0.0 {
+            continue;
+        }
+        let per_yd = focal / layer;
+        let width = max(per_yd * 0.032, 1.0);          // streak width in pixels
+        let length_px = max(per_yd * 1.5, 10.0);       // streak period down the screen
+        let x = f32(pixel.x) + f32(pixel.y) * 0.16;    // wind slant
+        let col = floor(x / (width * 2.0));
+        let h1 = rain_hash(vec2<i32>(i32(col), i + 31));
+        let h2 = rain_hash(vec2<i32>(i32(col) + 977, i + 17));
+        let inside = 1.0 - smoothstep(0.18, 0.32, abs(fract(x / (width * 2.0)) - 0.5));
+        let speed = 9.0 * per_yd / length_px;
+        let fall = fract(f32(pixel.y) / length_px - t * speed + h2);
+        let streak = smoothstep(0.0, 0.08, fall) * (1.0 - smoothstep(0.08, 0.7, fall));
+        let present = step(h1, dens * (0.4 + 0.6 * rain));
+        sum += present * inside * streak * gain * vis * (0.45 + 0.9 * h2);
+    }
+    return sum * rain;
+}
+#endif
+
 #ifdef MARCH
 @fragment
 fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
@@ -409,7 +516,14 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             weight += w;
         }
     }
-    let fog = sum / weight;
+    var fog = sum / weight;
+    // Contact occlusion over the finished frame: it darkens what the fog leaves of the scene.
+    fog.a *= 1.0 - ao_at(pixel, depth);
+    if params.spray_info.w > 0.0 {
+        let reach = select(length(world_at(vec2<f32>(pixel) + vec2<f32>(0.5), depth) - view.world_position), 1.0e5, depth <= 0.0);
+        let sheet = rain_sheets(pixel, reach);
+        fog = vec4<f32>(fog.rgb + params.mist_color.rgb * sheet * 0.65, fog.a);
+    }
     if debug == 2 {
         return vec4<f32>(fog.rgb, 0.0);
     }

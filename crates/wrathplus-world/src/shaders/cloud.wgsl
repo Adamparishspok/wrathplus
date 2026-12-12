@@ -151,7 +151,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if vol && cw.weather.x > 2.5 {
         let suv = (in.position.xy - view.viewport.xy) / view.viewport.zw;
         let m = textureSampleLevel(march_tex, march_samp, suv, 0.0);
-        body = m.r;
+        // Round 4: the half-resolution alpha is bilinear, so its edge is a soft ramp; a threshold on it gives a clear silhouette
+        // with a smooth contour (ChatGPT round 3: clouds "flat and blurry", 3/10).
+        body = smoothstep(0.16, 0.56, m.r);
         lit = m.g;
         thick = m.b;
         cirrus = m.a;
@@ -223,8 +225,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let base = mix(texel.rgb, vec3<f32>(min(grey0 * 1.12, 1.0)) * vec3<f32>(0.985, 0.995, 1.0), 0.75 * high);
         let lc = mix(cw.light.rgb, vec3<f32>(1.0, 0.99, 0.97), 0.7 * high);
         let top = mix(base, lc, select(0.25, 0.42 + 0.30 * (1.0 - high), vol && cw.weather.x > 2.5));
-        let under_c = select(vec3<f32>(0.62, 0.66, 0.80), vec3<f32>(0.70, 0.75, 0.90), cw.weather.x > 2.5);
-        let under = base * mix(under_c, vec3<f32>(0.38, 0.40, 0.46), cw.weather.w);
+        let under_c = select(vec3<f32>(0.62, 0.66, 0.80), vec3<f32>(0.50, 0.57, 0.76), cw.weather.x > 2.5);
+        // Round 4: at a low sun the shaded base is a warm rose-violet, not the noon blue-grey (it read pastel blue on a pink dusk).
+        let low_sun = (1.0 - smoothstep(0.04, 0.40, l.y)) * select(0.0, 1.0, cw.weather.x > 2.5);
+        let under = base * mix(mix(under_c, vec3<f32>(0.66, 0.50, 0.60), 0.75 * low_sun), vec3<f32>(0.38, 0.40, 0.46), cw.weather.w);
         col = mix(under * select(1.0, select(0.80, 0.94, cw.weather.x > 2.5), vol), top, select(lit, lit * lit * (3.0 - 2.0 * lit), vol));
         col += lc * (1.0 - thick) * 0.12 * (1.0 - 0.7 * cw.weather.w);
         col *= 1.0 - 0.35 * cw.weather.w * thick;
@@ -277,10 +281,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let haze = mix(vec3<f32>(g_far), cw.deck.rgb, 0.5) * vec3<f32>(0.97, 1.0, 1.06);
         col = mix(col, haze, select(0.30, 0.55, cw.weather.x > 2.5) * far);
     }
-    var a = body * a_rim * horizon * (0.72 + 0.28 * thick);
+    var a = body * a_rim * horizon * select(0.72 + 0.28 * thick, 0.88 + 0.12 * thick, vol && cw.weather.x > 2.5);
     if painted {
         // An overcast deck is opaque, a fair-weather one keeps its soft edges.
-        a = body * a_rim * horizon * mix(0.72 + 0.28 * thick, 1.0, cover);
+        a = body * a_rim * horizon * mix(select(0.72 + 0.28 * thick, 0.88 + 0.12 * thick, vol && cw.weather.x > 2.5), 1.0, cover);
         a = mix(a, a_rim * horizon, heavy);
     }
     if vol {

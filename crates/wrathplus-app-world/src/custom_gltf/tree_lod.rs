@@ -509,7 +509,8 @@ pub(super) fn stream_lod(
                                     MeshMaterial3d(mat.clone()),
                                     tf,
                                     Visibility::default(),
-                                    bevy::light::NotShadowCaster,
+                                    // Round 4: impostors cast (alpha-masked cards, so a tree-shaped shadow); they used to stop at the near trees,
+                                    // so the mid-distance forest threw no shadow at all.
                                 ))
                                 .id(),
                         );

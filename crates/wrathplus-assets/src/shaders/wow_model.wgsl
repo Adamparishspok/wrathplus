@@ -29,6 +29,82 @@
     shadows::fetch_directional_shadow,
     mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
 }
+
+#import bevy_pbr::shadows::{get_cascade_index, world_to_directional_light_local}
+#import bevy_pbr::mesh_view_bindings::{directional_shadow_textures, directional_shadow_textures_comparison_sampler}
+
+// Round 4: soft shadows whose penumbra grows with the gap between the caster and the receiver (PCSS), using only the stock
+// comparison sampler (Bevy's own PCSS needs extra samplers, past Metal's 16 per stage on these materials). Eight depth loads
+// find the average blocker, its distance along the light gives the penumbra (a crisp edge at a character's feet, a soft one
+// at its head), then twelve rotated compare taps filter that radius. No blocker nearby: lit, one path.
+const SOFT_D3D: array<vec2<f32>, 8> = array(
+    vec2(0.125, -0.375), vec2(-0.125, 0.375), vec2(0.625, 0.125), vec2(-0.375, -0.625),
+    vec2(-0.625, 0.625), vec2(-0.875, -0.125), vec2(0.375, 0.875), vec2(0.875, -0.875),
+);
+const SOFT_LIGHT: f32 = 0.085;   // penumbra yards per yard of blocker distance
+const SOFT_SEARCH_YD: f32 = 0.34; // blocker search radius, yards
+
+fn soft_cascade(light_id: u32, ci: u32, frag_position: vec4<f32>, n: vec3<f32>) -> f32 {
+    let light = &lights.directional_lights[light_id];
+    let cascade = &(*light).cascades[ci];
+    let normal_offset = (*light).shadow_normal_bias * (*cascade).texel_size * n;
+    let depth_offset = (*light).shadow_depth_bias * (*light).direction_to_light.xyz;
+    let lp = world_to_directional_light_local(light_id, ci, vec4<f32>(frag_position.xyz + normal_offset + depth_offset, frag_position.w));
+    if lp.w == 0.0 {
+        return 1.0;
+    }
+    let layer = i32((*light).depth_texture_base_index + ci);
+    let dims = vec2<f32>(textureDimensions(directional_shadow_textures));
+    let texel = (*cascade).texel_size;
+    let search = clamp(SOFT_SEARCH_YD / texel, 4.0, 40.0);
+    var blocker = 0.0;
+    var count = 0.0;
+    var d3d = SOFT_D3D;
+    for (var i = 0; i < 8; i++) {
+        let uv = lp.xy + d3d[i] * search / dims;
+        let sd = textureLoad(directional_shadow_textures, vec2<i32>(clamp(uv, vec2<f32>(0.0), vec2<f32>(0.9999)) * dims), layer, 0);
+        if sd >= lp.z {
+            blocker += sd;
+            count += 1.0;
+        }
+    }
+    if count < 0.5 {
+        return 1.0;
+    }
+    let cm = (*cascade).clip_from_world;
+    let per_yd = length(vec3<f32>(cm[0][2], cm[1][2], cm[2][2]));
+    let dist = max(blocker / count - lp.z, 0.0) / max(per_yd, 1e-6);
+    let radius = clamp(dist * SOFT_LIGHT / texel, 1.0, 22.0);
+    let rot = 6.2831853 * fract(52.9829189 * fract(dot(frag_position.xy * 1.7 + frag_position.zz * 0.9, vec2<f32>(0.06711056, 0.00583715))));
+    let cs = vec2<f32>(cos(rot), sin(rot));
+    var sum = 0.0;
+    for (var j = 0; j < 12; j++) {
+        let f = (f32(j) + 0.5) / 12.0;
+        let a = f * 6.2831853 * 2.399963;
+        let o = vec2<f32>(cos(a), sin(a)) * sqrt(f) * radius;
+        let r = vec2<f32>(o.x * cs.x - o.y * cs.y, o.x * cs.y + o.y * cs.x);
+        sum += textureSampleCompareLevel(directional_shadow_textures, directional_shadow_textures_comparison_sampler, lp.xy + r / dims, layer, lp.z);
+    }
+    return sum / 12.0;
+}
+
+fn soft_directional_shadow(light_id: u32, frag_position: vec4<f32>, n: vec3<f32>, view_z: f32) -> f32 {
+    let light = &lights.directional_lights[light_id];
+    let ci = get_cascade_index(light_id, view_z);
+    if ci >= (*light).num_cascades {
+        return 1.0;
+    }
+    var shadow = soft_cascade(light_id, ci, frag_position, n);
+    let next = ci + 1u;
+    if next < (*light).num_cascades {
+        let far_b = (*light).cascades[ci].far_bound;
+        let next_near = (1.0 - (*light).cascades_overlap_proportion) * far_b;
+        if -view_z >= next_near {
+            shadow = mix(shadow, soft_cascade(light_id, next, frag_position, n), (-view_z - next_near) / (far_b - next_near));
+        }
+    }
+    return shadow;
+}
 #endif
 
 #ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
@@ -800,10 +876,12 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         let view_z = (view.view_from_world * in.world_position).z;
         for (var i = 0u; i < lights.n_directional_lights; i += 1u) {
             if ((lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
-                sun_visibility *= fetch_directional_shadow(i, in.world_position, n_lit, view_z);
+                sun_visibility *= soft_directional_shadow(i, in.world_position, n_lit, view_z);
             }
         }
 #endif
+        // Round 4: rain light is soft and shadowless (the wet lever is row 20.z = 1 + wet).
+        sun_visibility = mix(sun_visibility, 1.0, clamp(wow_light.point_count.z - 1.0, 0.0, 1.0) * 0.9);
         // A character's own hair, collar and hood throw hard-edged, shadow-map-sized blocks across its face and neck
         // (a dark jagged patch at the temple and cheek). Units take the cast shadows at CHAR_SHADOW strength, so
         // a tree or wall still shades them but a lock of hair no longer blacks out a cheek.

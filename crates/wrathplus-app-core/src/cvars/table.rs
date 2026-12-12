@@ -230,7 +230,8 @@ pub const REGISTERED: &[Registered] = &[
     // The V-key plate gates, registered in `0x51d9b0` (`0x51ebb4`-`0x51ecae`) into
     // `[0xbd09b8]`..`[0xbd09d4]` and read by the plate gate `0x72b060`: the two categories "0",
     // their pet, guardian and totem sub-gates "1". The stock V keys write the first two.
-    same("nameplateShowEnemies", "0"),
+    // The stock binary registers "0" (the V key turns them on); our game shows enemy plates (name and a thin health bar) in a normal launch.
+    deviates("nameplateShowEnemies", "1", "0", "mmo-bevy-lab: enemy plates on by default, so a hostile mob shows its name and health bar without pressing V"),
     same("nameplateShowEnemyPets", "1"),
     same("nameplateShowEnemyGuardians", "1"),
     same("nameplateShowEnemyTotems", "1"),

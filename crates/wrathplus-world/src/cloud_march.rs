@@ -57,7 +57,7 @@ pub const SCALE: u32 = 2;
 /// The new frame's share of the temporal blend: about eight frames of memory.
 const TEMPORAL_BLEND: f32 = 0.125;
 const MARCH_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
-const UNIFORM_FLOATS: usize = 4 + 16 + 4;
+const UNIFORM_FLOATS: usize = 4 + 16 + 4 + 4;
 const UNIFORM_BYTES: u64 = UNIFORM_FLOATS as u64 * 4;
 
 
@@ -425,10 +425,24 @@ struct CloudMarchView {
 fn tune() -> [f32; 4] {
     static T: std::sync::OnceLock<[f32; 4]> = std::sync::OnceLock::new();
     *T.get_or_init(|| {
-        let mut t = [1.2, 2.2, 1.6, 1.4];
+        let mut t = [1.2, 3.4, 1.6, 1.4];
         if let Ok(v) = std::env::var("LAB_CLOUD_TUNE") {
             for (i, x) in v.split(',').take(4).enumerate() {
                 t[i] = x.trim().parse().unwrap_or(1.0);
+            }
+        }
+        t
+    })
+}
+
+/// Round 4 knobs (`LAB_CLOUD_TUNE2=freq,threshold_offset,base_darkness,edge`; 0.22,-0.04,0.70,0.10 when unset).
+fn tune2() -> [f32; 4] {
+    static T: std::sync::OnceLock<[f32; 4]> = std::sync::OnceLock::new();
+    *T.get_or_init(|| {
+        let mut t = [0.22, -0.04, 0.70, 0.10];
+        if let Ok(v) = std::env::var("LAB_CLOUD_TUNE2") {
+            for (i, x) in v.split(',').take(4).enumerate() {
+                t[i] = x.trim().parse().unwrap_or(t[i]);
             }
         }
         t
@@ -440,6 +454,7 @@ fn uniform(cover: f32, jitter: f32, blend: f32, prev_clip_from_world: Mat4) -> [
     out[..4].copy_from_slice(&[cover.clamp(0.0, 1.0), jitter, blend, 0.0]);
     out[4..20].copy_from_slice(&prev_clip_from_world.to_cols_array());
     out[20..24].copy_from_slice(&tune());
+    out[24..28].copy_from_slice(&tune2());
     out
 }
 

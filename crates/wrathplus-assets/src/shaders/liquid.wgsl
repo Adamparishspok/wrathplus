@@ -456,11 +456,16 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     // water-pass-2: under a low sun, a gold column on the water toward the sun, broken by the wave faces, with
     // hard sparkles on the faces tilted right at it (WoW Forever refs: the glitter path is the lake's main event).
     let low_sun = smoothstep(-0.05, 0.10, to_light.y) * (1.0 - smoothstep(0.40, 0.85, to_light.y)) * day_k;
-    let col2 = pow(az, 48.0) * low_sun;
+    // Round 4 ("fragmented glints"): the column is wider (az^20, was ^48) and reads the swell and a quarter of the chop, not the
+    // full ripple, so the waves tilted at the sun join into one coherent gold path with a few hard sparkles in it.
+    let col2 = pow(az, 20.0) * low_sun;
+    let n_mid = normalize(vec3<f32>(s_big.x * 1.3 + s_fine.x * 0.25, 1.0, s_big.y * 1.3 + s_fine.y * 0.25));
+    let nhm = max(dot(n_mid, h), 0.0);
     let rip2 = smoothstep(0.25, 0.75, pow(nhf, 10.0));
+    let path_k = smoothstep(0.50, 0.95, pow(nhm, 5.0));
     let gold2 = vec3<f32>(1.0, 0.70, 0.36) * mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.5);
-    rgb = mix(rgb, gold2, col2 * 0.17 * (0.2 + 0.8 * rip2));
-    rgb += vec3<f32>(1.0, 0.78, 0.45) * pow(nhf, 70.0) * col2 * 0.45;
+    rgb = mix(rgb, gold2, col2 * (0.10 + 0.22 * path_k + 0.08 * rip2));
+    rgb += vec3<f32>(1.0, 0.78, 0.45) * (pow(nhm, 36.0) * 0.38 + pow(nhf, 90.0) * 0.14) * col2;
 
     // Lamp and window light reflected as vertical glow streaks: each point light mirrored below the
     // surface, matched against the view ray with a narrow horizontal and long vertical spread,

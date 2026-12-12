@@ -95,6 +95,10 @@ pub struct FogMarch {
     pub lamp_count: u32,
     /// The colour of that glow.
     pub lamp_color: [f32; 3],
+    /// Screen-space ambient occlusion over the finished frame, 0 off, 1 full (round 4).
+    pub ao: f32,
+    /// Rain 0..1: streak sheets over the distance (round 4).
+    pub rain: f32,
     pub debug: FogMarchDebug,
 }
 
@@ -144,6 +148,8 @@ impl Default for FogMarch {
             lamps: [Vec4::ZERO; MAX_LAMPS],
             lamp_count: 0,
             lamp_color: [1.0, 0.72, 0.38],
+            ao: 0.0,
+            rain: 0.0,
             debug: FogMarchDebug::Off,
         }
     }
@@ -170,8 +176,8 @@ impl FogMarch {
         let [mr, mg, mb] = self.mist_color;
         let mist = [
             self.mist_density.max(0.0), self.mist_falloff.max(0.01), self.mist_scale, self.mist_patches.clamp(0.0, 1.0),
-            mr, mg, mb, 0.0,
-            self.spray_count.min(MAX_SPRAY as u32) as f32, self.spray_density.max(0.0), self.scale.clamp(1, 4) as f32, 0.0,
+            mr, mg, mb, self.ao.clamp(0.0, 1.0),
+            self.spray_count.min(MAX_SPRAY as u32) as f32, self.spray_density.max(0.0), self.scale.clamp(1, 4) as f32, self.rain.clamp(0.0, 1.0),
         ];
         let mut out = [0.0; UNIFORM_FLOATS];
         out[..24].copy_from_slice(&head);

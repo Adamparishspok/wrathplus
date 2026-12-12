@@ -438,7 +438,7 @@ fn rb_env() -> i32 {
 /// `LAB_CONTACT_K`: strength multiplier (a visibility test knob).
 fn k_env() -> f32 {
     static M: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *M.get_or_init(|| std::env::var("LAB_CONTACT_K").ok().and_then(|v| v.parse().ok()).unwrap_or(1.6))
+    *M.get_or_init(|| std::env::var("LAB_CONTACT_K").ok().and_then(|v| v.parse().ok()).unwrap_or(2.2))
 }
 
 /// `LAB_CONTACT_LIFT`: yards the decals ride above the collider ground.

@@ -186,8 +186,8 @@ fn registered_defaults_mirror_the_code_truths() {
         plates.friendly_guardians
     );
     assert!(
-        !plates.enemies && !plates.friends && plates.enemy_pets && plates.friendly_totems,
-        "the binary registers both categories \"0\" and every sub-gate \"1\""
+        plates.enemies && !plates.friends && plates.enemy_pets && plates.friendly_totems,
+        "enemy plates default on (mmo-bevy-lab round 4; the binary registers \"0\"), friends off, every sub-gate \"1\""
     );
     let camera_opts = crate::player::camera_dynamics::CameraOptions::default();
     assert_eq!(d["cameraPivot"] != 0.0, camera_opts.pivot);
