@@ -12,6 +12,10 @@ use anyhow::{Context, Result};
 use wrathplus_adt::{parse_adt, CombinedAlphaMap, Mh2oChunk, ParsedAdt};
 use wrathplus_wdt::{version::WowVersion, WdtFile, WdtReader};
 
+/// Ground layers a chunk can carry: 4 in WoW, 8 in our own tiles (the lab's docs/terrain-paint-layers.md).
+/// Layers 4 to 7 ride a second alpha map, [`ChunkMesh::alpha_map_hi`].
+pub const MAX_GROUND_LAYERS: usize = 8;
+
 /// Edge length (texels) of a chunk's combined alpha map (always 64×64 in vanilla).
 pub const ALPHA_MAP_SIZE: u32 = 64;
 
@@ -69,12 +73,14 @@ pub struct ChunkMesh {
     /// Low-res hole bitmap (`MCNK+0x3C`): bit `(cellY>>1)·4 + (cellX>>1)` drops that 2×2 block.
     pub holes: u16,
     pub base_texture: Option<String>,
-    /// MTEX filenames of the layers (up to 4), layer 0 first.
+    /// MTEX filenames of the layers (up to [`MAX_GROUND_LAYERS`]), layer 0 first.
     pub layer_textures: Vec<String>,
     /// Per-layer MCLY `effectId`, a `GroundEffectTexture.dbc` id (`0xFFFFFFFF` for none).
     pub layer_effect_ids: Vec<u32>,
     /// RGBA alpha map (`ALPHA_MAP_SIZE`²), R/G/B for layers 1/2/3; `None` with a single layer.
     pub alpha_map: Option<Vec<u8>>,
+    /// Layers 4 to 7 (R, G, B, A), the same "covers what is under it" opacity; `None` with 4 layers or fewer.
+    pub alpha_map_hi: Option<Vec<u8>>,
     /// The baked MCSH shadow, a byte per texel over `SHADOW_MAP_SIZE`² (255 shadowed, 0 lit).
     pub shadow: Option<Vec<u8>>,
     /// `predominantTexture` (MCNK `0x40`, 2 bits per cell): the layer whose `effectId` picks each
@@ -434,18 +440,22 @@ pub fn adt_to_tile_mesh_with_options(
                     .collect()
             })
             .unwrap_or_default();
+        let layers: Vec<(String, u32)> = layers.into_iter().take(MAX_GROUND_LAYERS).collect();
         let layer_textures: Vec<String> = layers.iter().map(|(t, _)| t.clone()).collect();
         let layer_effect_ids: Vec<u32> = layers.iter().map(|(_, e)| *e).collect();
         let base_texture = layer_textures.first().cloned();
 
         // Layers 1..3 into one RGBA map; 1.12 alpha is 4-bit, last row and column duplicated.
-        let alpha_map = (layer_textures.len() > 1).then(|| {
+        // Layers 4..7 (our 8-layer chunks) into a second.
+        let (alpha_map, alpha_map_hi) = if layer_textures.len() > 1 {
             let fix_alpha = options.fix_alpha
                 && (!options.honor_do_not_fix_alpha || mcnk.header.flags & 0x8000 == 0);
-            CombinedAlphaMap::new(mcnk, options.big_alpha, fix_alpha)
-                .as_slice()
-                .to_vec()
-        });
+            let combined = CombinedAlphaMap::new(mcnk, options.big_alpha, fix_alpha);
+            let hi = (layer_textures.len() > 4).then(|| combined.hi_slice().map(<[u8]>::to_vec)).flatten();
+            (Some(combined.as_slice().to_vec()), hi)
+        } else {
+            (None, None)
+        };
 
         let shadow = mcnk.shadow.as_ref().map(|sh| {
             let n = SHADOW_MAP_SIZE as usize;
@@ -491,6 +501,7 @@ pub fn adt_to_tile_mesh_with_options(
             layer_textures,
             layer_effect_ids,
             alpha_map,
+            alpha_map_hi,
             shadow,
             pred_tex,
             no_effect_doodad,
@@ -711,6 +722,7 @@ mod tests {
             layer_textures: Vec::new(),
             layer_effect_ids: Vec::new(),
             alpha_map: None,
+            alpha_map_hi: None,
             shadow: None,
             pred_tex: [0; 64],
             no_effect_doodad: [false; 64],

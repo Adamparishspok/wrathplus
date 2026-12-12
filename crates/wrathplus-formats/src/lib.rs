@@ -327,7 +327,7 @@ pub use terrain::{
     adt_to_tile_mesh, adt_to_tile_mesh_with_options, area_id_at, find_tile_near, ground_effect_at,
     impassable_at, load_tile_mesh, load_tiles_around, mcsh_shadowed_at, terrain_height_at,
     triangle_z_at, ChunkMesh, Doodad, MapTiles, TerrainDecodeOptions, TileMesh, WmoInstance,
-    ALPHA_MAP_SIZE, CHUNK_SIZE, SHADOW_MAP_SIZE, STORMWIND_XY, TERRAIN_LAYER_TILES, TILE_SIZE,
+    ALPHA_MAP_SIZE, CHUNK_SIZE, MAX_GROUND_LAYERS, SHADOW_MAP_SIZE, STORMWIND_XY, TERRAIN_LAYER_TILES, TILE_SIZE,
 };
 pub use wrathplus_adt::Mh2oChunk;
 mod wdl;

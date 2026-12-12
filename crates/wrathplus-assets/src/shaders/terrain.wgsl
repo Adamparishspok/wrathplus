@@ -3,7 +3,8 @@
 #endif
 
 // Terrain splat shader: a custom vertex and fragment stage on Bevy's StandardMaterial. Blends up to
-// four tiled layers by a per-chunk alpha map, lit as the reference's fixed-function terrain:
+// four tiled layers by a per-chunk alpha map (eight on our own chunks: see "Layers 4 to 7" below and
+// the lab's docs/terrain-paint-layers.md), lit as the reference's fixed-function terrain:
 //   diffuse  = clamp(ambient (row 1) + diffuse (row 0)·max(N·L, 0) + Σ point·att·N·L), evaluated
 //     and clamped per vertex (GL T&L), Gouraud-interpolated, modulated 1× into the texture;
 //   specular = clamp(row 9 · max(N·H, 0)^20) per vertex (local viewer), times the sheen mask (the
@@ -33,7 +34,8 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(111) var pbr_array: texture_2d_array<f32>;
 
 // Per-tile Vec4 uniforms, packed into one buffer (binding 106); the field order must match the Rust
-// `TerrainExtension`. params.x = layer tiling factor; params.y = 1 when `pbr_array` is real; zw unused.
+// `TerrainExtension`. params.x = layer tiling factor; params.y = 1 when `pbr_array` is real; z the cliff rock's
+// layer (0 = none); w the debug view (`WOW_TERRAIN_DEBUG`: 1 slope, 2 fog, 3 layers; 0 off).
 struct TerrainParams {
     params: vec4<f32>,
     // Ground PBR look tuning (`ground_pbr::tune`): x relief gain, y blend contrast, z far mix, w albedo contrast.
@@ -105,6 +107,12 @@ struct TerrainVsOut {
     @location(10) @interpolate(flat) instance_index: u32,
     // Vertex tint (ADT MCCV), 1.0 = neutral.
     @location(11) tint: vec3<f32>,
+#ifdef VERTEX_TANGENTS
+    // Layers 4 to 7 of an 8-layer chunk as layer-array index + 1 (0 = none), carried in the mesh's TANGENT
+    // slot (terrain has no tangent use). Only a mesh holding such a chunk has the attribute, so every other
+    // terrain mesh compiles without this and draws exactly as before.
+    @location(12) @interpolate(flat) hi_layers: vec4<f32>,
+#endif
 }
 
 // Terrain's point-light candidacy half-width (yd): `w + 10`, `w` being the chunk's bounding-sphere
@@ -195,6 +203,9 @@ fn vertex(in: Vertex) -> TerrainVsOut {
     let packed = floor(in.color.xyz / 1024.0);
     out.color = vec4<f32>(in.color.xyz - packed * 1024.0, in.color.w);
     out.tint = select((packed - vec3<f32>(1.0)) / 127.0, vec3<f32>(1.0), packed < vec3<f32>(0.5));
+#ifdef VERTEX_TANGENTS
+    out.hi_layers = in.tangent;
+#endif
 
     // Sun specular per vertex: white material, row-9 colour, shininess `light_spec.w` (20), local
     // viewer; clamped here, then Gouraud-interpolated.
@@ -307,6 +318,28 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     color = mix(color, s2.rgb, a.g);
     color = mix(color, s3.rgb, a.b);
 
+#ifdef VERTEX_TANGENTS
+    // Layers 4 to 7: the chunk's second alpha slice (right after its first) holds their opacity, R to A, each
+    // over everything under it, the same rule as layers 1 to 3. A layer that is 0 at this pixel is never
+    // sampled, so a pixel pays only for the layers showing at it (explicit-gradient samples: non-uniform flow).
+    let hid = vec4<i32>(round(in.hi_layers)) - vec4<i32>(1);
+    let hbias = exp2(view.mip_bias);
+    let hgx = dpdx(tiled) * hbias;
+    let hgy = dpdy(tiled) * hbias;
+    var ha = vec4<f32>(0.0);
+    var hs = array<vec4<f32>, 4>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    if (hid.x >= 0) {
+        ha = textureSampleLevel(alpha_array, splat_samp, auv, ai + 1, 0.0);
+        ha = select(vec4<f32>(0.0), ha, hid >= vec4<i32>(0));
+    }
+    for (var k = 0; k < 4; k++) {
+        if (ha[k] > 0.0) {
+            hs[k] = textureSampleGrad(layer_array, splat_samp, tiled, hid[k], hgx, hgy);
+            color = mix(color, hs[k].rgb, ha[k]);
+        }
+    }
+#endif
+
     // Steep faces: the chunk's planar UVs stretch a texel down a cliff, so past ~45 degrees the
     // same splat is re-sampled projected sideways (two axes, blended by the normal) at the layer's
     // own yards-per-repeat. Sampled unconditionally: implicit-derivative samples need uniform flow.
@@ -335,8 +368,24 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         let nj = (tp_noise(wp_r.xz / 9.0 + vec2<f32>(wp_r.y * 0.11, 3.0)) - 0.5) * 0.17
                + (tp_noise(wp_r.xz / 2.3 + vec2<f32>(5.0, wp_r.y * 0.3)) - 0.5) * 0.06;
         let ny = abs(wn.y) + nj;
-        rock_w = 1.0 - smoothstep(0.30, 0.54, ny);
-        scree_w = smoothstep(0.84, 0.52, ny) * (1.0 - rock_w) * 0.5;
+        // The bands follow the live `[terrain] steep_start / steep_full` (2026-12-12, terrain-paint lane: the rock path had
+        // its own fixed numbers, so tuning the slope moved nothing on any tile with cliff rock). Stock (zeros): scree from
+        // about 33 to 59 degrees, rock from 57 to 72, as before. Tuned: scree from start - 5.7 to full + 2.1, rock from
+        // full + 0.4 to full + 15.9 (the same offsets around the stock 38.7 / 56.6).
+        var scree_lo = 0.84;
+        var scree_hi = 0.52;
+        var rock_lo = 0.30;
+        var rock_hi = 0.54;
+        if t.tune2.y > 0.0 && t.tune2.z > 0.0 {
+            let s0d = t.tune2.y;
+            let s1d = max(t.tune2.z, s0d + 2.0);
+            scree_lo = cos(radians(clamp(s0d - 5.7, 5.0, 80.0)));
+            scree_hi = cos(radians(clamp(s1d + 2.1, 8.0, 85.0)));
+            rock_hi = cos(radians(clamp(s1d + 0.4, 8.0, 85.0)));
+            rock_lo = cos(radians(clamp(s1d + 15.9, 10.0, 88.0)));
+        }
+        rock_w = 1.0 - smoothstep(rock_lo, rock_hi, ny);
+        scree_w = smoothstep(scree_lo, scree_hi, ny) * (1.0 - rock_w) * 0.5;
         steep = max(steep, rock_w);
     }
     // `[terrain] steep_planar_cut`: the colour leaves the top-down sample (stretched down the slope, so a blurry
@@ -360,9 +409,26 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         let w2 = (1.0 - a.b) * a.g;
         let w1 = (1.0 - a.b) * (1.0 - a.g) * a.r;
         let w0 = (1.0 - a.b) * (1.0 - a.g) * (1.0 - a.r);
-        let ws = array<f32, 4>(w0, w1, w2, w3);
-        let ss = array<vec3<f32>, 4>(s0.rgb, s1.rgb, s2.rgb, s3.rgb);
-        let lis = array<i32, 4>(li.x, li.y, li.z, li.w);
+        var ws = array<f32, 8>(w0, w1, w2, w3, 0.0, 0.0, 0.0, 0.0);
+        var ss = array<vec3<f32>, 8>(s0.rgb, s1.rgb, s2.rgb, s3.rgb, vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
+        var lis = array<i32, 8>(li.x, li.y, li.z, li.w, 0, 0, 0, 0);
+        var nl = 4;
+#ifdef VERTEX_TANGENTS
+        // Layers 4 to 7 cover what is under them: the first four keep what those leave.
+        let keep_lo = (1.0 - ha.x) * (1.0 - ha.y) * (1.0 - ha.z) * (1.0 - ha.w);
+        for (var k = 0; k < 4; k++) {
+            ws[k] = ws[k] * keep_lo;
+        }
+        ws[4] = ha.x * (1.0 - ha.y) * (1.0 - ha.z) * (1.0 - ha.w);
+        ws[5] = ha.y * (1.0 - ha.z) * (1.0 - ha.w);
+        ws[6] = ha.z * (1.0 - ha.w);
+        ws[7] = ha.w;
+        for (var k = 0; k < 4; k++) {
+            ss[4 + k] = hs[k].rgb;
+            lis[4 + k] = max(hid[k], 0);
+        }
+        nl = 8;
+#endif
         // Anti-repeat: a larger, rotated second sample fades in with distance (matched layers only).
         let far_f = smoothstep(PBR_FAR_NEAR, PBR_FAR_FULL, dist) * t.tune.z;
         let rot = mat2x2<f32>(vec2<f32>(0.8, 0.6), vec2<f32>(-0.6, 0.8));
@@ -371,7 +437,7 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         var nxy = vec2<f32>(0.0);
         var aosum = 0.0;
         var glsum = 0.0;
-        for (var k = 0; k < 4; k++) {
+        for (var k = 0; k < nl; k++) {
             let w = ws[k];
             if (w > PBR_ACTIVE) {
                 let m1 = textureSampleLevel(pbr_array, splat_samp, vec2<f32>(0.5), lis[k] * 2 + 1, 9.0); // flag and tile multiplier are flat: the smallest mip is enough
@@ -471,6 +537,21 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     cz = mix(cz, textureSampleBias(layer_array, splat_samp, uz, li.y, view.mip_bias).rgb, a.r);
     cz = mix(cz, textureSampleBias(layer_array, splat_samp, uz, li.z, view.mip_bias).rgb, a.g);
     cz = mix(cz, textureSampleBias(layer_array, splat_samp, uz, li.w, view.mip_bias).rgb, a.b);
+#ifdef VERTEX_TANGENTS
+    // Layers 4 to 7 on the side projections too, only where they show and only on a slope that uses them.
+    let uxgx = dpdx(ux) * hbias;
+    let uxgy = dpdy(ux) * hbias;
+    let uzgx = dpdx(uz) * hbias;
+    let uzgy = dpdy(uz) * hbias;
+    if (steep_col > 0.0) {
+        for (var k = 0; k < 4; k++) {
+            if (ha[k] > 0.0) {
+                cx = mix(cx, textureSampleGrad(layer_array, splat_samp, ux, hid[k], uxgx, uxgy).rgb, ha[k]);
+                cz = mix(cz, textureSampleGrad(layer_array, splat_samp, uz, hid[k], uzgx, uzgy).rgb, ha[k]);
+            }
+        }
+    }
+#endif
     let side_w = abs(wn.x) / max(abs(wn.x) + abs(wn.z), 1e-4);
     // Slow light/dark banks across the face break the remaining repeat.
     let macro_v = 0.80 + 0.40 * tp_noise(vec2<f32>(wp.x + wp.z, wp.y * 1.7) / 38.0);
@@ -482,7 +563,10 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         color = mix(color, gravel, clamp(scree_w * (0.35 + 0.65 * patch_n), 0.0, 0.9));
         // The rock keeps a third of the ground's hue (lichen and moss on the hillside), so a steep green hill is not a grey sheet.
         let gcol = color / max(gl, 0.05);
-        let rock_t = mix(rock_col, rock_col * clamp(gcol, vec3<f32>(0.5), vec3<f32>(1.6)), 0.4);
+        // Far faces keep more of the ground's hue (0.4 near, 0.62 by about 240 yd): grass ledges, moss and lichen read
+        // at a distance, where the rock's own detail is gone (2026-12-12).
+        let hue_k = mix(0.4, 0.62, smoothstep(70.0, 240.0, length(wp - view.world_position.xyz)));
+        let rock_t = mix(rock_col, rock_col * clamp(gcol, vec3<f32>(0.5), vec3<f32>(1.6)), hue_k);
         color = mix(color, rock_t, rock_w);
     } else {
         color = mix(color, mix(cz, cx, side_w) * macro_v, steep_col);
@@ -509,6 +593,13 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     specmask = mix(specmask, s1.a, a.r);
     specmask = mix(specmask, s2.a, a.g);
     specmask = mix(specmask, s3.a, a.b);
+#ifdef VERTEX_TANGENTS
+    for (var k = 0; k < 4; k++) {
+        if (ha[k] > 0.0) {
+            specmask = mix(specmask, hs[k].a, ha[k]);
+        }
+    }
+#endif
 
     color *= in.tint;
     var primary = in.primary;
@@ -643,6 +734,7 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
 
     // Gamma-space GL_LINEAR fog on planar eye-Z, as the reference computes `fogcoord`, not radial
     // distance. Per pixel matches its per-vertex fog, since a linear factor interpolates exactly.
+    var dbg_fog = 1.0;
     if (wow_light.fog_color.w > 0.5) {
         let eye_z = -(view.view_from_world * vec4<f32>(in.world_position.xyz, 1.0)).z;
         let denom = max(wow_light.fog_params.y - wow_light.fog_params.x, 0.001);
@@ -658,6 +750,7 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
             factor = exp(-optical_depth);
         }
         factor *= classic_haze(in.world_position.xyz);
+        dbg_fog = factor;
         // Mid-distance haze tint (painted maps, 2026-12-07, lab pv11-slope-noon): the blue fog colour washed hills at 150 to
         // 400 yd to one blue-grey. Up to about 300 yd the haze is a warmer, paler green-grey at the fog's own brightness, so
         // hills keep their hue; past about 650 yd it is the fog colour again (the far mountains keep their aerial blue).
@@ -678,7 +771,23 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
             haze_col = mix(warm, far_col, smoothstep(300.0, 650.0, hd));
             haze_col = mix(haze_col, mix(haze_col, cool, 0.5 * warmth), smoothstep(150.0, 300.0, hd) * (1.0 - smoothstep(300.0, 650.0, hd)));
         }
-        tuned = mix(haze_col, tuned, factor);
+        // Far ground keeps its material differences through the haze (terrain-paint lane, 2026-12-12). WOW_TERRAIN_DEBUG=fog
+        // showed only 25 to 40 % of the ground colour left on the hills at 200 to 450 yd, so rock, scree and grass all came
+        // out one blue-grey sheet while the slope blend under it was right (WOW_TERRAIN_DEBUG=slope). The haze still sets
+        // each pixel's brightness and the overall tint, so the hills keep their distance. The ground's own hue (its colour
+        // minus its luma: green grass, grey rock, warm scree) is kept at up to 45 % more of its strength than the haze
+        // leaves, and the luma difference at up to 20 % more. Lab maps only (row 20 flag); near ground (under 120 yd)
+        // is unchanged.
+        var keep_hue = vec3<f32>(0.0);
+        var keep_luma = 0.0;
+        if (wow_light.point_count.z > 0.5) {
+            let ramp = smoothstep(120.0, 260.0, length(in.world_position.xyz - view.world_position.xyz));
+            let sl = dot(tuned, vec3<f32>(0.299, 0.587, 0.114));
+            let extra = (1.0 - factor) * ramp;
+            keep_hue = (tuned - vec3<f32>(sl)) * (0.45 * extra);
+            keep_luma = (sl - 0.30) * (0.20 * extra);
+        }
+        tuned = clamp(mix(haze_col, tuned, factor) + keep_hue + vec3<f32>(keep_luma), vec3<f32>(0.0), vec3<f32>(1.0));
         // Far banks over the haze (painted maps, 2026-12-06, proof combined-build-5): past about 150 yd the haze takes most
         // of the ground colour, so the variation under it never showed and far hillsides read as flat blue-grey sheets.
         // The same slow noise, as light and shade on the hazed colour, strongest where the haze is.
@@ -689,6 +798,27 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
             let hk = smoothstep(70.0, 240.0, length(hw - view.world_position.xyz)) * (1.0 - factor * 0.5);
             tuned = tuned * (1.0 + 0.34 * hb * hk);
         }
+    }
+
+    // Debug views (`WOW_TERRAIN_DEBUG`, params.w). slope (1): the slope blend unfogged, red = cliff rock weight,
+    // green = scree weight, blue = the steep side-projection weight; distance bands every 100 yd darken slightly.
+    // fog (2): how much of the ground colour survives the fog and haze (white = all, black = none).
+    // layers (3): layers 4 to 7 of an 8-layer chunk, red / green / blue / yellow by their alpha over the grey ground.
+    let dbg = t.params.w;
+    if (dbg > 0.5 && dbg < 1.5) {
+        let band = 0.85 + 0.15 * step(0.5, fract(length(wp - view.world_position.xyz) / 200.0));
+        tuned = vec3<f32>(rock_w, scree_w * 2.0, steep_col) * band;
+    } else if (dbg > 1.5 && dbg < 2.5) {
+        tuned = vec3<f32>(dbg_fog);
+    } else if (dbg > 2.5) {
+        var dc = vec3<f32>(dot(tuned, vec3<f32>(0.3, 0.55, 0.15))) * 0.6;
+#ifdef VERTEX_TANGENTS
+        dc = mix(dc, vec3<f32>(1.0, 0.1, 0.1), ha.x);
+        dc = mix(dc, vec3<f32>(0.1, 1.0, 0.1), ha.y);
+        dc = mix(dc, vec3<f32>(0.15, 0.3, 1.0), ha.z);
+        dc = mix(dc, vec3<f32>(1.0, 0.9, 0.1), ha.w);
+#endif
+        tuned = dc;
     }
 
     // Raw gamma out: the framebuffer holds gamma bytes and blends in gamma like the reference's;

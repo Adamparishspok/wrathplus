@@ -386,6 +386,7 @@ mod tests {
             layer_textures: Vec::new(),
             layer_effect_ids: Vec::new(),
             alpha_map: None,
+            alpha_map_hi: None,
             shadow: None,
             pred_tex: [0; 64],
             no_effect_doodad: [false; 64],

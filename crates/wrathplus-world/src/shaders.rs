@@ -304,6 +304,14 @@ pub(crate) mod tests {
             include_str!("../../wrathplus-assets/src/shaders/terrain.wgsl"),
             mesh_defs(),
         );
+        // An 8-layer mesh (layers 4 to 7 in TANGENT): the variant Bevy compiles when a cell has such a chunk.
+        let mut hi_defs = mesh_defs();
+        hi_defs.push("VERTEX_TANGENTS".into());
+        check(
+            "terrain_8layer.wgsl",
+            include_str!("../../wrathplus-assets/src/shaders/terrain.wgsl"),
+            hi_defs,
+        );
         let mut ao_defs = mesh_defs();
         ao_defs.push("SCREEN_SPACE_AMBIENT_OCCLUSION".into());
         check(
