@@ -746,7 +746,9 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         // character shadow", shadows 4/10). Only where the sun map says shadow; faces turned from the sun keep their own light.
         let lit_full = clamp(in.non_sun + in.sun, vec3<f32>(0.0), vec3<f32>(1.0));
         let shade_floor = lit_full * select(vec3<f32>(0.36, 0.47, 0.80), vec3<f32>(0.62, 0.70, 0.94), wow_light.points[511].w > 0.5); // LAB_LIGHT2: a cast shadow at dusk keeps its ground (no near-black bands)
-        primary = mix(primary, max(primary, shade_floor), (1.0 - sun_visibility) * dayk);
+        // LAB_LIGHT2: the floor holds at a low sun too (dayk is near 0 by dusk, which left a cast shadow black).
+        let floor_k = select(dayk, smoothstep(0.06, 0.30, max(sdv.r, max(sdv.g, sdv.b))), wow_light.points[511].w > 0.5);
+        primary = mix(primary, max(primary, shade_floor), (1.0 - sun_visibility) * floor_k);
     }
 
     // MCSH baked shadow. With `pixelShaders` and `specular` on, terrain is one pass through

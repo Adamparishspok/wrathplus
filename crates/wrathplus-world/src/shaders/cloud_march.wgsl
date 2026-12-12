@@ -224,6 +224,17 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let field = fbm(pc * 0.32 + vec2<f32>(2.0, 6.0), 4);
     let cells = 1.0 - smoothstep(0.18, 0.46, worley(pc * 1.15));
     let cirrus = smoothstep(thr2, thr2 + 0.05, field) * (0.25 + 0.75 * cells) * smoothstep(0.30, 0.42, 0.55 * field + 0.45 * cells) * 0.62 * (1.0 - acc) * far;
+    // LAB_LIGHT2 (misc.w = 1): a low horizon bank layer of long flat strata, a different size from the cumulus above it, lit a
+    // little more on the sun's side, so the sky has a near/far layering ("a clear horizon layer").
+    var band = 0.0;
+    if params.misc.w > 0.5 {
+        let pb = dir.xz / (dir.y * 0.30 + 0.06) * 0.55 + drift * 1.3 + vec2<f32>(11.0, 3.0);
+        let nb = fbm(vec2<f32>(pb.x * 0.55, pb.y * 1.5), 4);
+        band = smoothstep(0.50, 0.68, nb) * (1.0 - smoothstep(0.10, 0.30, dir.y)) * smoothstep(0.015, 0.06, dir.y) * 0.85 * (1.0 - 0.3 * params.misc.x);
+        light += (1.0 - acc) * band * (0.58 + 0.30 * cos_t);
+        acc += (1.0 - acc) * band;
+        od_total += band * 1.2;
+    }
     // Round 4: contrast, not a saturating gain: the mean radiance maps 0.18..0.92 to 0..1, so a shaded base and a lit top differ clearly.
     let lit = smoothstep(0.18, 0.92, light / max(acc, 0.001));
     let thick = 1.0 - exp(-od_total * 0.55);

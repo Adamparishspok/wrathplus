@@ -451,7 +451,7 @@ fn tune2() -> [f32; 4] {
 
 fn uniform(cover: f32, jitter: f32, blend: f32, prev_clip_from_world: Mat4) -> [f32; UNIFORM_FLOATS] {
     let mut out = [0.0; UNIFORM_FLOATS];
-    out[..4].copy_from_slice(&[cover.clamp(0.0, 1.0), jitter, blend, 0.0]);
+    out[..4].copy_from_slice(&[cover.clamp(0.0, 1.0), jitter, blend, if crate::light2_on() { 1.0 } else { 0.0 }]);
     out[4..20].copy_from_slice(&prev_clip_from_world.to_cols_array());
     out[20..24].copy_from_slice(&tune());
     out[24..28].copy_from_slice(&tune2());
