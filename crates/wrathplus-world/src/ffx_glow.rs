@@ -129,6 +129,14 @@ impl FfxGrade {
     }
 }
 
+/// An opt-in filmic tone stage in the world view's combine, before [`FfxGrade`] (lab `LAB_LIGHT2`; all zero = off, the
+/// default, so the combine is byte-identical without it): `[exposure, contrast, shoulder, split, shade saturation, on]`.
+/// Exposure is a linear gain; contrast a power about mid-grey on luminance (hue kept); shoulder the linear level above
+/// which highlights roll off toward 1; split the cool-shade / warm-light toning; shade saturation a saturation lift that
+/// fades out toward the light.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, ExtractResource)]
+pub struct FfxTone(pub [f32; 6]);
+
 impl Default for FfxGrade {
     fn default() -> Self {
         Self::env().unwrap_or(Self(Self::IDENTITY))
@@ -518,7 +526,7 @@ fn init_pipelines(
                 texture_2d(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
                 texture_2d(TextureSampleType::Float { filterable: true }),
-                uniform_buffer_sized(false, Some(std::num::NonZero::new(48).unwrap())),
+                uniform_buffer_sized(false, Some(std::num::NonZero::new(64).unwrap())),
                 // In every combine's layout, dry included, so both entries share one bind group.
                 texture_2d(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
@@ -804,7 +812,7 @@ fn prepare_textures(
         );
         let gain_buf = render_device.create_buffer(&BufferDescriptor {
             label: Some("ffx_glow_gain"),
-            size: 48,
+            size: 64,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1078,7 +1086,7 @@ fn blur_read(uniform: &[f32]) -> bool {
 }
 
 /// One view's combine uniform and whether its underwater entry is armed, for both combine nodes.
-fn live_combine(world: &World, glow: &FfxGlow) -> ([f32; 12], bool) {
+fn live_combine(world: &World, glow: &FfxGlow) -> ([f32; 16], bool) {
     let switches = *world.resource::<FfxSwitches>();
     let wave = *world.resource::<FfxWave>();
     let player = FfxPassState::world(
@@ -1095,9 +1103,16 @@ fn live_combine(world: &World, glow: &FfxGlow) -> ([f32; 12], bool) {
     );
     // The third row: the world view's grade, identity on every other view.
     let grade = if glow.state == FfxState::Player { world.resource::<FfxGrade>().0 } else { FfxGrade::IDENTITY };
-    let mut full = [0.0; 12];
+    let mut full = [0.0; 16];
     full[..8].copy_from_slice(&uniform);
-    full[8..].copy_from_slice(&grade);
+    full[8..12].copy_from_slice(&grade);
+    // The fourth row and the wave row's spare zw: the LAB_LIGHT2 tone stage ([`FfxTone`]), world view only, zero (off) elsewhere.
+    let tone = world.resource::<FfxTone>().0;
+    if glow.state == FfxState::Player && tone[5] > 0.5 {
+        full[6] = tone[4];
+        full[7] = 1.0;
+        full[12..16].copy_from_slice(&tone[..4]);
+    }
     (full, wave_armed(glow.state, wave, player))
 }
 
@@ -1290,6 +1305,7 @@ impl Plugin for FfxGlowPlugin {
             .init_resource::<GlueFfx>()
             .init_resource::<FfxHazeMix>()
             .init_resource::<FfxGrade>()
+            .init_resource::<FfxTone>()
             .insert_resource(FfxGlowMult(1.0))
             .init_resource::<FfxWave>()
             .init_resource::<FfxSwitches>()
@@ -1302,6 +1318,7 @@ impl Plugin for FfxGlowPlugin {
                 ExtractResourcePlugin::<GlueFfx>::default(),
                 ExtractResourcePlugin::<FfxHazeMix>::default(),
                 ExtractResourcePlugin::<FfxGrade>::default(),
+                ExtractResourcePlugin::<FfxTone>::default(),
                 ExtractResourcePlugin::<FfxWave>::default(),
                 ExtractResourcePlugin::<FfxSwitches>::default(),
                 ExtractResourcePlugin::<ModernLighting>::default(),

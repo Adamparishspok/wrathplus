@@ -97,6 +97,9 @@ pub struct FogMarch {
     pub lamp_color: [f32; 3],
     /// Screen-space ambient occlusion over the finished frame, 0 off, 1 full (round 4).
     pub ao: f32,
+    /// The occlusion's world radius in yards (1.4 as tuned in round 4) and its gain (2.4); lab LAB_LIGHT2 widens both.
+    pub ao_radius: f32,
+    pub ao_gain: f32,
     /// Rain 0..1: streak sheets over the distance (round 4).
     pub rain: f32,
     pub debug: FogMarchDebug,
@@ -149,6 +152,8 @@ impl Default for FogMarch {
             lamp_count: 0,
             lamp_color: [1.0, 0.72, 0.38],
             ao: 0.0,
+            ao_radius: 1.4,
+            ao_gain: 2.4,
             rain: 0.0,
             debug: FogMarchDebug::Off,
         }
@@ -191,11 +196,13 @@ impl FogMarch {
         for (i, lamp) in self.lamps.iter().enumerate() {
             out[72 + i * 4..76 + i * 4].copy_from_slice(&lamp.to_array());
         }
+        let ao_at = 72 + 4 * MAX_LAMPS;
+        out[ao_at..ao_at + 4].copy_from_slice(&[self.ao_radius.clamp(0.3, 6.0), self.ao_gain.clamp(0.0, 8.0), 0.0, 0.0]);
         out
     }
 }
 
-const UNIFORM_FLOATS: usize = 24 + 12 + 4 * MAX_SPRAY + 16 + 4 + 4 * MAX_LAMPS;
+const UNIFORM_FLOATS: usize = 24 + 12 + 4 * MAX_SPRAY + 16 + 4 + 4 * MAX_LAMPS + 4;
 const UNIFORM_BYTES: u64 = UNIFORM_FLOATS as u64 * 4;
 /// The new frame's share of the temporal blend: about eight frames of memory.
 const TEMPORAL_BLEND: f32 = 0.12;

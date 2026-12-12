@@ -15,11 +15,15 @@ struct FfxCombine {
     // x = zone glow weight `w` (both combines), y = FFXDeath gate (1 while a ghost, no ramp),
     // z = haze mix, w = deband dither on.
     lane: vec4<f32>,
-    // xy = the GlowWave phases `(t mod 3174)/3174` and `(t mod 2805)/2805`, t in ms; zw unused.
+    // xy = the GlowWave phases `(t mod 3174)/3174` and `(t mod 2805)/2805`, t in ms; z = the tone stage's shade
+    // saturation, w = tone stage on (>0.5; [`FfxTone`], lab LAB_LIGHT2, off by default).
     wave: vec4<f32>,
     // The world view's grade ([`FfxGrade`]): x brightness gain, y saturation, z warmth, w contrast;
     // identity (1, 1, 0, 1) elsewhere.
     grade: vec4<f32>,
+    // The tone stage ([`FfxTone`]): x exposure (linear gain), y contrast (power about mid-grey), z shoulder (linear
+    // level the highlight roll-off starts at), w split toning (cool shade, warm light). Read only when wave.w > 0.5.
+    tone: vec4<f32>,
 }
 @group(0) @binding(3) var<uniform> ffx: FfxCombine;
 // The 128×128 wave LUT and its repeat sampler: bound on every combine, sampled only underwater.
@@ -124,8 +128,40 @@ fn combine_body(uv: vec2<f32>, frag_coord: vec2<f32>) -> vec4<f32> {
     let m = max(sum.r, max(sum.g, sum.b));
     let mo = select(m, 0.62 + (m - 0.62) * 0.5, m > 0.62);
     sum = mix(sum, sum * (mo / max(m, 0.0001)), wide);
-    let outg = min(sum, vec3<f32>(1.0));
+    var outg = min(sum, vec3<f32>(1.0));
+    if ffx.wave.w > 0.5 {
+        outg = light2_tone(outg);
+    }
     return combine_out(graded(outg), scene.a, frag_coord);
+}
+
+// The tone stage (LAB_LIGHT2, opt-in; wave.w = 0 skips it, so the default frame is untouched). The frame holds gamma
+// bytes; this decodes to linear light, sets exposure and a filmic contrast on luminance about mid-grey (colour ratios
+// kept, so hue holds), rolls highlights off above the shoulder toward 1 with a little film-like desaturation, tones the
+// shade cool and the light warm, and lifts saturation in the shade (the sky-lit side keeps its colour), then re-encodes.
+fn light2_tone(c: vec3<f32>) -> vec3<f32> {
+    let w = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let lin = srgb_to_linear(c);
+    let y = max(dot(lin, w), 1e-5);
+    let pivot = 0.18;
+    let yc = pivot * pow(ffx.tone.x * y / pivot, ffx.tone.y);
+    let k = clamp(ffx.tone.z, 0.05, 0.95);
+    let ys = select(yc, k + (1.0 - k) * (1.0 - exp(-(yc - k) / (1.0 - k))), yc > k);
+    var o = lin * (ys / y);
+    let t = clamp(log2(max(ys, 1e-5) / pivot) / 6.0 + 0.5, 0.0, 1.0); // 0 deep shade, 0.5 mid-grey, 1 highlight
+    let shade = (1.0 - t) * (1.0 - t);
+    let light = t * t;
+    o = o * (vec3<f32>(1.0) + ffx.tone.w * (shade * vec3<f32>(-0.10, -0.02, 0.14) + light * vec3<f32>(0.06, 0.01, -0.07)));
+    var yo = dot(o, w);
+    o = vec3<f32>(yo) + (o - vec3<f32>(yo)) * (1.0 + ffx.wave.z * shade);
+    let hd = clamp((yc - k) / (1.5 - k), 0.0, 1.0);
+    yo = dot(o, w);
+    o = o + (vec3<f32>(yo) - o) * (0.5 * hd);
+    o = max(o, vec3<f32>(0.0));
+    let m = max(o.r, max(o.g, o.b));
+    o = o / max(m, 1.0);
+    // Back to gamma bytes (the combine's exit decodes once).
+    return select(1.055 * pow(o, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055), o * 12.92, o <= vec3<f32>(0.0031308));
 }
 
 // The live grade on gamma bytes: gain, saturation about Rec.601 luma, warmth (red up, blue down),

@@ -44,6 +44,8 @@ struct FogMarchParams {
     lamp_color: vec4<f32>,
     // Lamps: xyz world position, w strength
     lamps: array<vec4<f32>, 16>,
+    // Screen-space occlusion shape: x world radius (yd), y gain; zw unused.
+    ao_shape: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -393,7 +395,7 @@ fn ao_at(pixel: vec2<i32>, depth: f32) -> f32 {
     if dot(n, view.world_position - p) < 0.0 {
         n = -n;
     }
-    let radius = 1.4;
+    let radius = params.ao_shape.x;
     // World radius to pixels: clip_from_view[1][1] is the focal length over the half height.
     let px_per_yd = view.clip_from_view[1][1] * size.y * 0.5 / max(dist, 0.5);
     let r_px = clamp(radius * px_per_yd, 3.0, 56.0);
@@ -415,7 +417,7 @@ fn ao_at(pixel: vec2<i32>, depth: f32) -> f32 {
         let range = 1.0 - smoothstep(radius * 0.6, radius * 1.8, l);
         occ += max(rise, 0.0) * range;
     }
-    return clamp(occ / f32(TAPS) * 2.4, 0.0, 1.0) * fade * params.mist_color.a;
+    return clamp(occ / f32(TAPS) * params.ao_shape.y, 0.0, 1.0) * fade * params.mist_color.a;
 }
 #endif
 
