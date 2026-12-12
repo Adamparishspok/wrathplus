@@ -191,7 +191,7 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     // Night lane (extra.z): once the sun is well down the sky is a deep blue with a faint glow
     // along the horizon, never the black of a dark Light.dbc stop.
     let dark = (1.0 - smoothstep(-0.16, -0.02, sun.y)) * sky.extra.z;
-    let night_col = mix(vec3<f32>(0.008, 0.014, 0.04), vec3<f32>(0.035, 0.05, 0.10), exp(-h * 9.0));
+    let night_col = mix(vec3<f32>(0.008, 0.014, 0.04), vec3<f32>(0.065, 0.085, 0.16), exp(-h * 7.0)); // 2026-12-11: a brighter horizon glow, so the castle and tree line read as a silhouette against it
     col = mix(col, max(col, night_col), dark * (1.0 - 0.5 * heavy));
 
     // Rayleigh-ish: the horizon whitens through the thick air, by day.

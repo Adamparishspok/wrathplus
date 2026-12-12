@@ -420,7 +420,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     var fres = clamp(0.06 + 0.85 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
     if (refl_on) {
         // water-pass-1: ceiling 0.80 -> 0.60, so the teal body shows between the reflections (the lake read as grey glass).
-        fres = clamp(0.06 + 0.55 * pow(1.0 - ndv, 3.0), 0.0, 0.40); // teal see-through at the shore, a mirror far out
+        fres = clamp(0.06 + 0.55 * pow(1.0 - ndv, 3.0), 0.0, 0.34); // 2026-12-11: ceiling 0.40 -> 0.34, reflections were "overly bright" (PS15) // teal see-through at the shore, a mirror far out
     }
     var rgb = mix(body, sky, fres);
     // Drop rings catch the sky: a pale lift on each ring.
@@ -430,8 +430,15 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     // path rather than a band of white sparkles.
     let h = normalize(to_light + v);
     let nh = max(dot(n_sky, h), 0.0);
-    let sun_up = smoothstep(0.0, 0.2, to_light.y);
-    let sun_col = mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.6);
+    // The shadow light is the moon at night (lab daynight.rs holds it at 12 degrees or more), so `to_light` alone made the
+    // moon's glitter a low gold sun at midnight, as bright as at dusk (PS15 lake_night). Day-ness follows the VISIBLE sun:
+    // gold only while it is up; after dark the path is the moon's, cool and a fraction as strong.
+    var day_k = 1.0;
+    if (dot(w.sky[5].xyz, w.sky[5].xyz) > 0.5) {
+        day_k = smoothstep(-0.05, 0.06, normalize(w.sky[5].xyz).y);
+    }
+    let sun_up = smoothstep(0.0, 0.2, to_light.y) * mix(0.22, 1.0, day_k);
+    let sun_col = mix(vec3<f32>(0.52, 0.62, 0.95), mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.6), day_k);
     rgb += sun_col * (pow(nh, 260.0) * 0.55 + pow(nh, 90.0) * 0.08) * sun_up;
     // Glitter path: sparkles on the wave faces tilted at the sun, confined to a band toward the sun.
     let n_full = normalize(vec3<f32>(slope.x, 1.0, slope.y));
@@ -442,12 +449,12 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     rgb += mix(sun_col, vec3<f32>(1.0, 0.86, 0.55), 0.4) * spark * band * sun_up * (0.35 + 0.65 * open_k);
     // water-pass-2: under a low sun, a gold column on the water toward the sun, broken by the wave faces, with
     // hard sparkles on the faces tilted right at it (WoW Forever refs: the glitter path is the lake's main event).
-    let low_sun = smoothstep(-0.05, 0.10, to_light.y) * (1.0 - smoothstep(0.40, 0.85, to_light.y));
+    let low_sun = smoothstep(-0.05, 0.10, to_light.y) * (1.0 - smoothstep(0.40, 0.85, to_light.y)) * day_k;
     let col2 = pow(az, 48.0) * low_sun;
     let rip2 = smoothstep(0.25, 0.75, pow(nhf, 10.0));
     let gold2 = vec3<f32>(1.0, 0.70, 0.36) * mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.5);
-    rgb = mix(rgb, gold2, col2 * 0.30 * (0.2 + 0.8 * rip2));
-    rgb += vec3<f32>(1.0, 0.78, 0.45) * pow(nhf, 70.0) * col2 * 0.9;
+    rgb = mix(rgb, gold2, col2 * 0.17 * (0.2 + 0.8 * rip2));
+    rgb += vec3<f32>(1.0, 0.78, 0.45) * pow(nhf, 70.0) * col2 * 0.45;
 
     // Lamp and window light reflected as vertical glow streaks: each point light mirrored below the
     // surface, matched against the view ray with a narrow horizontal and long vertical spread,
@@ -500,7 +507,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
         );
         far_glow += wow_light.points[2u * i + 1u].rgb * (col_w * down * broken * fade);
     }
-    rgb += min(far_glow * 0.30, vec3<f32>(0.9)); // FARGLOW
+    rgb += min(far_glow * 0.21, vec3<f32>(0.9)); // FARGLOW (0.30 -> 0.21: reflections overpowered their lights, PS16)
 
     // Opacity: clear shallows, solid depths, more mirror-like at grazing angles.
     var alpha = mix(0.3, 0.92, k);
@@ -512,7 +519,7 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     alpha = max(alpha, foam * 0.92);
 
     // Soft waterline: fade to nothing as the surface meets the ground.
-    alpha = alpha * smoothstep(0.0, 0.10, d + foam * 0.06);
+    alpha = alpha * smoothstep(0.0, 0.30, d + foam * 0.06); // depth fade (was 0.10): clear shallows melt into the bank
 
     // Aerial haze: far water dissolves into the sky colour (warmer toward the sun) well before the fog wall.
     let haze_k = smoothstep(90.0, 600.0, gdist) * 0.75;
@@ -636,9 +643,15 @@ fn shore_foam(uv: vec2<f32>, t: f32, d: f32) -> f32 {
     let fn1 = nmap(uv * 1.1 + vec2<f32>(0.006, -0.004) * t, 3.0, 5.0).b;
     let fn2 = nmap(uv * 3.1 + vec2<f32>(-0.01, 0.008) * t, 5.0, 17.0).b;
     let breathe = 0.5 + 0.5 * sin(t * 1.1 + fn1 * 6.2832);
-    let reach = 0.16 + 0.17 * breathe;
+    // 2026-12-11 (render lane, PS15: "abrupt shorelines"): a wider breathing band (0.28 to 0.58 yd of depth, was 0.16 to 0.33),
+    // plus a thinner broken wash line trailing behind it, so the water edge is a soft foamy margin and not a clean cut.
+    let reach = 0.28 + 0.30 * breathe;
     let band = 1.0 - smoothstep(0.0, reach, d);
-    return smoothstep(0.45, 0.62, band * 0.95 + (fn1 * 0.5 + fn2 * 0.5 - 0.5) * 1.1);
+    let wash_reach = reach * 1.9;
+    let wash = (1.0 - smoothstep(reach * 1.25, wash_reach, d)) * smoothstep(reach * 0.9, reach * 1.25, d);
+    let lead = smoothstep(0.45, 0.62, band * 0.95 + (fn1 * 0.5 + fn2 * 0.5 - 0.5) * 1.1);
+    let trail = smoothstep(0.62, 0.80, wash * 0.9 + (fn2 - 0.5) * 0.9) * 0.55;
+    return max(lead, trail);
 }
 
 // The frame's encoding back to gamma: the transmission copy holds linear light on the HDR lane.

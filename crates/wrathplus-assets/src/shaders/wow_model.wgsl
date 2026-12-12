@@ -898,8 +898,10 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         lit_ent = mix(lit_doodad, hard, clamp(f, 0.0, 1.0));
     }
     // A faint moon-blue floor on units, so a figure reads as a silhouette on the darkest night; far below any day value.
+    // 2026-12-11 (render lane, PS15 lake_night: "player armour nearly black"): the floor was 0.03/0.04/0.06, below what a dark
+    // armour albedo turns into anything readable. By day it is far under the lit value, so only night sees the new floor.
     if (is_entity) {
-        lit_ent = max(lit_ent, vec3<f32>(0.030, 0.038, 0.060));
+        lit_ent = max(lit_ent, vec3<f32>(0.075, 0.095, 0.150));
     }
     let lit_exterior = select(lit_nl, lit_ent, use_doodad_shade);
     // WMO interior groups (`groupFlags & 0x48 == 0`) by batch class (`tint.w`): INT (1) is unlit
@@ -1090,7 +1092,11 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
             + wow_light.light_diffuse.rgb * (sun_visibility * (0.45 + 1.2 * back * back)))
             * (m2_knobs.x * fres);
         let torch_rim = 0.6 * min(in.point_lit, vec3<f32>(1.0)) * (m2_knobs.x * fres);
-        lit_rgb += min(sky_rim, RIM_CAP * lit_rgb) + torch_rim;
+        // Night and overcast: a moon-blue edge that does not scale with the (tiny) lit colour, so the silhouette of a dark
+        // plate figure reads against the dark ground by sky/moon fill (render lane 2026-12-11).
+        let dim_day = 1.0 - smoothstep(0.12, 0.45, max(wow_light.light_diffuse.r, max(wow_light.light_diffuse.g, wow_light.light_diffuse.b)));
+        let night_rim = vec3<f32>(0.10, 0.14, 0.26) * (fres * m2_knobs.x * dim_day);
+        lit_rgb += min(sky_rim, RIM_CAP * lit_rgb) + torch_rim + night_rim;
     }
     // Plate glint (`points[511].z`, WOW_M2_SPEC): Blinn on the shared key, opaque character
     // batches only, masked by the INVERTED texel alpha (1 − a), so an unmasked opaque texture
@@ -1103,6 +1109,17 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         let key_c = wow_light.light_diffuse.rgb * sun_visibility + 0.5 * min(in.point_lit, vec3<f32>(1.0));
         let spec = key_c * (pow(max(dot(n_lit, hv), 0.0), 28.0) * (1.0 - clamp(base_color.a, 0.0, 1.0)) * m2_knobs.z);
         lit_rgb += min(spec, 0.35 * albedo);
+    }
+    // Rain wetness on everything outdoors (render lane 2026-12-11; PS16: "ground does not appear wet", wet rooftops, darker timber):
+    // the lab packs wetness into row 20.z as 1 + wet. Albedo darkens and turns a little richer, and faces turned up (roofs, tops of
+    // crates, plate shoulders) pick up a cool sky sheen at grazing angles.
+    let wet_m = clamp(wow_light.point_count.z - 1.0, 0.0, 1.0);
+    if (wet_m > 0.0 && !is_emissive && !is_interior && !is_wmo) {
+        let wn_up = clamp(n_lit.y, 0.0, 1.0);
+        let wv = normalize(view.world_position.xyz - in.world_position.xyz);
+        let wf = pow(1.0 - clamp(dot(n_lit, wv), 0.0, 1.0), 3.0);
+        lit_rgb *= 1.0 - 0.20 * wet_m;
+        lit_rgb += wow_light.fog_color.rgb * (wet_m * (0.05 + 0.22 * wf) * (0.4 + 0.6 * wn_up));
     }
     var rgb = select(lit_rgb, unlit_rgb, is_emissive) + stage_add;
     if (is_wmo && m.wmo_unified.w > 0.5) {
@@ -1150,7 +1167,7 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         if (!interior_fogged && wow_light.point_count.z > 0.5) {
             let hd = length(in.world_position.xyz - view.world_position.xyz);
             let fl = dot(fog_rgb, vec3<f32>(0.30, 0.55, 0.15));
-            let warm = mix(fog_rgb, vec3<f32>(fl) * vec3<f32>(1.04, 1.07, 0.86), 0.7);
+            let warm = mix(fog_rgb, vec3<f32>(fl) * vec3<f32>(0.90, 1.0, 1.10), 0.55);
             fog_rgb = mix(warm, fog_rgb, smoothstep(300.0, 650.0, hd));
         }
         if (fog_policy == 1u) { fog_rgb = vec3<f32>(0.0); }

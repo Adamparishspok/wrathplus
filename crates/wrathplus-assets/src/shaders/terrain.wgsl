@@ -586,7 +586,10 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         if (wow_light.point_count.z > 0.5) {
             let hd = length(in.world_position.xyz - view.world_position.xyz);
             let fl = dot(haze_col, vec3<f32>(0.30, 0.55, 0.15));
-            let warm = mix(haze_col, vec3<f32>(fl) * vec3<f32>(1.04, 1.07, 0.86), 0.7);
+            // 2026-12-11 (render lane): the yellow-olive tint (1.04, 1.07, 0.86 at 0.7) put one brown wash over everything inside
+            // 300 yd at dusk, so the village, hills and castle read one layer. Cool blue-grey now (ChatGPT PS16: foreground cool, mid-distance blue-grey, far horizon warm), and the far end of this ramp
+            // (300 to 650 yd) is the fog colour, which the lab pulls to the sky's own horizon colour: layers separate by tint.
+            let warm = mix(haze_col, vec3<f32>(fl) * vec3<f32>(0.90, 1.0, 1.10), 0.55);
             haze_col = mix(warm, haze_col, smoothstep(300.0, 650.0, hd));
         }
         tuned = mix(haze_col, tuned, factor);

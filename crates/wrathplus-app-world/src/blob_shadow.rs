@@ -163,6 +163,7 @@ fn update_shadows(
     images: Res<Assets<Image>>,
     decals: WorldDecal,
     unit_alpha: wrathplus_world::model_fade::UnitRenderAlpha,
+    suns: Query<&DirectionalLight>,
     owners: Query<
         (
             &Transform,
@@ -192,6 +193,15 @@ fn update_shadows(
     // Apart from `n_no_owner`: an undrawn body still has an owner.
     let mut n_undrawn = 0u32;
     let surface_count = decals.receiver_count();
+    // With a shadow-casting sun the blob is only a contact shadow: tighter and softer (`LAB_CONTACT=0` hides it again).
+    let contact = suns.iter().any(|s| s.shadows_enabled);
+    let (box_k, alpha_k) = if !contact {
+        (1.0, 1.0)
+    } else if std::env::var("LAB_CONTACT").as_deref() == Ok("0") {
+        (0.0, 0.0)
+    } else {
+        (0.62, 0.7)
+    };
     for (shadow, mut key, mut verts) in &mut shadows {
         n_total += 1;
         let Ok((unit, anims, is_self, mount_child, drawn)) = owners.get(shadow.owner) else {
@@ -221,7 +231,7 @@ fn update_shadows(
             continue;
         };
         // Clamp into ±5 pre-scale, then scale.
-        let s = (unit.scale.x * extra_scale).max(0.0);
+        let s = (unit.scale.x * extra_scale * box_k).max(0.0);
         let bmin = clip
             .bounds_min
             .clamp(Vec3::splat(-BOX_CLAMP), Vec3::splat(BOX_CLAMP))
@@ -238,7 +248,7 @@ fn update_shadows(
         }
         // The unit's render alpha from the root, which also tells a pending appear fade (zero)
         // from a settled unit, and carries the first-person fade.
-        let alpha = unit_alpha.get(shadow.owner);
+        let alpha = unit_alpha.get(shadow.owner) * alpha_k;
         if alpha <= 0.0 {
             hide(&mut key, &mut verts);
             continue;
@@ -416,10 +426,9 @@ fn push_shadows(
 ) {
     let Some(assets) = assets else { return };
     let Ok(cam) = cam.single() else { return };
-    // A shadow-casting sun draws every unit's real shadow; the blob would be a second one.
-    if suns.iter().any(|s| s.shadows_enabled) {
-        return;
-    }
+    // A shadow-casting sun draws every unit's real shadow; the blob stays as a small soft contact shadow under the feet
+    // (`update_shadows` shrinks and fades it then), so boots never float, in rain and at noon with no cast shadow either.
+    let _ = &suns;
     for (entity, key, verts) in &shadows {
         if verts.0.is_empty() {
             continue;

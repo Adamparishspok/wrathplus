@@ -9,7 +9,7 @@
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
     view_transformations::position_world_to_clip,
-    mesh_view_bindings::globals,
+    mesh_view_bindings::{globals, view},
 }
 
 struct CoverPush {
@@ -102,6 +102,19 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     return out;
 }
 
+// The terrain shader's slow ground noise (terrain.wgsl `tp_noise`, same constants): the cover reads the same banks and
+// warm/cool drift as the ground under it, so a tuft does not glare against dull soil or hide in a lush patch.
+fn tp_hash(c: vec2<f32>) -> f32 {
+    return fract(sin(dot(c, vec2<f32>(127.1, 311.7))) * 43758.5453);
+}
+fn tp_noise(x: vec2<f32>) -> f32 {
+    let i = floor(x);
+    let f = fract(x);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(tp_hash(i), tp_hash(i + vec2<f32>(1.0, 0.0)), u.x),
+               mix(tp_hash(i + vec2<f32>(0.0, 1.0)), tp_hash(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
+}
+
 // Contact shade: the lowest ~0.45 yd of every tuft darkens toward the root (x0.5 at the root), like grass in its own shadow.
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -118,6 +131,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let lum = dot(rgb, vec3<f32>(0.299, 0.587, 0.114));
     rgb = mix(vec3<f32>(lum), rgb, 0.68);
     rgb = rgb * vec3<f32>(1.0 + 0.10 * (id - 0.5), 1.0, 1.0 - 0.16 * (id - 0.5)) * (0.86 + 0.24 * id2);
+    // Ground tie: the terrain's own macro banks and drift at this spot (full strength from 70 yd, a share of it close up),
+    // and the ground's own dryness (the lower the bank, the more the tuft yellows and dulls like the soil under it).
+    let wp = in.world_position.xyz;
+    let cam_d = length(wp - view.world_position.xyz);
+    let far_k = mix(0.45, 1.0, smoothstep(70.0, 240.0, cam_d));
+    let m1 = tp_noise(wp.xz / 150.0 + vec2<f32>(17.3, 5.1));
+    let m2 = tp_noise(wp.xz / 45.0 + vec2<f32>(3.7, 41.9));
+    let bank = (m1 * 0.65 + m2 * 0.35) - 0.5;
+    let drift = tp_noise(wp.xz / 210.0 + vec2<f32>(91.0, 13.0)) - 0.5;
+    rgb = rgb * vec3<f32>(1.0 + 0.10 * drift, 1.0, 1.0 - 0.12 * drift) * (1.0 + 0.30 * bank * far_k);
+    let dry = clamp(-bank * 2.0, 0.0, 1.0) * far_k;
+    rgb = mix(rgb, vec3<f32>(dot(rgb, vec3<f32>(0.299, 0.587, 0.114))) * vec3<f32>(1.10, 1.0, 0.72), 0.25 * dry);
     pbr_input.material.base_color = vec4<f32>(rgb * ao, pbr_input.material.base_color.a);
 #endif
     var out: FragmentOutput;

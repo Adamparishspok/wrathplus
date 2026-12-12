@@ -130,7 +130,8 @@ fn cell_seed(tile: (i32, i32), a: u16, b: u16) -> u64 {
 /// Grass records (see the module doc) to `[model, x, y, z, yaw, scale]` rows, appending the grass models to `models`.
 static RINGS: std::sync::OnceLock<[(usize, f32); 2]> = std::sync::OnceLock::new();
 
-fn expand_grass(tile: (i32, i32), g: &GrassDef, grs: &[u8], models: &mut Vec<ModelDef>, rows: &mut Vec<[f32; 6]>) {
+/// `slopes` gets one (gx, gy) ground slope per pushed row, so a ring twin offset from its centre can follow the ground.
+fn expand_grass(tile: (i32, i32), g: &GrassDef, grs: &[u8], models: &mut Vec<ModelDef>, rows: &mut Vec<[f32; 6]>, slopes: &mut Vec<(f32, f32)>) {
     let first: Vec<usize> = g
         .sets
         .iter()
@@ -166,6 +167,7 @@ fn expand_grass(tile: (i32, i32), g: &GrassDef, grs: &[u8], models: &mut Vec<Mod
             let yaw = next(&mut s) * std::f32::consts::TAU;
             // the ground under a member: the centre's height along its slope
             rows.push([(first[set] + mi) as f32, cx + dx, cy + dy, z0 + gx * dx + gy * dy - 0.05, yaw, sc]);
+            slopes.push((gx, gy));
         }
     }
 }
@@ -184,6 +186,8 @@ fn load(dir: &PathBuf, (tx, ty): (i32, i32)) -> Option<Tile> {
             return None;
         }
     };
+    let mut slopes: Vec<(f32, f32)> = Vec::new();
+    let mut slope_base = usize::MAX;
     if let Some(g) = &f.grass {
         let mut grs = Vec::new();
         if let Ok(z) = std::fs::read(dir.join(format!("{tx}_{ty}.grs"))) {
@@ -192,7 +196,8 @@ fn load(dir: &PathBuf, (tx, ty): (i32, i32)) -> Option<Tile> {
                 grs.clear();
             }
         }
-        expand_grass((tx, ty), g, &grs, &mut f.models, &mut f.p);
+        slope_base = f.p.len();
+        expand_grass((tx, ty), g, &grs, &mut f.models, &mut f.p, &mut slopes);
     }
     // Grass is the entity hog (tens of thousands of tufts in view), so it streams on a finer cell grid and fades by
     // distance: every tuft stands to a hashed share of its range (full cover close, thinning outward), and jittered
@@ -219,8 +224,10 @@ fn load(dir: &PathBuf, (tx, ty): (i32, i32)) -> Option<Tile> {
         }
         g.rows.push((row[0] as u16, [row[1], row[2], row[3], row[4], row[5]]));
     };
-    for row in &f.p {
+    for (ri, row) in f.p.iter().enumerate() {
         let Some(md) = f.models.get(row[0] as usize) else { continue };
+        // the ground slope under an expanded grass row (0 for a placed one): twins stand on it, not on the centre's plane
+        let (gx, gy) = ri.checked_sub(slope_base).and_then(|i| slopes.get(i)).copied().unwrap_or((0.0, 0.0));
         if md.k != "grass" || flat {
             put(row, md, md.r);
             continue;
@@ -239,7 +246,7 @@ fn load(dir: &PathBuf, (tx, ty): (i32, i32)) -> Option<Tile> {
         for (n, f) in rings {
             for _ in 0..n {
                 let (dx, dy) = ((next(&mut s) - 0.5) * 2.6, (next(&mut s) - 0.5) * 2.6);
-                let twin = [row[0], row[1] + dx, row[2] + dy, row[3], next(&mut s) * std::f32::consts::TAU, row[5] * (0.75 + 0.25 * next(&mut s))];
+                let twin = [row[0], row[1] + dx, row[2] + dy, row[3] + gx * dx + gy * dy, next(&mut s) * std::f32::consts::TAU, row[5] * (0.75 + 0.25 * next(&mut s))];
                 put(&twin, md, md.r * f);
             }
         }
@@ -629,7 +636,7 @@ mod tests {
         rec.extend_from_slice(&[0, 0]);
         let run = || {
             let (mut m, mut rows) = (Vec::new(), Vec::new());
-            expand_grass((4, 5), &g, &rec, &mut m, &mut rows);
+            expand_grass((4, 5), &g, &rec, &mut m, &mut rows, &mut Vec::new());
             (m.len(), rows)
         };
         let (n, a) = run();

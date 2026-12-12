@@ -956,6 +956,12 @@ pub(crate) fn make_unlit(
     let mut retarget: Vec<(Entity, StandardMaterial, [f32; 3])> = Vec::new();
     let gain = gains.get(ready.entity).map_or(1.0, |g| g.0);
     let lit = crate::tuning::WorldTuning::get(&tuning).model_light.lit && !lab_modern();
+    // Held weapons and shields (gen/gear, not armour shells) keep a little sheen, so a sword does not melt into the dark plate
+    // behind it (PS15: "sword merges with the body"). `LAB_WEAPON_SPEC=0` restores the matte look.
+    let is_weapon = std::env::var("LAB_WEAPON_SPEC").as_deref() != Ok("0")
+        && roots.get(ready.entity).ok().and_then(|r| r.0.path()).map(|p| p.to_string()).is_some_and(|p| {
+            p.contains("gen/gear/") && !["shell", "helmet", "breastplate", "legs", "boots", "gloves", "cloak", "lantern", "skin", "newart_"].iter().any(|k| p.contains(k))
+        });
     let mut n = 0;
     // Images of this prop whose cap is still running on the compute pool (texcap): the prop is hidden until they are back.
     let mut cap_wait: Vec<AssetId<Image>> = Vec::new();
@@ -967,6 +973,10 @@ pub(crate) fn make_unlit(
                 m.metallic = 0.0;
                 m.perceptual_roughness = 1.0;
                 m.reflectance = 0.0;
+                if is_weapon {
+                    m.perceptual_roughness = 0.38;
+                    m.reflectance = 0.65;
+                }
                 lit_set.0.insert(h.0.id());
                 let mname = mat_names.get(e).ok().map(|n| n.0.as_str());
                 let swirled = swirl_params.enabled && swirl::claim(&mut swirl_set, &h.0, m, mname, &assets);

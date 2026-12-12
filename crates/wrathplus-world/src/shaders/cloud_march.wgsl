@@ -110,7 +110,7 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
 // Cumulus: a low-frequency coverage map (Perlin-Worley) shaped by a height profile (flat base, cauliflower top that
 // rises where the coverage is deep), eroded by billow and wisp Worley from the volume, most at the top and at the
 // thin edges. `lod` is the mip for the pixel's footprint (the deck is squashed near the horizon).
-const MASS_FREQ: f32 = 0.26;  // one volume tile over ~3.8 deck units: a mass is about a unit wide
+const MASS_FREQ: f32 = 0.18;  // 2026-12-11 (render lane, was 0.26): bigger masses, about 1.4 units wide; PS15 said "small blurry blobs"
 const SLAB_K: f32 = 2.2;      // slab heights per deck unit, for the sun taps and the vertical texture axis
 
 fn vol_sample(q: vec2<f32>, hn: f32, lod: f32) -> vec4<f32> {
@@ -122,7 +122,7 @@ fn mass_dens(q: vec2<f32>, hn: f32, thr: f32, lod: f32) -> vec3<f32> {
     // Two scales of weather: the mass field, and a slow bank field over it that opens clear gaps and merges banks.
     let bank = vol_sample(q * MASS_FREQ * 0.30, 0.5, lod).r;
     let m = vol_sample(q * MASS_FREQ, 0.0, lod).r + 0.52 * (bank - 0.5);
-    let cov = smoothstep(thr, thr + 0.30, m);
+    let cov = smoothstep(thr, thr + 0.22, m); // was +0.30: a firmer edge, so the masses read as defined clouds
     let b = vol_sample(q * MASS_FREQ * 1.3, hn * 0.5, lod + 0.3).b;
     let tw = params.tune.w;
     // Tops rise where the mass is deep and vary lump to lump (towers and domes); bases hang in bumps.

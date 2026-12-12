@@ -92,7 +92,12 @@ struct QuestMarkerRoot {
     no_anchor: bool,
     /// The armed bob: raised (anim 190), low (anim 0), or `None`, not yet posed.
     raised: Option<bool>,
+    /// Frames spent waiting for the unit's attachment table (the head-height fallback starts after a grace period).
+    waited: u32,
 }
+
+/// Head height (unit-local yards) for a unit with no M2 body.
+const FALLBACK_HEAD: f32 = 2.25;
 
 /// The attach seat under the unit's overhead joint, at the attachment offset. It carries the
 /// marker's joints and plain meshes, and [`bake_seat_scale`] bakes the `1/L` into its transform.
@@ -199,6 +204,7 @@ fn sync_markers(
                     slot: None,
                     no_anchor: false,
                     raised: None,
+                    waited: 0,
                 },
                 Transform::IDENTITY,
                 Visibility::default(),
@@ -258,39 +264,46 @@ fn build_markers(
         // frame late over its questgiver would be seen.
         forms.ensure_now_rigged(&marker.handle, &model.submeshes, &mut mesh_assets);
         // Absent while the unit's model loads, and for good on a unit without one.
-        let Some((unit, anchor)) = index
-            .0
-            .get(&marker.npc)
-            .and_then(|&e| Some((e, anchors.get(e).ok()?)))
-        else {
+        let Some(&unit) = index.0.get(&marker.npc) else {
             continue;
         };
         // This pass's slot, `0x6074c0`'s pick: 29 while mounted if the body authors it, else 18.
-        // Neither: never parented, so invisible, as in the reference.
-        let Some(slot) = overhead_slot(anchor, mounts.contains(unit)) else {
-            debug!(
-                "quest_markers: {:#x} has no overhead attachment (18/29) — marker never parents (invisible, the client's own behavior)",
-                marker.npc
-            );
-            marker.no_anchor = true;
-            continue;
-        };
-        let Some(&(bone, offset)) = anchor.points.get(&slot) else {
-            continue; // unreachable: `overhead_slot` read this table
-        };
-        // No pose yet, or its bones not composed yet: the rig is still coming up, so retry next frame
-        // (latching here hid every marker whose unit streamed in ahead of its first pose).
-        let Some(joint) = poses
-            .get_mut(unit)
-            .ok()
-            .and_then(|mut pose| pose.anchor_for(&mut commands, unit, bone))
-        else {
-            continue;
+        let picked = anchors.get(unit).ok().and_then(|anchor| {
+            let slot = overhead_slot(anchor, mounts.contains(unit))?;
+            let &(bone, offset) = anchor.points.get(&slot)?;
+            Some((slot, bone, offset))
+        });
+        let (slot, joint, seat_offset) = match picked {
+            Some((slot, bone, offset)) => {
+                // No pose yet, or its bones not composed yet: the rig is still coming up, so retry next frame
+                // (latching here hid every marker whose unit streamed in ahead of its first pose).
+                let Some(joint) = poses
+                    .get_mut(unit)
+                    .ok()
+                    .and_then(|mut pose| pose.anchor_for(&mut commands, unit, bone))
+                else {
+                    continue;
+                };
+                (slot, joint, offset)
+            }
+            None => {
+                // Render lane 2026-12-11: our NPCs are glTF figures with no M2 body (client log: "m2 attached false"), so no
+                // unit has a PlayerName attachment and the reference's rule ("never parented, invisible") hid every
+                // marker over every quest giver. After a grace period for a body still streaming, hang the seat on the
+                // unit itself at head height (the hero rig at the NPC render scale is about 2 yd tall), a little higher
+                // than the name so the marker clears it.
+                marker.waited += 1;
+                if marker.waited < 60 {
+                    continue;
+                }
+                info!("quest_markers: {:#x} has no overhead attachment (18/29): seat on the unit at head height", marker.npc);
+                (0, unit, Vec3::Y * FALLBACK_HEAD)
+            }
         };
 
         // The seat rides the attach joint's live bone. The `!` models animate through the doodad
         // rail (sequence 0, anim 0); the all-billboard `?` models have nothing to skin.
-        let seat_tf = Transform::from_translation(offset);
+        let seat_tf = Transform::from_translation(seat_offset);
         let host = model
             .submeshes
             .iter()
@@ -393,6 +406,9 @@ fn build_markers(
                 .insert(wrathplus_world::rig_anim::RigFrame(h.root));
             h.finish(&mut commands);
         }
+        // The unit root is hidden under a glTF figure (its M2 body never draws), and `Inherited` visibility would hide the
+        // marker with it: the fallback seat forces itself visible (render lane 2026-12-11, dbg: inherited false).
+        commands.entity(seat).insert(Visibility::Visible);
         marker.seat = Some(seat);
         marker.slot = Some(slot);
     }
@@ -555,6 +571,7 @@ mod tests {
             slot,
             no_anchor: false,
             raised: None,
+            waited: 0,
         }
     }
 
