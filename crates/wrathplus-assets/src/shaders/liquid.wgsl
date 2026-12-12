@@ -416,11 +416,17 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     var sky = mix(select(lake_sky(vec3<f32>(r.x, abs(r.y), r.z), sky_fb), lake_sky_refl(vec3<f32>(r.x, abs(r.y), r.z), sky_fb), refl_on), sky_fb, select(select(0.6, 0.8, v2), 0.15, refl_on)) * select(0.85, 1.0, refl_on);
     if (refl_on) {
         sky = lake_refl_mirror(sky, world_pos, v, slope_sky, gdist);
+        // round 3 ("reflections look metallic"): the mirror is tinted by the water (teal body), flattened toward its own
+        // luminance and capped, so it reads as a wet surface and not chrome.
+        let sky_l = dot(sky, vec3<f32>(0.3, 0.5, 0.2));
+        sky = mix(vec3<f32>(sky_l), sky, 0.78) * vec3<f32>(0.82, 0.95, 0.97);
+        sky = mix(sky, body * 1.5 + vec3<f32>(0.05), 0.28);
+        sky = min(sky, vec3<f32>(0.78));
     }
     var fres = clamp(0.06 + 0.85 * pow(1.0 - ndv, 3.0), 0.0, 1.0);
     if (refl_on) {
         // water-pass-1: ceiling 0.80 -> 0.60, so the teal body shows between the reflections (the lake read as grey glass).
-        fres = clamp(0.06 + 0.50 * pow(1.0 - ndv, 3.0), 0.0, 0.27); // 2026-12-12: ceiling 0.34 -> 0.27 (PS16: reflections too bright, metallic) // 2026-12-11: ceiling 0.40 -> 0.34, reflections were "overly bright" (PS15) // teal see-through at the shore, a mirror far out
+        fres = clamp(0.05 + 0.44 * pow(1.0 - ndv, 3.4), 0.0, 0.23); // 2026-12-12: ceiling 0.34 -> 0.27 (PS16: reflections too bright, metallic) // 2026-12-11: ceiling 0.40 -> 0.34, reflections were "overly bright" (PS15) // teal see-through at the shore, a mirror far out
     }
     var rgb = mix(body, sky, fres);
     // Drop rings catch the sky: a pale lift on each ring.

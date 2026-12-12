@@ -373,7 +373,8 @@ pub(super) fn push_ring(
         .anchored(state.key.feet)
         .rung(
             wrathplus_world::sky_order::Rung::RING,
-            wrathplus_world::sky_order::Rung::DECAL_RASTER,
+            // render lane round 3: a stronger raster bias, so the selection ring draws over short ground cover (grass hid it)
+            wrathplus_world::sky_order::Rung::DECAL_RASTER * 48,
         );
     batch.extend(state.verts.iter().map(|v| EffectVertex {
         pos: v.pos,

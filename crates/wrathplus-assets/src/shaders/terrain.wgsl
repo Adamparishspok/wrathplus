@@ -750,6 +750,13 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
             factor = exp(-optical_depth);
         }
         factor *= classic_haze(in.world_position.xyz);
+        // Render lane round 3: thin the haze in the 150 to 400 yd band (a third of what it takes returns), easing out to 900 yd,
+        // so far hills keep grass, rock and forest colour; each further ridge is still hazier, so the layers still step bluer.
+        if (wow_light.point_count.z > 0.5) {
+            let hd3 = length(in.world_position.xyz - view.world_position.xyz);
+            let band = smoothstep(120.0, 200.0, hd3) * (1.0 - smoothstep(400.0, 900.0, hd3));
+            factor = factor + (1.0 - factor) * 0.34 * band;
+        }
         dbg_fog = factor;
         // Mid-distance haze tint (painted maps, 2026-12-07, lab pv11-slope-noon): the blue fog colour washed hills at 150 to
         // 400 yd to one blue-grey. Up to about 300 yd the haze is a warmer, paler green-grey at the fog's own brightness, so

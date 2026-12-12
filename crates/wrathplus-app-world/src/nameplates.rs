@@ -248,6 +248,9 @@ impl NamePaint {
     // base_color as-is, and the frame decodes once at FFXGlow.
     fn color(self) -> Color {
         match self {
+            // Render lane round 3: a hostile name is a lighter coral (#FF7A63, raw bytes) so it reads over grass and dark ground;
+            // the selection ring keeps the reference's pure red.
+            Self::Variant(RingVariant::Hostile) => Color::linear_rgb(1.0, 0.478, 0.388),
             Self::Variant(v) => v.color(),
             Self::Flash => Color::linear_rgb(1.0, 0.0, 0.0), // seed: the wave's G=0 endpoint
         }
@@ -985,7 +988,7 @@ mod tests {
         );
     }
 
-    const RED: Color = Color::linear_rgb(1.0, 0.0, 0.0);
+    const RED: Color = Color::linear_rgb(1.0, 0.478, 0.388);
 
     /// Pinned against the build over every pair of cases, both ways: an unflagged `<AFK>Bob`
     /// equals a flagged `Bob`, as the built strings do.

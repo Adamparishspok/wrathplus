@@ -122,7 +122,7 @@ fn mass_dens(q: vec2<f32>, hn: f32, thr: f32, lod: f32) -> vec3<f32> {
     // Two scales of weather: the mass field, and a slow bank field over it that opens clear gaps and merges banks.
     let bank = vol_sample(q * MASS_FREQ * 0.30, 0.5, lod).r;
     let m = vol_sample(q * MASS_FREQ, 0.0, lod).r + 0.52 * (bank - 0.5);
-    let cov = smoothstep(thr, thr + 0.22, m); // was +0.30: a firmer edge, so the masses read as defined clouds
+    let cov = smoothstep(thr, thr + 0.13, m); // 2026-12-12 round 3: +0.22 -> +0.13, defined edges ("blurry shapes") // was +0.30: a firmer edge, so the masses read as defined clouds
     let b = vol_sample(q * MASS_FREQ * 1.3, hn * 0.5, lod + 0.3).b;
     let tw = params.tune.w;
     // Tops rise where the mass is deep and vary lump to lump (towers and domes); bases hang in bumps.
@@ -213,10 +213,18 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             break;
         }
     }
-    let cirrus = smoothstep(thr + 0.12, thr + 0.40, fbm(vec2<f32>(p.x * 0.8 + p.y * 0.15, p.y * 1.25) + (vec2<f32>(fbm(p * 0.35 + vec2<f32>(3.0, 7.0), 3), fbm(p * 0.35 + vec2<f32>(9.0, 1.0), 3)) - 0.5) * 1.6 + vec2<f32>(11.0, 4.0), 5)) * 0.20 * (1.0 - acc) * far;
+    // Second, higher layer (round 3): broken altocumulus, crisp cloudlets (a Worley cell core times a coverage field), not a
+    // smeared haze. Flatter and smaller than the cumulus deck below it; the composite draws it white-ish behind.
+    let pc = dir.xz / (dir.y * 0.55 + 0.08) * 3.2 + drift * 1.7 + vec2<f32>(5.0, 9.0);
+    let thr2 = 0.64 - 0.26 * params.misc.x;
+    let field = fbm(pc * 0.32 + vec2<f32>(2.0, 6.0), 4);
+    let cells = 1.0 - smoothstep(0.18, 0.46, worley(pc * 1.15));
+    let cirrus = smoothstep(thr2, thr2 + 0.05, field) * (0.25 + 0.75 * cells) * smoothstep(0.30, 0.42, 0.55 * field + 0.45 * cells) * 0.62 * (1.0 - acc) * far;
     let lit = clamp(light / max(acc, 0.001) * 1.22, 0.0, 1.0);
     let thick = 1.0 - exp(-od_total * 0.55);
-    return vec4<f32>(acc, lit, thick, cirrus);
+    // firmer cumulus alpha: a steeper shoulder so the rim is a defined edge and not a halo
+    let acc_out = smoothstep(0.03, 0.62, acc);
+    return vec4<f32>(acc_out, lit, thick, cirrus);
 }
 #endif
 

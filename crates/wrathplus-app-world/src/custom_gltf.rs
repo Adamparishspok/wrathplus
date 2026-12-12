@@ -37,6 +37,7 @@
 use std::path::Path;
 
 mod aura_models;
+mod contact;
 pub(crate) mod cover_fx;
 pub(crate) mod terrain_rock;
 mod flames;
@@ -226,6 +227,7 @@ impl Plugin for CustomGltfPlugin {
                     app.add_systems(Update, cover_fx::update_push);
                 }
             }
+            app.add_plugins(contact::ContactPlugin);
             bevy::asset::embedded_asset!(app, "terrain_rock.wgsl");
             app.add_plugins(MaterialPlugin::<terrain_rock::TerrainRockMaterial>::default())
                 .init_resource::<terrain_rock::TerrainRockKit>()
