@@ -250,11 +250,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let base = mix(texel.rgb, vec3<f32>(min(grey0 * 1.12, 1.0)) * vec3<f32>(0.985, 0.995, 1.0), 0.75 * high);
         let lc = mix(cw.light.rgb, vec3<f32>(1.0, 0.99, 0.97), 0.7 * high);
         let top = mix(base, lc, select(0.25, 0.42 + 0.30 * (1.0 - high), vol && cw.weather.x > 2.5));
-        let under_c = select(vec3<f32>(0.62, 0.66, 0.80), select(vec3<f32>(0.50, 0.57, 0.76), vec3<f32>(0.40, 0.50, 0.76), vol_l2), cw.weather.x > 2.5);
+        let under_c = select(vec3<f32>(0.62, 0.66, 0.80), select(vec3<f32>(0.50, 0.57, 0.76), vec3<f32>(0.36, 0.46, 0.72), vol_l2), cw.weather.x > 2.5);
         // Round 4: at a low sun the shaded base is a warm rose-violet, not the noon blue-grey (it read pastel blue on a pink dusk).
         let low_sun = (1.0 - smoothstep(0.04, 0.40, l.y)) * select(0.0, 1.0, cw.weather.x > 2.5);
         let under = base * mix(mix(under_c, vec3<f32>(0.66, 0.50, 0.60), 0.75 * low_sun), vec3<f32>(0.38, 0.40, 0.46), cw.weather.w);
-        col = mix(under * select(1.0, select(0.80, select(0.94, 0.88, vol_l2), cw.weather.x > 2.5), vol), top, select(lit, lit * lit * (3.0 - 2.0 * lit), vol));
+        col = mix(under * select(1.0, select(0.80, select(0.94, 0.80, vol_l2), cw.weather.x > 2.5), vol), top, select(lit, lit * lit * (3.0 - 2.0 * lit), vol));
         col += lc * (1.0 - thick) * 0.12 * (1.0 - 0.7 * cw.weather.w) * rimk;
         col *= 1.0 - 0.35 * cw.weather.w * thick;
         if vol && cw.weather.x > 2.5 {
@@ -280,7 +280,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Silver lining: a thin edge between the viewer and the sun glows with the sun's own colour, tight and bright.
         let cs = max(dot(dir, normalize(l)), 0.0);
         let thin = 1.0 - smoothstep(0.05, 0.65, thick);
-        col += cw.light.rgb * (pow(cs, 16.0) * 1.1 + pow(cs, 4.0) * 0.18) * thin * cw.light.w;
+        col += cw.light.rgb * (pow(cs, 16.0) * 0.50 + pow(cs, 4.0) * 0.10) * thin * cw.light.w;
     }
     if painted {
         // Backlit cloud (2026-12-07): round a low sun the whole cloud glowed pale yellow, one flat blob. Seen against

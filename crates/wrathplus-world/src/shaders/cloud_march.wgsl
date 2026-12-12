@@ -168,7 +168,7 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     let drift = vec2<f32>(0.010, 0.004) * globals.time;
     let p = dir.xz / (dir.y * 0.85 + 0.10) * 1.9 + drift;
-    let thr = 0.60 - 0.42 * params.misc.x + params.tune2.y;
+    let thr = 0.60 - 0.42 * params.misc.x + params.tune2.y - 0.07 * params.misc.w; // LAB_LIGHT2: a little more cumulus, bigger masses
     let q0 = pd + drift * 0.6;
     // The mip for this pixel's footprint on the deck (a half-resolution pixel), for the lowest octave.
     let lod0 = clamp(log2(max(fp * mass_freq() * 64.0, 1e-4)), 0.0, 5.0);

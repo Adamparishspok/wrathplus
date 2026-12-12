@@ -789,9 +789,9 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         let day2 = smoothstep(0.25, 0.55, max(sdv2.r, max(sdv2.g, sdv2.b)));
         let sunk = clamp(sun_visibility, 0.0, 1.0) * shadow_lit;
         let grass = smoothstep(0.0, 0.06, color.g - max(color.r, color.b));
-        let gain = 1.0 + day2 * sunk * (0.20 + 0.32 * grass);
+        let gain = 1.0 + day2 * sunk * (0.05 + 0.04 * grass);
         let lc2 = dot(color, vec3<f32>(0.299, 0.587, 0.114));
-        color = mix(vec3<f32>(lc2), color, 1.0 + day2 * (0.22 + 0.20 * grass)) * gain;
+        color = mix(vec3<f32>(lc2), color, 1.0 + day2 * (0.05 + 0.04 * grass)) * gain;
     }
     // Rain: darker albedo, then (after lighting) a grazing sky sheen and flat-ground puddles.
     let wet = clamp(wow_light.point_count.z - 1.0, 0.0, 1.0);
