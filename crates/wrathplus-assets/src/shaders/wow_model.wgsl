@@ -222,6 +222,21 @@ struct WowLight {
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(90) var<storage, read> wow_light: WowLight;
 
+// LAB_LIGHT2 (row 21 table slot 511 `.w` = 1, set by `build_light_data`; 0 = the stock flat ambient): sky-vs-ground hemispheric
+// ambient. A surface facing up takes the cool sky light, one facing down the warm ground bounce (the sunlit ground's colour),
+// a wall about the stock value. Weighted by the sun's strength, so night and overcast keep their stock ambient.
+fn l2_hemi(amb: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if (wow_light.points[511].w < 0.5) {
+        return amb;
+    }
+    let sd = wow_light.light_diffuse.rgb;
+    let dayk = smoothstep(0.25, 0.55, max(sd.r, max(sd.g, sd.b)));
+    let up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    let sky = amb * vec3<f32>(0.92, 1.0, 1.16) * 1.18;
+    let ground = amb * vec3<f32>(0.92, 0.80, 0.52) * 0.62 + sd * vec3<f32>(0.075, 0.062, 0.030);
+    return mix(amb, mix(ground, sky, smoothstep(0.0, 1.0, up)), dayk);
+}
+
 // The linear-HDR lane (`ModernLighting::linear_hdr`, row 20.y): the gamma result above decodes to
 // linear light at the exit, so the frame holds linear values for the camera's Bevy tonemapper.
 // Off (Classic and default Plus), the raw gamma bytes pass through untouched.
@@ -897,7 +912,8 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         ao = textureLoad(screen_space_ambient_occlusion_texture, vec2<i32>(in.position.xy), 0).r;
     }
 #endif
-    var ambient_nl = wow_light.light_ambient.rgb;
+    let amb_h = l2_hemi(wow_light.light_ambient.rgb, n_lit);
+    var ambient_nl = amb_h;
 #ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
     ambient_nl *= ao;
 #endif
@@ -945,6 +961,7 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         let ambient = vec3<f32>(wow_light.sh_c10_r.w, wow_light.sh_c10_g.w, wow_light.sh_c10_b.w);
         sun_lobe = ambient + (sun_lobe - ambient) * sun_visibility;
     }
+    sun_lobe += amb_h - wow_light.light_ambient.rgb;
 #ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
     sun_lobe -= vec3<f32>(wow_light.sh_c10_r.w, wow_light.sh_c10_g.w, wow_light.sh_c10_b.w) * (1.0 - ao);
 #endif

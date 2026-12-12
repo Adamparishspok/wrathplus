@@ -145,6 +145,21 @@ struct WowLight {
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(90) var<storage, read> wow_light: WowLight;
 
+// LAB_LIGHT2 (row 21 table slot 511 `.w` = 1, set by `build_light_data`; 0 = the stock flat ambient): sky-vs-ground hemispheric
+// ambient. A surface facing up takes the cool sky light, one facing down the warm ground bounce (the sunlit ground's colour),
+// a wall about the stock value. Weighted by the sun's strength, so night and overcast keep their stock ambient.
+fn l2_hemi(amb: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if (wow_light.points[511].w < 0.5) {
+        return amb;
+    }
+    let sd = wow_light.light_diffuse.rgb;
+    let dayk = smoothstep(0.25, 0.55, max(sd.r, max(sd.g, sd.b)));
+    let up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    let sky = amb * vec3<f32>(0.92, 1.0, 1.16) * 1.18;
+    let ground = amb * vec3<f32>(0.92, 0.80, 0.52) * 0.62 + sd * vec3<f32>(0.075, 0.062, 0.030);
+    return mix(amb, mix(ground, sky, smoothstep(0.0, 1.0, up)), dayk);
+}
+
 // The linear-HDR lane (`ModernLighting::linear_hdr`, row 20.y): the gamma result above decodes to
 // linear light at the exit, so the frame holds linear values for the camera's Bevy tonemapper.
 // Off (Classic and default Plus), the raw gamma bytes pass through untouched.
@@ -301,9 +316,10 @@ fn vertex(in: Vertex) -> TerrainVsOut {
     out.instance_index = in.instance_index;
     out.world_normal = n;
     out.sun = wow_light.light_diffuse.rgb * ndotl;
-    out.non_sun = wow_light.light_ambient.rgb + points;
+    let amb_h = l2_hemi(wow_light.light_ambient.rgb, n);
+    out.non_sun = amb_h + points;
     out.primary = clamp(
-        wow_light.light_ambient.rgb + wow_light.light_diffuse.rgb * ndotl + points,
+        amb_h + wow_light.light_diffuse.rgb * ndotl + points,
         vec3<f32>(0.0),
         vec3<f32>(1.0),
     );
@@ -729,7 +745,7 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         // Round 4: a cast shadow keeps a cool sky fill, about half the lit ground, never black (ChatGPT round 3: "hard, very dark
         // character shadow", shadows 4/10). Only where the sun map says shadow; faces turned from the sun keep their own light.
         let lit_full = clamp(in.non_sun + in.sun, vec3<f32>(0.0), vec3<f32>(1.0));
-        let shade_floor = lit_full * vec3<f32>(0.36, 0.47, 0.80);
+        let shade_floor = lit_full * select(vec3<f32>(0.36, 0.47, 0.80), vec3<f32>(0.62, 0.70, 0.94), wow_light.points[511].w > 0.5); // LAB_LIGHT2: a cast shadow at dusk keeps its ground (no near-black bands)
         primary = mix(primary, max(primary, shade_floor), (1.0 - sun_visibility) * dayk);
     }
 
@@ -762,6 +778,18 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         let lh = normalize(vec3<f32>(ls.x, 0.0, ls.z) + vec3<f32>(1e-5, 0.0, 0.0));
         let toward = max(dot(-vdir, lh), 0.0);
         dusk_rim = sd * (0.35 * pow(1.0 - max(dot(wn, vdir), 0.0), 3.0) * toward * sun_low);
+    }
+    // LAB_LIGHT2: a richer sunlit ground. By day the ground albedo gains saturation and brightness (grass most), so lit
+    // ground reaches the references' brightness (they paint it about 3x brighter in linear light than the Classic sum
+    // allows) and the sun/shade difference opens; shade keeps its own, darker value. Weighted by the sun's strength.
+    if (wow_light.points[511].w > 0.5) {
+        let sdv2 = wow_light.light_diffuse.rgb;
+        let day2 = smoothstep(0.25, 0.55, max(sdv2.r, max(sdv2.g, sdv2.b)));
+        let sunk = clamp(sun_visibility, 0.0, 1.0) * shadow_lit;
+        let grass = smoothstep(0.0, 0.06, color.g - max(color.r, color.b));
+        let gain = 1.0 + day2 * sunk * (0.20 + 0.32 * grass);
+        let lc2 = dot(color, vec3<f32>(0.299, 0.587, 0.114));
+        color = mix(vec3<f32>(lc2), color, 1.0 + day2 * (0.22 + 0.20 * grass)) * gain;
     }
     // Rain: darker albedo, then (after lighting) a grazing sky sheen and flat-ground puddles.
     let wet = clamp(wow_light.point_count.z - 1.0, 0.0, 1.0);

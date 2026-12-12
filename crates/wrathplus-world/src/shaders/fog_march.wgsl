@@ -44,8 +44,12 @@ struct FogMarchParams {
     lamp_color: vec4<f32>,
     // Lamps: xyz world position, w strength
     lamps: array<vec4<f32>, 16>,
-    // Screen-space occlusion shape: x world radius (yd), y gain; zw unused.
+    // Screen-space occlusion shape: x world radius (yd), y gain; z aerial haze extinction per yd, w its start distance (yd).
     ao_shape: vec4<f32>,
+    // LAB_LIGHT2 aerial perspective: rgb the cool haze colour, a its strength (0 off).
+    l2a: vec4<f32>,
+    // LAB_LIGHT2 wet world: rgb the sky colour the wet ground mirrors, a wetness 0..1 (0 dry; also switches the finer rain streaks).
+    l2b: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -423,6 +427,25 @@ fn ao_at(pixel: vec2<i32>, depth: f32) -> f32 {
 
 
 #ifdef COMPOSITE
+// The surface normal from the depth gradient, facing the eye (the same construction as `ao_at`).
+fn surf_normal(pixel: vec2<i32>, depth: f32) -> vec3<f32> {
+    let centre = vec2<f32>(pixel) + vec2<f32>(0.5);
+    let p = world_at(centre, depth);
+    let dx0 = load_depth(pixel + vec2<i32>(-1, 0));
+    let dx1 = load_depth(pixel + vec2<i32>(1, 0));
+    let dy0 = load_depth(pixel + vec2<i32>(0, -1));
+    let dy1 = load_depth(pixel + vec2<i32>(0, 1));
+    let px = select(world_at(centre + vec2<f32>(1.0, 0.0), dx1), world_at(centre - vec2<f32>(1.0, 0.0), dx0), abs(dx0 - depth) < abs(dx1 - depth));
+    let py = select(world_at(centre + vec2<f32>(0.0, 1.0), dy1), world_at(centre - vec2<f32>(0.0, 1.0), dy0), abs(dy0 - depth) < abs(dy1 - depth));
+    let sx = select(1.0, -1.0, abs(dx0 - depth) < abs(dx1 - depth));
+    let sy = select(1.0, -1.0, abs(dy0 - depth) < abs(dy1 - depth));
+    var n = normalize(cross((px - p) * sx, (py - p) * sy));
+    if dot(n, view.world_position - p) < 0.0 {
+        n = -n;
+    }
+    return n;
+}
+
 // Rain sheets (round 4: "rain should read as weather, not a darkened day"): three layers of slanted streaks in screen space,
 // at 12, 38 and 110 yd. A layer shows only where the scene is behind its plane, so the near drops pass over the far hills
 // and not over the wall in front of the camera; the farther the layer, the finer and paler its streaks, which add up to a
@@ -453,8 +476,10 @@ fn rain_sheets(pixel: vec2<i32>, dist: f32) -> f32 {
             continue;
         }
         let per_yd = focal / layer;
-        let width = max(per_yd * 0.032, 1.0);          // streak width in pixels
-        let length_px = max(per_yd * 1.5, 10.0);       // streak period down the screen
+        // LAB_LIGHT2 (l2b.a > 0): shorter, finer streaks, a little more of them.
+        let fine = params.l2b.a > 0.0;
+        let width = max(per_yd * select(0.032, 0.020, fine), 1.0);          // streak width in pixels
+        let length_px = max(per_yd * select(1.5, 0.80, fine), select(10.0, 7.0, fine));       // streak period down the screen
         let x = f32(pixel.x) + f32(pixel.y) * 0.16;    // wind slant
         let col = floor(x / (width * 2.0));
         let h1 = rain_hash(vec2<i32>(i32(col), i + 31));
@@ -463,8 +488,8 @@ fn rain_sheets(pixel: vec2<i32>, dist: f32) -> f32 {
         let speed = 9.0 * per_yd / length_px;
         let fall = fract(f32(pixel.y) / length_px - t * speed + h2);
         let streak = smoothstep(0.0, 0.08, fall) * (1.0 - smoothstep(0.08, 0.7, fall));
-        let present = step(h1, dens * (0.4 + 0.6 * rain));
-        sum += present * inside * streak * gain * vis * (0.45 + 0.9 * h2);
+        let present = step(h1, dens * select(1.0, 1.35, fine) * (0.4 + 0.6 * rain));
+        sum += present * inside * streak * gain * select(1.0, 0.75, fine) * vis * (0.45 + 0.9 * h2);
     }
     return sum * rain;
 }
@@ -521,6 +546,34 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var fog = sum / weight;
     // Contact occlusion over the finished frame: it darkens what the fog leaves of the scene.
     fog.a *= 1.0 - ao_at(pixel, depth);
+    // LAB_LIGHT2: aerial perspective and the wet world, on solid surfaces (the sky is not touched).
+    if depth > 0.0 && (params.l2a.a > 0.0 || params.l2b.a > 0.0) {
+        let wp = world_at(vec2<f32>(pixel) + vec2<f32>(0.5), depth);
+        let to_eye = view.world_position - wp;
+        let reach_l2 = length(to_eye);
+        if params.l2a.a > 0.0 {
+            // Cool haze that grows with distance: scene * (1 - t) + haze * t, applied under the fog's own blend.
+            let t = (1.0 - exp(-max(reach_l2 - params.ao_shape.w, 0.0) * params.ao_shape.z)) * params.l2a.a;
+            fog = vec4<f32>(fog.rgb + params.l2a.rgb * (t * fog.a), fog.a * (1.0 - t));
+        }
+        let wet = params.l2b.a;
+        if wet > 0.0 && reach_l2 < 260.0 {
+            let n = surf_normal(pixel, depth);
+            let up = smoothstep(0.55, 0.95, n.y);
+            let v = to_eye / max(reach_l2, 1e-3);
+            let fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 4.0);
+            let near = 1.0 - smoothstep(120.0, 260.0, reach_l2);
+            // Puddles: low-frequency noise over flat ground, mirroring the sky.
+            let pn = textureSampleLevel(noise_tex, noise_sampler, vec3<f32>(wp.x * 0.030, 0.37, wp.z * 0.030), 0.0).r * 0.65
+                + textureSampleLevel(noise_tex, noise_sampler, vec3<f32>(wp.x * 0.11, 0.71, wp.z * 0.11), 0.0).r * 0.35;
+            let flat_g = smoothstep(0.88, 0.97, n.y);
+            let pud = flat_g * smoothstep(0.50, 0.60, pn) * smoothstep(0.35, 0.8, wet) * near;
+            // Wet surfaces facing up (ground, roofs) go darker; a puddle darker still, and both pick up the sky at a grazing view.
+            let dark = (0.16 * up + 0.26 * pud) * wet * near;
+            let refl = (0.06 * up * fres * wet + pud * (0.18 + 0.40 * fres)) * near;
+            fog = vec4<f32>(fog.rgb + params.l2b.rgb * (refl * fog.a), fog.a * (1.0 - dark));
+        }
+    }
     if params.spray_info.w > 0.0 {
         let reach = select(length(world_at(vec2<f32>(pixel) + vec2<f32>(0.5), depth) - view.world_position), 1.0e5, depth <= 0.0);
         let sheet = rain_sheets(pixel, reach);

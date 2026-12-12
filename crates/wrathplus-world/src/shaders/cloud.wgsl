@@ -15,6 +15,7 @@ struct CloudWeather {
     weather: vec4<f32>,
     light: vec4<f32>,
     deck: vec4<f32>, // the overcast deck: rgb the fog colour, w 1 on
+    l2: vec4<f32>,   // LAB_LIGHT2: x 1 on (cloud volume lane), else the stock look
 };
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> cw: CloudWeather;
 // The half-resolution volumetric lane (`cloud_march.wgsl`), read when `weather.x` is 3:
@@ -157,6 +158,28 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         lit = m.g;
         thick = m.b;
         cirrus = m.a;
+        if cw.l2.x > 0.5 {
+            // LAB_LIGHT2 cloud volume (the rater: "flat outlined cut-outs"). The march's alpha is a soft field; its slope
+            // toward the sun's side of the screen gives each pixel a lit side and a shaded side at two scales (a pixel
+            // with cloud toward the sun and none away from it sits under the mass; one with none toward the sun is a lit
+            // top or flank). Edges are a long soft ramp, not a threshold, so no outline survives.
+            var sdir = vec2<f32>(0.0, -1.0);
+            let sc = view.clip_from_world * vec4<f32>(view.world_position.xyz + normalize(l) * 100.0, 1.0);
+            if sc.w > 0.0 {
+                let su = sc.xy / sc.w * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+                let dd = (su - suv) * view.viewport.zw;
+                if length(dd) > 30.0 {
+                    sdir = normalize(dd);
+                }
+            }
+            let px = vec2<f32>(1.0) / view.viewport.zw;
+            let o1 = sdir * px * 6.0;
+            let o2 = sdir * px * 20.0;
+            let g1 = textureSampleLevel(march_tex, march_samp, suv + o1, 0.0).r - textureSampleLevel(march_tex, march_samp, suv - o1, 0.0).r;
+            let g2 = textureSampleLevel(march_tex, march_samp, suv + o2, 0.0).r - textureSampleLevel(march_tex, march_samp, suv - o2, 0.0).r;
+            body = smoothstep(0.02, 0.70, m.r);
+            lit = clamp(lit + 0.16 - g1 * 2.6 - g2 * 2.0, 0.0, 1.0);
+        }
     } else if vol {
         // Several samples through the slab's depth; at each, three taps toward the sun attenuate its light.
         let steps = i32(clamp(8.0 + 22.0 * (1.0 - dir.y), 8.0, 28.0));
@@ -215,7 +238,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let bright = mix(base, vec3<f32>(1.0), 0.25);
     let belly = base * vec3<f32>(0.50, 0.58, 0.80);
     var col = mix(belly, bright, lit);
-    col += base * (1.0 - thick) * 0.22; // thin rim glows
+    let vol_l2 = cw.l2.x > 0.5 && cw.weather.x > 2.5;
+    let rimk = select(1.0, 0.30, vol_l2); // LAB_LIGHT2: no bright outline round the clouds
+    col += base * (1.0 - thick) * 0.22 * rimk; // thin rim glows
     if painted {
         // Lit by the sun or moon colour, silver-lined; heavy weather darkens the bellies to slate.
         // 2026-12-07 (lab proof build-20): by day the kernel's cream tint read as tan, dirty clouds under a high sun.
@@ -225,12 +250,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let base = mix(texel.rgb, vec3<f32>(min(grey0 * 1.12, 1.0)) * vec3<f32>(0.985, 0.995, 1.0), 0.75 * high);
         let lc = mix(cw.light.rgb, vec3<f32>(1.0, 0.99, 0.97), 0.7 * high);
         let top = mix(base, lc, select(0.25, 0.42 + 0.30 * (1.0 - high), vol && cw.weather.x > 2.5));
-        let under_c = select(vec3<f32>(0.62, 0.66, 0.80), vec3<f32>(0.50, 0.57, 0.76), cw.weather.x > 2.5);
+        let under_c = select(vec3<f32>(0.62, 0.66, 0.80), select(vec3<f32>(0.50, 0.57, 0.76), vec3<f32>(0.40, 0.50, 0.76), vol_l2), cw.weather.x > 2.5);
         // Round 4: at a low sun the shaded base is a warm rose-violet, not the noon blue-grey (it read pastel blue on a pink dusk).
         let low_sun = (1.0 - smoothstep(0.04, 0.40, l.y)) * select(0.0, 1.0, cw.weather.x > 2.5);
         let under = base * mix(mix(under_c, vec3<f32>(0.66, 0.50, 0.60), 0.75 * low_sun), vec3<f32>(0.38, 0.40, 0.46), cw.weather.w);
-        col = mix(under * select(1.0, select(0.80, 0.94, cw.weather.x > 2.5), vol), top, select(lit, lit * lit * (3.0 - 2.0 * lit), vol));
-        col += lc * (1.0 - thick) * 0.12 * (1.0 - 0.7 * cw.weather.w);
+        col = mix(under * select(1.0, select(0.80, select(0.94, 0.88, vol_l2), cw.weather.x > 2.5), vol), top, select(lit, lit * lit * (3.0 - 2.0 * lit), vol));
+        col += lc * (1.0 - thick) * 0.12 * (1.0 - 0.7 * cw.weather.w) * rimk;
         col *= 1.0 - 0.35 * cw.weather.w * thick;
         if vol && cw.weather.x > 2.5 {
             // Low sun: less light on the cloud, and a warm cast on all of it (the pale grey read as day at dusk).
@@ -251,6 +276,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col += cw.light.rgb * night * (0.07 * (1.0 - thick) + 0.38 * moon_near * (1.0 - 0.45 * thick)) * (0.4 + 0.6 * lit);
     }
 
+    if vol_l2 {
+        // Silver lining: a thin edge between the viewer and the sun glows with the sun's own colour, tight and bright.
+        let cs = max(dot(dir, normalize(l)), 0.0);
+        let thin = 1.0 - smoothstep(0.05, 0.65, thick);
+        col += cw.light.rgb * (pow(cs, 16.0) * 1.1 + pow(cs, 4.0) * 0.18) * thin * cw.light.w;
+    }
     if painted {
         // Backlit cloud (2026-12-07): round a low sun the whole cloud glowed pale yellow, one flat blob. Seen against
         // the sun a thick core is in its own shade and only the thin rim is lit through.
@@ -281,10 +312,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let haze = mix(vec3<f32>(g_far), cw.deck.rgb, 0.5) * vec3<f32>(0.97, 1.0, 1.06);
         col = mix(col, haze, select(0.30, 0.55, cw.weather.x > 2.5) * far);
     }
-    var a = body * a_rim * horizon * select(0.72 + 0.28 * thick, 0.88 + 0.12 * thick, vol && cw.weather.x > 2.5);
+    var a = body * a_rim * horizon * select(0.72 + 0.28 * thick, select(0.88 + 0.12 * thick, 0.66 + 0.34 * thick, vol_l2), vol && cw.weather.x > 2.5);
     if painted {
         // An overcast deck is opaque, a fair-weather one keeps its soft edges.
-        a = body * a_rim * horizon * mix(select(0.72 + 0.28 * thick, 0.88 + 0.12 * thick, vol && cw.weather.x > 2.5), 1.0, cover);
+        a = body * a_rim * horizon * mix(select(0.72 + 0.28 * thick, select(0.88 + 0.12 * thick, 0.66 + 0.34 * thick, vol_l2), vol && cw.weather.x > 2.5), 1.0, cover);
         a = mix(a, a_rim * horizon, heavy);
     }
     if vol {

@@ -37,6 +37,21 @@ struct WowLight {
 }
 @group(0) @binding(1) var<storage, read> wow_light: WowLight;
 
+// LAB_LIGHT2 (row 21 table slot 511 `.w` = 1, set by `build_light_data`; 0 = the stock flat ambient): sky-vs-ground hemispheric
+// ambient. A surface facing up takes the cool sky light, one facing down the warm ground bounce (the sunlit ground's colour),
+// a wall about the stock value. Weighted by the sun's strength, so night and overcast keep their stock ambient.
+fn l2_hemi(amb: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if (wow_light.points[511].w < 0.5) {
+        return amb;
+    }
+    let sd = wow_light.light_diffuse.rgb;
+    let dayk = smoothstep(0.25, 0.55, max(sd.r, max(sd.g, sd.b)));
+    let up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    let sky = amb * vec3<f32>(0.92, 1.0, 1.16) * 1.18;
+    let ground = amb * vec3<f32>(0.92, 0.80, 0.52) * 0.62 + sd * vec3<f32>(0.075, 0.062, 0.030);
+    return mix(amb, mix(ground, sky, smoothstep(0.0, 1.0, up)), dayk);
+}
+
 // The linear-HDR lane (`ModernLighting::linear_hdr`, row 20.y): the gamma result above decodes to
 // linear light at the exit, so the frame holds linear values for the camera's Bevy tonemapper.
 // Off (Classic and default Plus), the raw gamma bytes pass through untouched.
@@ -300,6 +315,8 @@ fn fragment(in: GxVsOut) -> @location(0) vec4<f32> {
     let n_lit = wow_normalize(in.world_normal);
     let L = -normalize(wow_light.light_sun.xyz);
     let ndotl = max(dot(n_lit, L), 0.0);
+    let amb_h = l2_hemi(wow_light.light_ambient.rgb, n_lit);
+    ambient += amb_h - wow_light.light_ambient.rgb;
     let lit_nl = clamp(
         ambient + wow_light.light_diffuse.rgb * ndotl,
         vec3<f32>(0.0),
@@ -425,6 +442,7 @@ fn fragment(in: GxVsOut) -> @location(0) vec4<f32> {
                     * (dot(wow_light.sh_c10_b.xyz, n_lit) + dot(wow_light.sh_c13_b, quad)
                         + wow_light.sh_c16.z * x2y2),
         );
+        sun_lobe += amb_h - wow_light.light_ambient.rgb;
 #ifdef GX_AO
         sun_lobe -= vec3<f32>(wow_light.sh_c10_r.w, wow_light.sh_c10_g.w, wow_light.sh_c10_b.w) * (1.0 - ao);
 #endif

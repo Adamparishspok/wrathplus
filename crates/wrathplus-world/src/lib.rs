@@ -103,6 +103,13 @@ pub mod testing {
     }
 }
 
+/// `LAB_LIGHT2=1` (the lab's lighting experiment, default off): read once. The engine side of the flag is a few shader
+/// lanes (sky-vs-ground ambient, cloud volume, aerial perspective, wet ground) that stay at their stock values when off.
+pub fn light2_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAB_LIGHT2").as_deref() == Ok("1"))
+}
+
 pub mod art_scope;
 pub mod assets;
 pub mod bgwin;

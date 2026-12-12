@@ -311,7 +311,8 @@ fn build_light_data(
                 let c = pl.color;
                 let s = pl.intensity / (4.0 * std::f32::consts::PI);
                 let rgb = commit_raw([c[0] * s, c[1] * s, c[2] * s]);
-                (d2, p, pl.range, rgb, if far { 1.0 } else { 0.0 })
+                // LAB_LIGHT2: lanterns and fires light a wider pool of ground (x1.3 range; they are only lit from dusk).
+                (d2, p, if crate::light2_on() { pl.range * 1.3 } else { pl.range }, rgb, if far { 1.0 } else { 0.0 })
             })
         })
         .collect();
@@ -329,7 +330,8 @@ fn build_light_data(
     // lobe toward a harder key-boosted N·L, `WOW_M2_SPEC` the plate glint masked by 1 − texel
     // alpha. RIM 0.8 and FORM 0.7 by default (set 10 blind A/B: hub 6/6, crypt 5/6); SPEC 0 (off).
     let m2 = m2.map_or_else(|| M2Look::default().with_env(), |m| *m);
-    fresh.points[2 * MAX_POINT_LIGHTS - 1] = [m2.rim, m2.form, m2.spec, 0.0];
+    // `.w`: the LAB_LIGHT2 switch the terrain, model and static shaders read for their sky-vs-ground ambient (0 = stock).
+    fresh.points[2 * MAX_POINT_LIGHTS - 1] = [m2.rim, m2.form, m2.spec, if crate::light2_on() { 1.0 } else { 0.0 }];
     // `WOW_POINTS_DUMP=1` prints the nearest 8 packed lights once a second; `=frame` every frame,
     // which a pool that changes frame to frame needs.
     static POINTS_DUMP: std::sync::OnceLock<Option<std::ffi::OsString>> =

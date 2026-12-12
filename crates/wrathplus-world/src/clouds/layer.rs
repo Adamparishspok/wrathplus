@@ -45,6 +45,10 @@ pub struct CloudExt {
     /// (`WOW_SKY_DECK=0` off). Heavy cover paints this smooth grey instead of the kernel texels.
     #[uniform(102)]
     pub(crate) deck: Vec4,
+    /// LAB_LIGHT2 lane: `x` 1 when the experiment is on (cloud volume: lit tops, cool shaded undersides, soft edges, silver
+    /// lining), else 0 (the stock look).
+    #[uniform(102)]
+    pub(crate) l2: Vec4,
     /// The half-resolution volumetric lane's resolved clouds ([`crate::cloud_march`]), read when
     /// `weather.x` is 3: r opacity, g lit share, b thickness, a cirrus. A 1x1 placeholder otherwise.
     #[texture(103)]
@@ -181,6 +185,7 @@ pub(super) fn setup_cloud_layer(
             weather: Vec4::ZERO,
             light: Vec4::ZERO,
             deck: Vec4::ZERO,
+            l2: Vec4::new(if crate::light2_on() { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0),
             march: crate::cloud_march::CLOUD_MARCH_IMAGE,
         },
     });

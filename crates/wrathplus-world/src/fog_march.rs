@@ -102,6 +102,13 @@ pub struct FogMarch {
     pub ao_gain: f32,
     /// Rain 0..1: streak sheets over the distance (round 4).
     pub rain: f32,
+    /// LAB_LIGHT2 aerial perspective: the cool haze colour, its strength (0 off), extinction per yard and start distance (yd).
+    pub aerial: [f32; 4],
+    pub aerial_ext: f32,
+    pub aerial_start: f32,
+    /// LAB_LIGHT2 wet world: the sky colour the wet ground mirrors and the wetness 0..1 (0 dry).
+    pub wet_sky: [f32; 3],
+    pub wet: f32,
     pub debug: FogMarchDebug,
 }
 
@@ -155,6 +162,11 @@ impl Default for FogMarch {
             ao_radius: 1.4,
             ao_gain: 2.4,
             rain: 0.0,
+            aerial: [0.0; 4],
+            aerial_ext: 0.004,
+            aerial_start: 60.0,
+            wet_sky: [0.5, 0.55, 0.62],
+            wet: 0.0,
             debug: FogMarchDebug::Off,
         }
     }
@@ -197,12 +209,14 @@ impl FogMarch {
             out[72 + i * 4..76 + i * 4].copy_from_slice(&lamp.to_array());
         }
         let ao_at = 72 + 4 * MAX_LAMPS;
-        out[ao_at..ao_at + 4].copy_from_slice(&[self.ao_radius.clamp(0.3, 6.0), self.ao_gain.clamp(0.0, 8.0), 0.0, 0.0]);
+        out[ao_at..ao_at + 4].copy_from_slice(&[self.ao_radius.clamp(0.3, 6.0), self.ao_gain.clamp(0.0, 8.0), self.aerial_ext.max(0.0), self.aerial_start.max(0.0)]);
+        out[ao_at + 4..ao_at + 8].copy_from_slice(&[self.aerial[0], self.aerial[1], self.aerial[2], self.aerial[3].clamp(0.0, 1.0)]);
+        out[ao_at + 8..ao_at + 12].copy_from_slice(&[self.wet_sky[0], self.wet_sky[1], self.wet_sky[2], self.wet.clamp(0.0, 1.0)]);
         out
     }
 }
 
-const UNIFORM_FLOATS: usize = 24 + 12 + 4 * MAX_SPRAY + 16 + 4 + 4 * MAX_LAMPS + 4;
+const UNIFORM_FLOATS: usize = 24 + 12 + 4 * MAX_SPRAY + 16 + 4 + 4 * MAX_LAMPS + 4 + 8;
 const UNIFORM_BYTES: u64 = UNIFORM_FLOATS as u64 * 4;
 /// The new frame's share of the temporal blend: about eight frames of memory.
 const TEMPORAL_BLEND: f32 = 0.12;
