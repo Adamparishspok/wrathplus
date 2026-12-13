@@ -63,7 +63,7 @@ fn scale() -> u32 {
 /// The new frame's share of the temporal blend: about eight frames of memory.
 const TEMPORAL_BLEND: f32 = 0.125;
 const MARCH_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
-const UNIFORM_FLOATS: usize = 4 + 16 + 4 + 4 + 6 * 4;
+const UNIFORM_FLOATS: usize = 4 + 16 + 4 + 4 + 7 * 4;
 const UNIFORM_BYTES: u64 = UNIFORM_FLOATS as u64 * 4;
 const ACTOR_BYTES: u64 = crate::sky_actors::ACTOR_ROWS as u64 * 16;
 
@@ -319,7 +319,7 @@ pub struct CloudMarchSettings {
     pub cover: f32,
     /// The lit-volume lane (clouds rebuild 2026-12-12; `LAB_CLOUDS_OLD=1` brings the old slab back): the light and
     /// sky colours it shades with, linear, from the zone's light for the hour. See [`v2_colours`].
-    pub v2: [[f32; 4]; 6],
+    pub v2: [[f32; 4]; 7],
     /// The sky director's cloud actors for this frame ([`crate::sky_actors::build`]), empty unless the actor lane is on.
     pub actors: Vec<[f32; 4]>,
 }
@@ -381,7 +381,7 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 /// 0 rgb light radiance on the clouds, w 1 (lane on); 1 xyz direction to the light (sun by day, the white moon at night),
 /// w night 0..1; 2 rgb sky light from above, w storm 0..1; 3 rgb ground bounce, w the authored cloud density;
 /// 4 rgb horizon haze, w aerial extinction per 1000 yd; 5 knobs x density, y coverage bias, z powder, w silver lining.
-fn v2_colours(light: &crate::lighting::WowLighting, cover: f32) -> [[f32; 4]; 6] {
+fn v2_colours(light: &crate::lighting::WowLighting, cover: f32) -> [[f32; 4]; 7] {
     let k = v2_knobs();
     let sun = light.celestial_dir.normalize_or_zero();
     let moon = light.moon_dir_white.normalize_or_zero();
@@ -418,6 +418,8 @@ fn v2_colours(light: &crate::lighting::WowLighting, cover: f32) -> [[f32; 4]; 6]
         [ground.x, ground.y, ground.z, light.cloud_density],
         [haze.x, haze.y, haze.z, ext],
         [k[2], k[3], k[4], k[7]],
+        // The detail tiles (`LAB_SKY_DETAIL`): x on, y world yards per tile, z strength.
+        detail_row(),
     ]
 }
 
@@ -447,7 +449,7 @@ fn sync_cloud_march(
     let v2 = if clouds_v2_on() {
         v2_colours(&light, cover).map(|r| r.map(|x| wrathplus_assets::quantize(x, 1024.0)))
     } else {
-        [[0.0; 4]; 6]
+        [[0.0; 4]; 7]
     };
     let actors = match (on, cloud_mode(), cameras.iter().next()) {
         (true, CloudMode::Actors, Some((_, at))) => crate::sky_actors::build(at.translation(), time.elapsed_secs(), cover, &layer),
@@ -473,6 +475,8 @@ struct CloudMarchPipelines {
     noise_sampler: Sampler,
     /// The tileable 2D weather map (`build_weather_map`), bindings 6 and 7 of the march.
     weather_view: TextureView,
+    /// The cloud-surface detail tile (binding 8): greyscale height, a 4x4 grey when `LAB_SKY_DETAIL` is off.
+    detail_view: TextureView,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -502,6 +506,7 @@ fn layout(stage: Stage) -> BindGroupLayoutDescriptor {
                     sampler(SamplerBindingType::Filtering),
                     texture_2d(TextureSampleType::Float { filterable: true }),
                     uniform_buffer_sized(false, std::num::NonZero::new(ACTOR_BYTES)),
+                    texture_2d(TextureSampleType::Float { filterable: true }),
                 ),
             ),
         ),
@@ -561,6 +566,61 @@ impl SpecializedRenderPipeline for CloudMarchPipelines {
     }
 }
 
+/// `LAB_SKY_DETAIL=1` (the default tile, `assets/art/sky/cloud_billow_height.png` from the working folder) or a path: the
+/// cloud surfaces sample a painted greyscale height tile for secondary billows and crease shadow. Shape only: colour
+/// and light stay runtime. `LAB_SKY_DETAIL_SCALE` yards per tile (default 700), `LAB_SKY_DETAIL_STRENGTH` (default 1).
+fn detail_path() -> Option<std::path::PathBuf> {
+    match std::env::var("LAB_SKY_DETAIL").ok()?.trim() {
+        "" | "0" => None,
+        "1" => Some("assets/art/sky/cloud_billow_height.png".into()),
+        p => Some(p.into()),
+    }
+}
+
+fn detail_row() -> [f32; 4] {
+    static ROW: std::sync::OnceLock<[f32; 4]> = std::sync::OnceLock::new();
+    *ROW.get_or_init(|| {
+        let f = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let on = detail_path().is_some_and(|p| p.is_file());
+        [if on { 1.0 } else { 0.0 }, f("LAB_SKY_DETAIL_SCALE", 700.0), f("LAB_SKY_DETAIL_STRENGTH", 1.0), 0.0]
+    })
+}
+
+/// The detail tile as R8 with a full box-filtered mip chain (size a power of two), or a flat 4x4 grey.
+fn load_detail() -> (u32, u32, Vec<u8>) {
+    let flat = || (4, 1, vec![128u8; 16]);
+    let Some(path) = detail_path() else { return flat() };
+    let img = match image::open(&path) {
+        Ok(i) => i.to_luma8(),
+        Err(e) => {
+            warn!("cloud detail tile {}: {e}", path.display());
+            return flat();
+        }
+    };
+    let size = img.width().min(img.height()).min(2048).next_power_of_two().min(2048);
+    let img = image::imageops::resize(&img, size, size, image::imageops::FilterType::Triangle);
+    let mut level: Vec<u8> = img.into_raw();
+    let mut s = size as usize;
+    let mut data = level.clone();
+    let mut mips = 1;
+    while s > 1 {
+        let h = s / 2;
+        let mut next = vec![0u8; h * h];
+        for y in 0..h {
+            for x in 0..h {
+                let at = |xx: usize, yy: usize| level[yy * s + xx] as u32;
+                next[y * h + x] = ((at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1) + 2) / 4) as u8;
+            }
+        }
+        data.extend_from_slice(&next);
+        level = next;
+        s = h;
+        mips += 1;
+    }
+    info!("cloud detail tile {} ({size}px, {mips} mips)", path.display());
+    (size, mips, data)
+}
+
 fn init_pipelines(
     mut commands: Commands,
     render_device: Res<RenderDevice>,
@@ -614,7 +674,24 @@ fn init_pipelines(
         bevy::render::render_resource::TextureDataOrder::LayerMajor,
         &build_weather_map(),
     );
+    let (detail_size, detail_mips, detail_data) = load_detail();
+    let detail = render_device.create_texture_with_data(
+        &render_queue,
+        &TextureDescriptor {
+            label: Some("cloud_detail"),
+            size: Extent3d { width: detail_size, height: detail_size, depth_or_array_layers: 1 },
+            mip_level_count: detail_mips,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::R8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        bevy::render::render_resource::TextureDataOrder::MipMajor,
+        &detail_data,
+    );
     commands.insert_resource(CloudMarchPipelines {
+        detail_view: detail.create_view(&TextureViewDescriptor::default()),
         weather_view: weather.create_view(&TextureViewDescriptor::default()),
         shader: asset_server.load("embedded://wrathplus_world/shaders/cloud_march.wgsl"),
         fullscreen: fullscreen.clone(),
@@ -671,13 +748,13 @@ fn tune2() -> [f32; 4] {
     })
 }
 
-fn uniform(cover: f32, jitter: f32, blend: f32, prev_clip_from_world: Mat4, v2: &[[f32; 4]; 6]) -> [f32; UNIFORM_FLOATS] {
+fn uniform(cover: f32, jitter: f32, blend: f32, prev_clip_from_world: Mat4, v2: &[[f32; 4]; 7]) -> [f32; UNIFORM_FLOATS] {
     let mut out = [0.0; UNIFORM_FLOATS];
     out[..4].copy_from_slice(&[cover.clamp(0.0, 1.0), jitter, blend, if crate::light2_on() { 1.0 } else { 0.0 }]);
     out[4..20].copy_from_slice(&prev_clip_from_world.to_cols_array());
     out[20..24].copy_from_slice(&tune());
     out[24..28].copy_from_slice(&tune2());
-    out[28..52].copy_from_slice(v2.as_flattened());
+    out[28..56].copy_from_slice(v2.as_flattened());
     out
 }
 
@@ -847,6 +924,7 @@ impl ViewNode for CloudMarchNode {
                 &pipelines.noise_sampler,
                 &pipelines.weather_view,
                 state.actors.as_entire_binding(),
+                &pipelines.detail_view,
             )),
         );
         // `LAB_CLOUD_REPEAT=N` (dev): draw the march N times, so its GPU cost shows as frame time when the frame is CPU-bound.
@@ -951,6 +1029,6 @@ mod tests {
 
     #[test]
     fn the_uniform_matches_the_shader_struct() {
-        assert_eq!(uniform(0.0, 0.0, 1.0, Mat4::IDENTITY, &[[0.0; 4]; 6]).len() as u64 * 4, UNIFORM_BYTES);
+        assert_eq!(uniform(0.0, 0.0, 1.0, Mat4::IDENTITY, &[[0.0; 4]; 7]).len() as u64 * 4, UNIFORM_BYTES);
     }
 }

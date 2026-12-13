@@ -246,7 +246,7 @@ pub fn build(cam: Vec3, time: f32, cover: f32, layer: &CumulusLayer) -> Vec<[f32
         let h = hash(gx, gy, 6);
         let size = u(hash(gx, gy, 7));
         let roll = u(hash(gx, gy, 8));
-        let kind = if roll < layer.towers * 0.6 {
+        let kind = if roll < layer.towers * 0.25 {
             Kind::Tower
         } else if roll > 1.0 - layer.towers {
             Kind::Bank

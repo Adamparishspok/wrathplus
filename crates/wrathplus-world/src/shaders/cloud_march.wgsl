@@ -31,6 +31,8 @@ struct CloudMarchParams {
     amb_bot: vec4<f32>,
     haze: vec4<f32>,
     knob: vec4<f32>,
+    // Detail tiles (LAB_SKY_DETAIL): x on, y world yards per tile, z strength.
+    detail: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -44,6 +46,7 @@ struct CloudMarchParams {
 @group(0) @binding(5) var noise_s: sampler;
 // The 2D weather map (r cumulus coverage, g cumulus type, b altocumulus, a cirrus), tileable, same repeating sampler.
 @group(0) @binding(6) var weather_tex: texture_2d<f32>;
+@group(0) @binding(8) var detail_tex: texture_2d<f32>;
 // The sky director's cloud actors (`sky_actors.rs`): row 0 [count, billow-frame origin xyz]; per actor two rows
 // [centre xyz, bound] and [first puff row, puffs, base y, billow]; per puff [xyz, r]. All camera-relative, yards.
 struct SkyActors {
@@ -381,6 +384,39 @@ fn march_v2(in: FullscreenVertexOutput, dir: vec3<f32>) -> vec4<f32> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Detail tile, triplanar on a cloud surface: height (0..1) and its gradient in world axes (per tile unit).
+fn detail_tri(q: vec3<f32>, n: vec3<f32>, lod: f32) -> vec4<f32> {
+    var w = pow(abs(n), vec3<f32>(4.0));
+    w /= max(w.x + w.y + w.z, 1e-4);
+    let s = 1.0 / params.detail.y;
+    let eps = 1.0 / 256.0;
+    var h = 0.0;
+    var g = vec3<f32>(0.0);
+    // X plane (z, y), Y plane (x, z), Z plane (x, y); offsets so the three planes never line up.
+    var uvs = array<vec2<f32>, 3>(q.zy * s, q.xz * s + vec2<f32>(0.31, 0.17), q.xy * s + vec2<f32>(0.71, 0.53));
+    for (var i = 0; i < 3; i++) {
+        let wi = w[i];
+        if wi < 0.02 {
+            continue;
+        }
+        let uv = uvs[i];
+        let h0 = textureSampleLevel(detail_tex, noise_s, uv, lod).r;
+        let hu = textureSampleLevel(detail_tex, noise_s, uv + vec2<f32>(eps, 0.0), lod).r;
+        let hv = textureSampleLevel(detail_tex, noise_s, uv + vec2<f32>(0.0, eps), lod).r;
+        let du = (hu - h0) / eps;
+        let dv = (hv - h0) / eps;
+        h += h0 * wi;
+        if i == 0 {
+            g += vec3<f32>(0.0, dv, du) * wi;
+        } else if i == 1 {
+            g += vec3<f32>(du, 0.0, dv) * wi;
+        } else {
+            g += vec3<f32>(du, dv, 0.0) * wi;
+        }
+    }
+    return vec4<f32>(g, h);
+}
+
 // Custom sky system, stage b: sculpted cloud actors. Each actor is a smooth union of spheres cut flat at its base and
 // roughened by Worley billows, ray-traced as a surface (crisp, anti-aliased silhouette) and lit at runtime: a soft
 // lit/shade ramp on the normal toward the sun, a soft self-shadow ray through the actor, sky light by how far the
@@ -469,7 +505,16 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         }
         // Coverage: 1 on a hit, else from how close the ray passed (in pixels), so the silhouette is anti-aliased
         // and a touch soft (a painted edge, not a cut-out).
-        var alpha = select(1.0 - smoothstep(0.0, 1.1, min_px), 1.0, hit);
+        // Edge softness varies (the references: firm lit crowns, wispy trailing bases): the width in pixels grows from
+        // the crown down to the base, broken by a slow noise, and each cloud has its own overall softness.
+        let pm = dir * t_min;
+        let hbm = clamp((pm.y - sky.rows[2 + a * 2].z) / max(c.w, 1.0), 0.0, 1.0);
+        let wisp_n = textureSampleLevel(weather_tex, noise_s, pm.xz * 0.00011 + vec2<f32>(0.37, 0.11), 0.0).r;
+        let soft_k = 0.7 + 0.6 * fract(c.w * 0.0137);
+        let edge_w = mix(7.0, 1.1, smoothstep(0.12, 0.55, hbm)) * mix(0.5, 1.4, wisp_n) * soft_k;
+        var alpha = select(1.0 - smoothstep(0.0, edge_w, min_px), 1.0, hit);
+        // Wisps are thin: they fade to a third rather than holding full cover across the soft band.
+        alpha *= select(mix(1.0, 0.55, smoothstep(1.1, 4.0, min_px)), 1.0, hit);
         if alpha <= 0.002 {
             continue;
         }
@@ -479,11 +524,20 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         }
         let p = dir * t;
         let e = max(px * t * 0.8, 4.0);
-        let n = normalize(vec3<f32>(
+        var n = normalize(vec3<f32>(
             actor_full(a, p + vec3<f32>(e, 0.0, 0.0), lod) - actor_full(a, p - vec3<f32>(e, 0.0, 0.0), lod),
             actor_full(a, p + vec3<f32>(0.0, e, 0.0), lod) - actor_full(a, p - vec3<f32>(0.0, e, 0.0), lod),
             actor_full(a, p + vec3<f32>(0.0, 0.0, e), lod) - actor_full(a, p - vec3<f32>(0.0, 0.0, e), lod),
         ));
+        // Detail tiles: secondary billows bend the normal and their creases darken (shape only; light stays runtime).
+        var dh = 1.0;
+        if params.detail.x > 0.5 {
+            let dlod = clamp(log2(max(px * t * 1024.0 / params.detail.y, 1e-3)), 0.0, 9.0);
+            let dt = detail_tri(p + sky.rows[0].yzw, n, dlod);
+            let g = dt.xyz - n * dot(dt.xyz, n);
+            n = normalize(n - g * 0.28 * params.detail.z);
+            dh = clamp(mix(1.0, mix(0.30, 1.0, smoothstep(0.10, 0.70, dt.w)), params.detail.z), 0.15, 1.0);
+        }
         // Soft self-shadow toward the light through this actor (no billows: they only add noise to it).
         var sh = 1.0;
         var st = sky.rows[2 + a * 2].w * 1.5;
@@ -498,7 +552,7 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         // Two scales: the billow's own crease and the cloud's (a lobe tucked under or behind another goes dark).
         let ak = sky.rows[2 + a * 2].w * 5.0;
         let ak2 = c.w * 0.16;
-        let ao = clamp(actor_sdf(a, p + n * ak) / ak, 0.0, 1.0) * mix(0.35, 1.0, clamp(actor_sdf(a, p + n * ak2) / ak2, 0.0, 1.0));
+        let ao = clamp(actor_sdf(a, p + n * ak) / ak, 0.0, 1.0) * mix(0.18, 1.0, clamp(actor_sdf(a, p + n * ak2) / ak2, 0.0, 1.0)) * dh;
         let ndl = dot(n, ln);
         // The lit/shade ramp: lit side, a soft terminator, shade side, as the references paint it.
         // Painted top light: whatever the sun's bearing, a heap's upper lobes catch light and its belly is shaded (every
@@ -508,7 +562,7 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         // The sun side as one broad mass: the ramp follows a normal blended toward the cloud's own centre-out
         // direction, so small billows shade a little and the big lit and shaded halves carry the form.
         let nb = normalize(mix(n, normalize(p - c.xyz), 0.60));
-        let ramp = max(smoothstep(-0.15, 0.60, dot(nb, ln)) * mix(0.10, 1.0, sh), top * 0.55) * mix(0.30, 1.0, ao);
+        let ramp = max(smoothstep(-0.15, 0.60, dot(nb, ln)) * mix(0.10, 1.0, sh), top * 0.55) * mix(0.20, 1.0, ao);
         let hb = clamp((p.y - sky.rows[2 + a * 2].z) / max(c.w, 1.0), 0.0, 1.0);
         let up = n.y * 0.5 + 0.5;
         // Shade: the sky light, most of the way to neutral (the references' shade is a soft blue-grey, not sky blue),
@@ -522,7 +576,7 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         var col = shade_n + params.sun.rgb * ramp * 0.48 * params.knob.x;
         // Forward scatter at the silhouette toward the sun: a lit fringe that fades with the angle from the sun.
         let fresnel = pow(1.0 - abs(dot(n, dir)), 3.0);
-        col += params.sun.rgb * pow(max(cos_t, 0.0), 8.0) * fresnel * 0.35 * params.knob.w * (1.0 - smoothstep(0.0, 1.0, min_px));
+        col += params.sun.rgb * pow(max(cos_t, 0.0), 8.0) * fresnel * 0.35 * params.knob.w * (1.0 - smoothstep(0.0, 1.0, min_px)) * (1.0 - 0.9 * params.ldir.w);
         // Debug (`LAB_CLOUD2=,,,10` normals; `,,,20` ramp, shadow, occlusion as rgb).
         if params.knob.y > 15.0 {
             col = vec3<f32>(ramp, sh, ao);

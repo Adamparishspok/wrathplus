@@ -376,7 +376,13 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
                 // Light from behind (new) round to in front (full), swinging across the disc.
                 let ldir = vec3<f32>(sin(phase_a), 0.0, -cos(phase_a));
                 let lit = smoothstep(-0.20, 0.34, dot(nrm, ldir)); // 2026-12-12: a soft, curved terminator (PS16: hard straight edge)
-                let maria = 0.70 + 0.30 * (vnoise3(vec3<f32>(uv * 3.2, 1.7)) * 0.65 + vnoise3(vec3<f32>(uv * 9.0, 4.1)) * 0.35);
+                var maria = 0.70 + 0.30 * (vnoise3(vec3<f32>(uv * 3.2, 1.7)) * 0.65 + vnoise3(vec3<f32>(uv * 9.0, 4.1)) * 0.35);
+                if (fx) {
+                    // The custom night's moon: darker seas and a scatter of soft craters, so it never reads as a flat disc.
+                    let seas = smoothstep(0.45, 0.70, vnoise3(vec3<f32>(uv * 2.4, 7.3)) * 0.7 + vnoise3(vec3<f32>(uv * 5.5, 2.2)) * 0.3);
+                    let cr = smoothstep(0.80, 0.92, vnoise3(vec3<f32>(uv * 14.0, 9.1)));
+                    maria = (0.80 + 0.20 * vnoise3(vec3<f32>(uv * 18.0, 3.3))) * (1.0 - 0.38 * seas) * (1.0 - 0.18 * cr);
+                }
                 let limb = 0.75 + 0.25 * nrm.z;
                 let surf = vec3<f32>(0.84, 0.84, 0.80) * maria * limb * lit + vec3<f32>(0.10, 0.12, 0.18) * (1.0 - lit);
                 let edge = smoothstep(1.0, 0.92, r2);
