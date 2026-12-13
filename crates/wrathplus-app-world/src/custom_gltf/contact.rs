@@ -369,7 +369,7 @@ fn update(
             max_y: (it.half * 0.5).max(1.5),
         };
         let mut verts = Vec::new();
-        let strength = (it.strength * k_env()).min(1.0);
+        let strength = (it.strength * k_env()).min(0.72); // default: a multiply decal at full strength is pure black (the dusk foreground band under rocks); 0.72 keeps the ground's colour
         let ok = decals.project(&mut verts, &frame, |_| strength, |x, z| frame.rect_uv(x, z));
         if !ok {
             verts.clear();
@@ -438,7 +438,7 @@ fn rb_env() -> i32 {
 /// `LAB_CONTACT_K`: strength multiplier (a visibility test knob).
 fn k_env() -> f32 {
     static M: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *M.get_or_init(|| std::env::var("LAB_CONTACT_K").ok().and_then(|v| v.parse().ok()).unwrap_or(2.2))
+    *M.get_or_init(|| std::env::var("LAB_CONTACT_K").ok().and_then(|v| v.parse().ok()).unwrap_or(if wrathplus_world::light2_on() { 0.8 } else { 2.2 })) // LAB_LIGHT2: 0.6 x 2.2 saturated the multiply decal to black under rocks and props (the dusk foreground band)
 }
 
 /// `LAB_CONTACT_LIFT`: yards the decals ride above the collider ground.

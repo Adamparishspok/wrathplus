@@ -178,7 +178,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let g1 = textureSampleLevel(march_tex, march_samp, suv + o1, 0.0).r - textureSampleLevel(march_tex, march_samp, suv - o1, 0.0).r;
             let g2 = textureSampleLevel(march_tex, march_samp, suv + o2, 0.0).r - textureSampleLevel(march_tex, march_samp, suv - o2, 0.0).r;
             body = smoothstep(0.02, 0.70, m.r);
-            lit = clamp(lit + 0.16 - g1 * 2.6 - g2 * 2.0, 0.0, 1.0);
+            // A third, wide tap: the light falls off across the whole mass, not only in a line along its edge.
+            let o3 = sdir * px * 64.0;
+            let g3 = textureSampleLevel(march_tex, march_samp, suv + o3, 0.0).r - textureSampleLevel(march_tex, march_samp, suv - o3, 0.0).r;
+            lit = clamp(lit + 0.16 - g1 * 1.9 - g2 * 2.0 - g3 * 1.6, 0.0, 1.0);
         }
     } else if vol {
         // Several samples through the slab's depth; at each, three taps toward the sun attenuate its light.
@@ -280,7 +283,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // Silver lining: a thin edge between the viewer and the sun glows with the sun's own colour, tight and bright.
         let cs = max(dot(dir, normalize(l)), 0.0);
         let thin = 1.0 - smoothstep(0.05, 0.65, thick);
-        col += cw.light.rgb * (pow(cs, 16.0) * 0.50 + pow(cs, 4.0) * 0.10) * thin * cw.light.w;
+        col += cw.light.rgb * (pow(cs, 16.0) * 0.50 + pow(cs, 4.0) * 0.10) * thin * cw.light.w * (1.0 - 0.6 * (1.0 - smoothstep(0.04, 0.42, l.y)));
     }
     if painted {
         // Backlit cloud (2026-12-07): round a low sun the whole cloud glowed pale yellow, one flat blob. Seen against
@@ -290,6 +293,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let shade = mix(col * 0.62, vec3<f32>(g_core) * vec3<f32>(0.60, 0.61, 0.74), 0.65); // a cool slate, not a brown
         col = mix(col, shade, near * thick * 0.7);
         col += cw.light.rgb * near * (1.0 - thick) * 0.22;
+    }
+
+    if vol_l2 {
+        // LAB_LIGHT2, a composed dusk (the rater: "flat cut-outs", white rims): at a low sun the lit tops and thin edges take the
+        // sun's gold-peach, the bellies a cool blue-violet, and nothing is allowed to reach white, so a cloud reads as a lit mass
+        // with a shaded underside and no outline. Weighted by how low the sun is, so midday keeps the blue-grey bases.
+        let dusk = (1.0 - smoothstep(0.04, 0.42, l.y)) * cw.light.w;
+        let lum_d = dot(col, vec3<f32>(0.3, 0.5, 0.2));
+        let lit_d = smoothstep(0.05, 1.0, lit) * 0.85;
+        let gold_d = vec3<f32>(1.0, 0.68, 0.42) * (0.50 + 0.95 * lum_d);
+        let belly_d = vec3<f32>(0.40, 0.36, 0.58) * (0.62 + 0.80 * lum_d);
+        let tinted = mix(belly_d, gold_d, lit_d);
+        col = mix(col, tinted, 0.70 * dusk);
+        col = min(col, mix(vec3<f32>(1.2), vec3<f32>(1.0, 0.80, 0.62), dusk));
     }
 
     // Overcast lane: heavy cover drops the kernel texels (128 px, near-binary coverage, dark dense

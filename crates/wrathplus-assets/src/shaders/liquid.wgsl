@@ -404,6 +404,14 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     // reads as moving water even where it reflects a flat sky.
     let wave_shade = clamp(1.0 + 1.0 * dot(s_fine, to_light.xz) + (0.6 + 1.8 * open_k) * dot(s_big, to_light.xz), 0.50, 1.55);
     var body = mix(shallow_c, deep_c, k) * lit * wave_shade;
+    // LAB_LIGHT2: a depth colour gradient. Clear turquoise shallows deepen over several yards to a deep blue-teal (the lake read
+    // as one flat teal sheet), and the mirror's gold keeps its place in the middle of the lake, not at the bank.
+    let l2w = wow_light.points[511].w > 0.5;
+    if (l2w && refl_on) {
+        let k_deep = 1.0 - exp(-d / 6.0);
+        body = mix(body, vec3<f32>(0.012, 0.095, 0.15) * lit * wave_shade, k_deep * 0.62);
+        body = mix(body, vec3<f32>(0.30, 0.68, 0.60) * lit * wave_shade, (1.0 - smoothstep(0.0, 1.1, d)) * 0.45);
+    }
 
     // Sky reflection: the fog colour at the horizon (the hour's tint), cooler overhead, pulled toward
     // a teal-grey so a lilac dusk tints the lake instead of turning it purple.
@@ -458,14 +466,14 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let low_sun = smoothstep(-0.05, 0.10, to_light.y) * (1.0 - smoothstep(0.40, 0.85, to_light.y)) * day_k;
     // Round 4 ("fragmented glints"): the column is wider (az^20, was ^48) and reads the swell and a quarter of the chop, not the
     // full ripple, so the waves tilted at the sun join into one coherent gold path with a few hard sparkles in it.
-    let col2 = pow(az, 20.0) * low_sun;
+    let col2 = pow(az, select(20.0, 30.0, l2w && refl_on)) * low_sun * select(1.0, 0.62, l2w && refl_on); // LAB_LIGHT2: a narrower, quieter gold path (the gold area was about a third too big)
     let n_mid = normalize(vec3<f32>(s_big.x * 1.3 + s_fine.x * 0.25, 1.0, s_big.y * 1.3 + s_fine.y * 0.25));
     let nhm = max(dot(n_mid, h), 0.0);
     let rip2 = smoothstep(0.25, 0.75, pow(nhf, 10.0));
     let path_k = smoothstep(0.50, 0.95, pow(nhm, 5.0));
     let gold2 = vec3<f32>(1.0, 0.70, 0.36) * mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.5);
     rgb = mix(rgb, gold2, col2 * (0.10 + 0.22 * path_k + 0.08 * rip2));
-    rgb += vec3<f32>(1.0, 0.78, 0.45) * (pow(nhm, 36.0) * 0.38 + pow(nhf, 90.0) * 0.14) * col2;
+    rgb += vec3<f32>(1.0, 0.78, 0.45) * (pow(nhm, 36.0) * 0.38 + pow(nhf, 90.0) * 0.14) * col2 * select(1.0, 0.65, l2w && refl_on);
 
     // Lamp and window light reflected as vertical glow streaks: each point light mirrored below the
     // surface, matched against the view ray with a narrow horizontal and long vertical spread,
