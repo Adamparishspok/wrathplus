@@ -31,6 +31,19 @@ fn sky_shoulder(c: vec3<f32>) -> vec3<f32> {
     return c * (mo / max(m, 0.0001));
 }
 
+fn to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+// Clouds rebuild: a soft highlight roll-off from 0.8 (lit tops stay white, not clipped, and keep their hue).
+fn soft_clip(c: vec3<f32>) -> vec3<f32> {
+    let m = max(c.r, max(c.g, c.b));
+    let mo = select(m, 0.8 + 0.2 * (1.0 - exp(-(m - 0.8) / 0.2)), m > 0.8);
+    return c * (mo / max(m, 0.0001));
+}
+
 fn hash2(p: vec2<i32>) -> f32 {
     var h = u32(p.x) * 374761393u + u32(p.y) * 668265263u;
     h = (h ^ (h >> 13u)) * 1274126177u;
@@ -116,6 +129,33 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     a_rim = in.color.a; // the dome's rim fade (ring alphas)
 #endif
+    // Clouds rebuild (`l2.y`, on unless LAB_CLOUDS_OLD=1): the march (cloud_march.wgsl `march_v2`) carries premultiplied
+    // linear radiance and alpha from a real ray march; here it is only decoded to the frame's space and composited.
+    // No rim, edge or slope terms: a cloud's edge is wherever its density thins.
+    if cw.weather.x > 2.5 && cw.l2.y > 0.5 {
+        let suv = (in.position.xy - view.viewport.xy) / view.viewport.zw;
+        let m = textureSampleLevel(march_tex, march_samp, suv, 0.0);
+        let a0 = clamp(m.a, 0.0, 1.0);
+        var c = max(m.rgb, vec3<f32>(0.0)) / max(a0, 1e-4);
+        if cw.l2.z < 0.5 {
+            c = to_srgb(c);
+        }
+        c = soft_clip(c);
+        var a = a0 * a_rim;
+        let cover = max(cw.weather.y, cw.weather.w);
+        let heavy = smoothstep(0.55, 0.95, cover) * cw.deck.w;
+        if heavy > 0.0 {
+            let pd = ray.xz / (ray.y * 0.85 + 0.10) * 1.9 + vec2<f32>(0.010, 0.004) * globals.time;
+            var deck = cw.deck.rgb * mix(1.06, 0.78, smoothstep(0.0, 0.6, ray.y));
+            deck *= 0.93 + 0.14 * fbm(pd * 0.7 + vec2<f32>(2.1, 8.4), 4);
+            // The marched clouds still show through the deck as darker billows.
+            deck = mix(deck, c * 0.85, 0.35 * a0);
+            c = mix(c, deck, heavy);
+            a = mix(a, a_rim * smoothstep(0.0, 0.10, ray.y), heavy);
+        }
+        c = mix(c, vec3<f32>(0.85, 0.88, 1.0), cw.weather.z * 0.7);
+        return vec4<f32>(c * a, a);
+    }
 
     // Planar projection: clouds shrink toward the horizon, as on a flat deck.
     let drift = vec2<f32>(0.010, 0.004) * globals.time;

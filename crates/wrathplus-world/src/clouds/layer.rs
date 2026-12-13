@@ -185,7 +185,12 @@ pub(super) fn setup_cloud_layer(
             weather: Vec4::ZERO,
             light: Vec4::ZERO,
             deck: Vec4::ZERO,
-            l2: Vec4::new(if crate::light2_on() { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0),
+            l2: Vec4::new(
+                if crate::light2_on() { 1.0 } else { 0.0 },
+                if crate::cloud_march::clouds_v2_on() { 1.0 } else { 0.0 },
+                0.0,
+                0.0,
+            ),
             march: crate::cloud_march::CLOUD_MARCH_IMAGE,
         },
     });

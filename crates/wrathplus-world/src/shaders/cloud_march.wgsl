@@ -22,6 +22,15 @@ struct CloudMarchParams {
     tune: vec4<f32>,
     // Dev knobs (LAB_CLOUD_TUNE2, round 4): x mass frequency, y threshold offset (sparser sky), z base darkness, w alpha shoulder start.
     tune2: vec4<f32>,
+    // Clouds rebuild (lit volumes), from `cloud_march.rs::v2_colours`, all linear: sun rgb light radiance (w 1 = lane on);
+    // ldir xyz to the light, w night; amb_top rgb sky light from above, w storm; amb_bot rgb ground bounce, w authored
+    // density; haze rgb horizon haze, w extinction per 1000 yd; knob x density, y cover bias, z powder, w silver.
+    sun: vec4<f32>,
+    ldir: vec4<f32>,
+    amb_top: vec4<f32>,
+    amb_bot: vec4<f32>,
+    haze: vec4<f32>,
+    knob: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -33,6 +42,14 @@ struct CloudMarchParams {
 // Worley at 4, 8 and 16 cells (billows, cauliflower, wisps).
 @group(0) @binding(4) var noise3: texture_3d<f32>;
 @group(0) @binding(5) var noise_s: sampler;
+// The 2D weather map (r cumulus coverage, g cumulus type, b altocumulus, a cirrus), tileable, same repeating sampler.
+@group(0) @binding(6) var weather_tex: texture_2d<f32>;
+// The sky director's cloud actors (`sky_actors.rs`): row 0 [count, billow-frame origin xyz]; per actor two rows
+// [centre xyz, bound] and [first puff row, puffs, base y, billow]; per puff [xyz, r]. All camera-relative, yards.
+struct SkyActors {
+    rows: array<vec4<f32>, 1025>,
+}
+@group(0) @binding(7) var<uniform> sky: SkyActors;
 #endif
 #ifdef RESOLVE
 @group(0) @binding(4) var raw_tex: texture_2d<f32>;
@@ -151,9 +168,381 @@ fn cloud_dens(q: vec2<f32>, hn: f32, thr: f32, lod: f32, fine: bool) -> f32 {
     return d;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Clouds rebuild (2026-12-12): lit volumes. The old lane above stepped through the slab's HEIGHT at one deck point
+// (a vertical column under a 2D coverage map, whatever the view ray), normalised its light by its opacity (so thin
+// edges came out as bright as lit tops) and added rim terms: flat plates with pale outlines. This lane marches the
+// view ray through a real layer of air (a spherical shell 1100 to 3000 yd up, so the deck curves to a horizon),
+// samples a 3D density (weather-map coverage, a height profile with a flat base and rounded tops, 3D Perlin-Worley
+// lumps eroded by Worley billows), marches toward the sun at each sample for its optical depth (Beer-Lambert with a
+// three-octave multiple-scattering term and a mild powder term), scatters with a two-lobe phase (the silver lining
+// is the forward lobe through thin cloud, so it fades with density, never a drawn rim), takes sky light from above
+// and ground bounce from below by height, and fades into the horizon haze by its distance. Output: premultiplied
+// linear radiance and alpha. Mid altocumulus and high cirrus are thin single-intersection layers behind it.
+
+const V2_PLANET: f32 = 60000.0;  // yd: curvature, so the deck meets a horizon about 12 km out
+const V2_BOT: f32 = 1100.0;      // cumulus base
+const V2_TOP: f32 = 3000.0;      // tallest tower top
+const V2_ALTO: f32 = 4300.0;
+const V2_CIRRUS: f32 = 8500.0;
+const V2_WEATHER_TILE: f32 = 42000.0; // yd per weather-map tile
+const V2_BASE_TILE: f32 = 5200.0;     // yd per 3D shape-noise tile (lumps of about 1300 yd)
+const V2_DETAIL_TILE: f32 = 1300.0;   // yd per billow-noise tile
+
+fn remap(v: f32, lo: f32, hi: f32) -> f32 {
+    return clamp((v - lo) / max(hi - lo, 1e-4), 0.0, 1.0);
+}
+
+// Distance along a unit ray from a point `h` above the surface (straight up = +y) to the sphere `r` above it.
+fn shell_t(dir: vec3<f32>, h0: f32, r: f32) -> f32 {
+    let o = vec3<f32>(0.0, V2_PLANET + h0, 0.0);
+    let b = dot(o, dir);
+    let c = dot(o, o) - (V2_PLANET + r) * (V2_PLANET + r);
+    let disc = b * b - c;
+    return -b + sqrt(max(disc, 0.0));
+}
+
+fn v2_wind() -> vec2<f32> {
+    return vec2<f32>(7.0, 2.6) * globals.time;
+}
+
+// Cover fraction: the share of the weather map that carries cumulus. Fair weather about 0.40, closing with the weather.
+fn v2_cover() -> f32 {
+    return clamp(0.20 + 0.06 * params.amb_bot.w + params.knob.y + 0.75 * params.misc.x, 0.05, 1.0);
+}
+
+// Cumulus density at world xz `p` and height `h` (yd above the camera's ground), 0..1. `detail` adds the billow erosion.
+fn cu_density(p: vec2<f32>, h: f32, lod: f32, detail: bool) -> f32 {
+    let hf = (h - V2_BOT) / (V2_TOP - V2_BOT);
+    if hf <= 0.0 || hf >= 1.0 {
+        return 0.0;
+    }
+    let shear = vec2<f32>(220.0, 60.0) * hf; // tops lean downwind
+    let pw = p + v2_wind() + shear;
+    let w = textureSampleLevel(weather_tex, noise_s, pw / V2_WEATHER_TILE, 0.0);
+    let f = v2_cover();
+    // Coverage: a smooth ramp over the weather field, so a cloud's footprint fades over hundreds of yards.
+    let c = smoothstep(1.0 - f, 1.0 - f + 0.16, w.r);
+    if c <= 0.001 {
+        return 0.0;
+    }
+    // Height profile: a flat base, tops that rise where the cloud is deep and with its type (fair heaps to towers),
+    // rounded (the coverage narrows toward the top, so a tower ends in a dome, not a cut).
+    let top = mix(0.28, 1.0, w.g * w.g) * mix(0.55, 1.0, c);
+    let grad = smoothstep(0.0, 0.05, hf) * (1.0 - smoothstep(top * 0.50, top, hf));
+    let c_h = c * (1.0 - 0.45 * smoothstep(0.25, 1.0, hf / max(top, 0.05)));
+    let n = textureSampleLevel(noise3, noise_s, vec3<f32>(pw.x, h * 1.2, pw.y) / V2_BASE_TILE, lod).r;
+    let base = 0.45 + 0.55 * n;
+    var d = remap(base * grad, 1.0 - c_h, 1.0) * c_h;
+    if detail && d > 0.0 {
+        // Billows on top (inverted Worley lumps kept, the creases between eaten), wisps at the base.
+        let dn3 = textureSampleLevel(noise3, noise_s, vec3<f32>(pw.x + 31.0 * h * 0.01, h, pw.y) / V2_DETAIL_TILE, lod + 0.5);
+        let dn = dn3.g * 0.55 + dn3.b * 0.30 + dn3.a * 0.15;
+        let m = mix(dn, 1.0 - dn, smoothstep(0.0, 0.25, hf));
+        d = remap(d, m * 0.36, 1.0);
+    }
+    return d;
+}
+
+// Henyey-Greenstein, normalised so an isotropic scatter is 1.
+fn hg(cos_t: f32, g: f32) -> f32 {
+    let g2 = g * g;
+    return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * cos_t, 1e-4), 1.5);
+}
+
+fn phase2(cos_t: f32, k: f32) -> f32 {
+    // Forward lobe (silver lining) and a soft back lobe. `k` scales g for the multiple-scattering octaves.
+    return mix(hg(cos_t, -0.15 * k), hg(cos_t, 0.60 * k), 0.45 * params.knob.w);
+}
+
+// The sun's light at a point with optical depth `tau` toward it: three octaves of multiple scattering (each deeper
+// octave dimmer, less absorbed, less directional), so the inside of a cloud is lit softly instead of going black.
+fn sun_scatter(tau: f32, cos_t: f32) -> f32 {
+    var s = 0.0;
+    var a = 1.0;
+    var b = 1.0;
+    var k = 1.0;
+    for (var o = 0; o < 3; o++) {
+        s += a * exp(-tau * b) * phase2(cos_t, k);
+        a *= 0.50;
+        b *= 0.40;
+        k *= 0.50;
+    }
+    return s;
+}
+
+// A thin single-intersection layer (altocumulus or cirrus) at height `h`: premultiplied linear radiance, alpha.
+fn thin_layer(dir: vec3<f32>, h: f32, cirrus: bool, ln: vec3<f32>, cos_t: f32) -> vec4<f32> {
+    let t = shell_t(dir, 0.0, h);
+    let p = view.world_position.xz + dir.xz * t + v2_wind() * select(1.5, 2.6, cirrus);
+    let uv = p / V2_WEATHER_TILE;
+    var dens = 0.0;
+    var lit = 1.0;
+    let cov = clamp(select(0.16, 0.30, cirrus) + 0.5 * params.misc.x, 0.0, 1.0);
+    if cirrus {
+        let w = textureSampleLevel(weather_tex, noise_s, uv * 0.7, 0.0).a;
+        let fine = textureSampleLevel(noise3, noise_s, vec3<f32>(p.x * 0.6, 900.0, p.y * 2.2) / V2_BASE_TILE, 0.0).r;
+        dens = smoothstep(0.70 - 0.3 * cov, 1.0, w) * (0.55 + 0.45 * fine) * 0.22;
+    } else {
+        let w = textureSampleLevel(weather_tex, noise_s, uv, 0.0).b;
+        let n3 = textureSampleLevel(noise3, noise_s, vec3<f32>(p.x, 2000.0, p.y) / 2600.0, 0.0);
+        let cell = n3.r * 0.6 + n3.b * 0.4;
+        let a = smoothstep(1.0 - cov, 1.0 - cov + 0.35, w);
+        dens = smoothstep(0.30, 0.95, a * (0.45 + 0.65 * cell)) * 0.55;
+        // Self-shadow: the same field a little toward the sun.
+        let ps = p + normalize(ln.xz + vec2<f32>(1e-4)) * 160.0;
+        let ws = textureSampleLevel(weather_tex, noise_s, ps / V2_WEATHER_TILE, 0.0).b;
+        let ns = textureSampleLevel(noise3, noise_s, vec3<f32>(ps.x, 2000.0, ps.y) / 2600.0, 0.0);
+        let shadow = smoothstep(0.30, 0.95, smoothstep(1.0 - cov, 1.0 - cov + 0.35, ws) * (0.45 + 0.65 * (ns.r * 0.6 + ns.b * 0.4)));
+        lit = 1.0 - 0.45 * shadow;
+    }
+    let alpha = clamp(dens, 0.0, 1.0);
+    let sunl = params.sun.rgb * lit * mix(1.0, phase2(cos_t, 1.0), 0.7) * select(0.85, 0.75, cirrus);
+    let col = sunl + params.amb_top.rgb * select(0.85, 0.95, cirrus);
+    let f = 1.0 - exp(-t * params.haze.w * 0.0008);
+    return vec4<f32>(mix(col, params.haze.rgb, f) * alpha, alpha);
+}
+
+fn march_v2(in: FullscreenVertexOutput, dir: vec3<f32>) -> vec4<f32> {
+    let ln = normalize(params.ldir.xyz);
+    let cos_t = dot(dir, ln);
+    let t0 = shell_t(dir, 0.0, V2_BOT);
+    let t1 = shell_t(dir, 0.0, V2_TOP);
+    let len = t1 - t0;
+    // More, shorter steps where the ray crosses the layer at a slant (low in the sky).
+    let n_steps = i32(mix(28.0, 44.0, 1.0 - smoothstep(0.05, 0.6, dir.y)));
+    let ds = len / f32(n_steps);
+    let jit = fract(interleaved_noise(floor(in.position.xy)) + params.misc.y);
+    // The shape noise's mip for this pixel's footprint: a half-resolution pixel at the layer's distance.
+    let px_ang = 2.0 / (view.clip_from_view[1][1] * view.viewport.w * 0.5);
+    let sigma = 0.03 * params.knob.x * (1.0 + 0.8 * params.amb_top.w);
+    let storm = params.amb_top.w;
+    let night = params.ldir.w;
+    var tr = 1.0;
+    var lum = vec3<f32>(0.0);
+    var dsum = 0.0;
+    var wsum = 0.0;
+    let sun_rad = params.sun.rgb;
+    for (var i = 0; i < n_steps; i++) {
+        let t = t0 + (f32(i) + jit) * ds;
+        let pos = dir * t;
+        let h = length(pos + vec3<f32>(0.0, V2_PLANET, 0.0)) - V2_PLANET;
+        let p = view.world_position.xz + pos.xz;
+        let lod = clamp(log2(max(t * px_ang / (V2_BASE_TILE / 64.0), 1e-3)), 0.0, 4.0);
+        let d = cu_density(p, h, lod, true);
+        if d > 0.003 {
+            // Light march toward the sun: six taps, each further, coarse density (no billows).
+            var tau = 0.0;
+            var s = 45.0;
+            var prev = 0.0;
+            for (var j = 0; j < 6; j++) {
+                let st = s - prev;
+                let q = p + ln.xz * s;
+                let hq = h + ln.y * s;
+                tau += cu_density(q, hq, lod + 1.0, j < 2) * st;
+                prev = s;
+                s *= 1.9;
+            }
+            tau *= sigma;
+            let hf = clamp((h - V2_BOT) / (V2_TOP - V2_BOT), 0.0, 1.0);
+            // Powder: a little darker where the light has only just entered (creases on the sun side read as form).
+            let powder = mix(1.0, 1.0 - exp(-tau * 2.0 - d * 1.5), params.knob.z * (0.5 + 0.5 * (1.0 - max(cos_t, 0.0))));
+            let sun_l = sun_rad * sun_scatter(tau, cos_t) * powder;
+            // Sky light from above grows with height (the base sits under the mass), ground bounce from below.
+            let amb = params.amb_top.rgb * mix(0.45, 1.0, smoothstep(0.0, 0.8, hf)) + params.amb_bot.rgb * (1.0 - hf) * 0.9;
+            let src = sun_l + amb;
+            let st = d * sigma;
+            let a = 1.0 - exp(-st * ds);
+            lum += tr * a * src;
+            dsum += tr * a * t;
+            wsum += tr * a;
+            tr *= 1.0 - a;
+            if tr < 0.01 {
+                break;
+            }
+        }
+    }
+    let alpha = 1.0 - tr;
+    // Aerial perspective: by the mean distance of what was seen, the cloud fades toward the horizon haze.
+    let dist = dsum / max(wsum, 1e-4);
+    let f = 1.0 - exp(-dist * params.haze.w * 0.001);
+    var col = mix(lum, params.haze.rgb * alpha, f);
+    // Rain: heavy bases (a slate grey under the deck).
+    col *= 1.0 - 0.45 * storm;
+    // Behind the cumulus, the altocumulus, then the cirrus.
+    let alto = thin_layer(dir, V2_ALTO, false, ln, cos_t);
+    let cir = thin_layer(dir, V2_CIRRUS, true, ln, cos_t) * (1.0 - 0.6 * storm);
+    let back = alto + cir * (1.0 - alto.a);
+    let rgb = col + tr * back.rgb;
+    let a_out = 1.0 - tr * (1.0 - back.a);
+    // The deck thins into the horizon instead of ending at a line.
+    let fade = smoothstep(0.0, 0.035, dir.y);
+    return vec4<f32>(rgb, a_out) * fade;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Custom sky system, stage b: sculpted cloud actors. Each actor is a smooth union of spheres cut flat at its base and
+// roughened by Worley billows, ray-traced as a surface (crisp, anti-aliased silhouette) and lit at runtime: a soft
+// lit/shade ramp on the normal toward the sun, a soft self-shadow ray through the actor, sky light by how far the
+// normal faces up, ground bounce on the underside, forward scatter at the silhouette toward the sun, and distance haze.
+
+fn smin(a: f32, b: f32, k: f32) -> f32 {
+    let h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+
+fn actor_sdf(a: i32, p: vec3<f32>) -> f32 {
+    let r1 = sky.rows[2 + a * 2];
+    let i0 = i32(r1.x);
+    let n = i32(r1.y);
+    var d = 1e9;
+    for (var k = 0; k < n; k++) {
+        let s = sky.rows[i0 + k];
+        d = smin(d, length(p - s.xyz) - s.w, s.w * 0.28);
+    }
+    // A flat base, eased so the bottom edge is a soft rounded lip, not a knife.
+    let cut = r1.z - p.y;
+    let k = r1.w * 2.5;
+    let h = max(k - abs(d - cut), 0.0) / k;
+    return max(d, cut) + h * h * k * 0.25;
+}
+
+// Billows: inverted Worley (1 at a lump's middle) pushes the surface out into round lumps at two scales.
+fn billow(a: i32, p: vec3<f32>, lod: f32) -> f32 {
+    let amp = sky.rows[2 + a * 2].w;
+    let q = p + sky.rows[0].yzw;
+    // Smoothstepped so a lump is a round dome, not a cone, and the creases between lumps stay shallow (no pitting).
+    var w1 = textureSampleLevel(noise3, noise_s, q / (amp * 34.0), lod).g;
+    var w2 = textureSampleLevel(noise3, noise_s, q / (amp * 15.0) + vec3<f32>(0.37), lod).b;
+    w1 = w1 * w1 * (3.0 - 2.0 * w1);
+    w2 = w2 * w2 * (3.0 - 2.0 * w2);
+    return -amp * (0.85 * w1 + 0.35 * w2 - 0.55);
+}
+
+fn actor_full(a: i32, p: vec3<f32>, lod: f32) -> f32 {
+    let d = actor_sdf(a, p);
+    if d > sky.rows[2 + a * 2].w * 1.6 {
+        return d;
+    }
+    return d + billow(a, p, lod);
+}
+
+fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f32> {
+    let ln = normalize(params.ldir.xyz);
+    let cos_t = dot(dir, ln);
+    let count = i32(sky.rows[0].x);
+    // A half-resolution pixel's angle, for the hit tolerance and the anti-aliased edge.
+    let px = 2.0 * duv / view.clip_from_view[1][1];
+    var tr = 1.0;
+    var lum = vec3<f32>(0.0);
+    for (var a = 0; a < count; a++) {
+        let c = sky.rows[1 + a * 2];
+        let b = dot(dir, c.xyz);
+        let disc = b * b - (dot(c.xyz, c.xyz) - c.w * c.w);
+        if disc <= 0.0 || b + sqrt(disc) <= 0.0 {
+            continue;
+        }
+        let sq = sqrt(disc);
+        var t = max(b - sq, 0.0);
+        let t_end = b + sq;
+        var min_px = 1e9;
+        var hit = false;
+        let lod = clamp(log2(max(t * px / (sky.rows[2 + a * 2].w * 22.0 / 64.0), 1e-3)), 0.0, 4.0);
+        for (var i = 0; i < 48; i++) {
+            let d = actor_full(a, dir * t, lod);
+            let foot = px * t;
+            min_px = min(min_px, d / foot);
+            if d < foot * 0.3 {
+                hit = true;
+                break;
+            }
+            t += max(d * 0.85, foot);
+            if t > t_end {
+                break;
+            }
+        }
+        // Coverage: 1 on a hit, else from how close the ray passed (in pixels), so the silhouette is anti-aliased
+        // and a touch soft (a painted edge, not a cut-out).
+        var alpha = select(1.0 - smoothstep(0.0, 1.1, min_px), 1.0, hit);
+        if alpha <= 0.002 {
+            continue;
+        }
+        let p = dir * t;
+        let e = max(px * t * 0.8, 4.0);
+        let n = normalize(vec3<f32>(
+            actor_full(a, p + vec3<f32>(e, 0.0, 0.0), lod) - actor_full(a, p - vec3<f32>(e, 0.0, 0.0), lod),
+            actor_full(a, p + vec3<f32>(0.0, e, 0.0), lod) - actor_full(a, p - vec3<f32>(0.0, e, 0.0), lod),
+            actor_full(a, p + vec3<f32>(0.0, 0.0, e), lod) - actor_full(a, p - vec3<f32>(0.0, 0.0, e), lod),
+        ));
+        // Soft self-shadow toward the light through this actor (no billows: they only add noise to it).
+        var sh = 1.0;
+        var st = sky.rows[2 + a * 2].w * 1.5;
+        for (var j = 0; j < 7; j++) {
+            let h = actor_sdf(a, p + ln * st);
+            sh = min(sh, 5.0 * h / st);
+            st += clamp(h, sky.rows[2 + a * 2].w, c.w * 0.4);
+        }
+        sh = clamp(sh, 0.0, 1.0);
+        sh = sh * sh * (3.0 - 2.0 * sh);
+        // Crevice occlusion: how open the space is just off the surface, so lobes separate with a shaded seam.
+        let ak = sky.rows[2 + a * 2].w * 5.0;
+        let ao = clamp(actor_sdf(a, p + n * ak) / ak, 0.0, 1.0);
+        let ndl = dot(n, ln);
+        // The lit/shade ramp: lit side, a soft terminator, shade side, as the references paint it.
+        // Painted top light: whatever the sun's bearing, a heap's upper lobes catch light and its belly is shaded (every
+        // reference cloud reads this way, back-lit or not); the sun ramp adds its side on top.
+        let hb0 = clamp((p.y - sky.rows[2 + a * 2].z) / max(c.w, 1.0), 0.0, 1.0);
+        let top = smoothstep(0.05, 0.80, n.y) * mix(0.45, 1.0, sh) * smoothstep(0.18, 0.55, hb0);
+        // The sun side as one broad mass: the ramp follows a normal blended toward the cloud's own centre-out
+        // direction, so small billows shade a little and the big lit and shaded halves carry the form.
+        let nb = normalize(mix(n, normalize(p - c.xyz), 0.45));
+        let ramp = max(smoothstep(-0.15, 0.60, dot(nb, ln)) * mix(0.10, 1.0, sh), top * 0.75) * mix(0.50, 1.0, ao);
+        let hb = clamp((p.y - sky.rows[2 + a * 2].z) / max(c.w, 1.0), 0.0, 1.0);
+        let up = n.y * 0.5 + 0.5;
+        // Shade: the sky light, most of the way to neutral (the references' shade is a soft blue-grey, not sky blue),
+        // the underside warmed by ground bounce.
+        let at = params.amb_top.rgb;
+        let sky_n = mix(at, vec3<f32>(dot(at, vec3<f32>(0.2126, 0.7152, 0.0722))), 0.55) * 1.6;
+        let lav = sky_n * vec3<f32>(1.0, 0.94, 1.06);
+        let shade_col = mix(lav * 0.24 + params.amb_bot.rgb * 0.22, lav * 0.48, up) * mix(0.78, 1.0, hb) * mix(0.70, 1.0, ao);
+        var col = shade_col + params.sun.rgb * ramp * 0.48 * params.knob.x;
+        // Forward scatter at the silhouette toward the sun: a lit fringe that fades with the angle from the sun.
+        let fresnel = pow(1.0 - abs(dot(n, dir)), 3.0);
+        col += params.sun.rgb * pow(max(cos_t, 0.0), 8.0) * fresnel * 0.35 * params.knob.w * (1.0 - smoothstep(0.0, 1.0, min_px));
+        // Debug (`LAB_CLOUD2=,,,10` normals; `,,,20` ramp, shadow, occlusion as rgb).
+        if params.knob.y > 15.0 {
+            col = vec3<f32>(ramp, sh, ao);
+        } else if params.knob.y > 5.0 {
+            col = n * 0.5 + 0.5;
+        }
+        // The base thins out rather than ending in a hard rim: the lowest tenth of the heap is partly transparent.
+        alpha *= mix(0.55, 1.0, smoothstep(0.0, 0.14, hb0));
+        // Distance haze: far clouds sink into the horizon colour.
+        let f = 1.0 - exp(-t * params.haze.w * 0.001);
+        col = mix(col, params.haze.rgb, f);
+        col *= 1.0 - 0.45 * params.amb_top.w;
+        alpha *= 1.0 - 0.35 * f;
+        lum += tr * alpha * col;
+        tr *= 1.0 - alpha;
+        if tr < 0.01 {
+            break;
+        }
+    }
+    let cir = thin_layer(dir, V2_CIRRUS, true, ln, cos_t) * (1.0 - 0.6 * params.amb_top.w) * 0.5;
+    // Composition: the references keep the zenith clear (from below a heap is only its flat base), so heaps thin out
+    // above about 40 degrees.
+    let zen = 1.0 - 0.85 * smoothstep(0.55, 0.85, dir.y);
+    lum *= zen;
+    tr = 1.0 - (1.0 - tr) * zen;
+    let fade = smoothstep(0.0, 0.02, dir.y);
+    return vec4<f32>(lum + tr * cir.rgb, 1.0 - tr * (1.0 - cir.a)) * fade;
+}
+
 @fragment
 fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let dir = view_ray(in.uv);
+    // One march pixel's height in uv (any march resolution), taken while control flow is uniform.
+    let duv = abs(dpdy(in.uv.y));
     // The deck coordinate and its screen-space footprint come first: derivatives need uniform control flow.
     let pd = dir.xz / (max(dir.y, 0.0) * 0.85 + 0.10) * 1.9;
     let fp = max(length(dpdx(pd)), length(dpdy(pd)));
@@ -161,6 +550,12 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // a NaN would live on in the history.
     if dir.y <= 0.0 {
         return vec4<f32>(0.0);
+    }
+    if params.sun.w > 1.5 {
+        return march_actors(in, dir, duv);
+    }
+    if params.sun.w > 0.5 {
+        return march_v2(in, dir);
     }
     var l = vec3<f32>(0.3, 0.8, 0.3);
     if lights.n_directional_lights > 0u {

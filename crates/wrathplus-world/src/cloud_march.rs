@@ -54,11 +54,18 @@ pub const CLOUD_MARCH_IMAGE: Handle<Image> = uuid_handle!("6f0c2a8e-4b1d-4c7a-9e
 
 /// The march target is 1 / `SCALE` of the view's size each way.
 pub const SCALE: u32 = 2;
+
+/// The march target's divisor, `LAB_CLOUD_SCALE` (1 full resolution, 2 half; default [`SCALE`]).
+fn scale() -> u32 {
+    static S: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("LAB_CLOUD_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(SCALE).clamp(1, 4))
+}
 /// The new frame's share of the temporal blend: about eight frames of memory.
 const TEMPORAL_BLEND: f32 = 0.125;
 const MARCH_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
-const UNIFORM_FLOATS: usize = 4 + 16 + 4 + 4;
+const UNIFORM_FLOATS: usize = 4 + 16 + 4 + 4 + 6 * 4;
 const UNIFORM_BYTES: u64 = UNIFORM_FLOATS as u64 * 4;
+const ACTOR_BYTES: u64 = crate::sky_actors::ACTOR_ROWS as u64 * 16;
 
 
 /// Edge of the tileable cloud-shape noise volume, in texels, and its mip count (64 down to 2).
@@ -203,6 +210,85 @@ fn build_noise_volume() -> Vec<u8> {
     out
 }
 
+/// Edge of the tileable 2D weather map, in texels.
+const WEATHER_SIZE: u32 = 512;
+
+/// Tileable 2D gradient noise with `cx` by `cy` lattice cells per tile (the axes may differ, for streaks), about -1..1.
+fn perlin2(x: f32, y: f32, cx: i32, cy: i32, seed: u32) -> f32 {
+    let (qx, qy) = (x * cx as f32, y * cy as f32);
+    let (bx, by) = (qx.floor(), qy.floor());
+    let (fx, fy) = (qx - bx, qy - by);
+    let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let (ux, uy) = (fade(fx), fade(fy));
+    let (bx, by) = (bx as i32, by as i32);
+    let corner = |dx: i32, dy: i32| -> f32 {
+        let h = hash3((bx + dx).rem_euclid(cx), (by + dy).rem_euclid(cy), 0, seed);
+        let a = unit(h) * std::f32::consts::TAU;
+        a.cos() * (fx - dx as f32) + a.sin() * (fy - dy as f32)
+    };
+    let x0 = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * ux;
+    let x1 = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * ux;
+    (x0 + (x1 - x0) * uy) * 1.4
+}
+
+/// Tileable 2D Worley `1 - F1` (a cell centre is 1) with `cx` by `cy` cells per tile.
+fn worley2(x: f32, y: f32, cx: i32, cy: i32, seed: u32) -> f32 {
+    let (qx, qy) = (x * cx as f32, y * cy as f32);
+    let (bx, by) = (qx.floor(), qy.floor());
+    let (fx, fy) = (qx - bx, qy - by);
+    let (bx, by) = (bx as i32, by as i32);
+    let mut best = 4.0f32;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let (gx, gy) = ((bx + dx).rem_euclid(cx), (by + dy).rem_euclid(cy));
+            let px = unit(hash3(gx, gy, 0, seed));
+            let py = unit(hash3(gx, gy, 0, seed ^ 0x55));
+            let (ddx, ddy) = (dx as f32 + px - fx, dy as f32 + py - fy);
+            best = best.min(ddx * ddx + ddy * ddy);
+        }
+    }
+    1.0 - best.sqrt().min(1.0)
+}
+
+/// Rank-normalise one channel to a uniform 0..1 histogram, so a threshold `t` covers `1 - t` of the map.
+fn rank_normalise(raw: &mut [[f32; 4]], c: usize) {
+    let mut order: Vec<usize> = (0..raw.len()).collect();
+    order.sort_by(|&a, &b| raw[a][c].total_cmp(&raw[b][c]));
+    let last = (order.len() - 1) as f32;
+    for (rank, &i) in order.iter().enumerate() {
+        raw[i][c] = rank as f32 / last;
+    }
+}
+
+/// The cloud weather map (clouds rebuild, 2026-12-12), RGBA8, tileable, one tile spans `WEATHER_TILE` yards in the
+/// shader: r low cumulus coverage (cells of a few kilometres with size variety, inside a slow regional field so
+/// one part of the sky is clear and another clouded), g cumulus type (0 low fair-weather heaps, 1 tall towers),
+/// b the mid altocumulus field, a the high cirrus streaks (stretched along one axis). r, b, a are rank-normalised.
+fn build_weather_map() -> Vec<u8> {
+    let n = WEATHER_SIZE as usize;
+    let mut raw = vec![[0.0f32; 4]; n * n];
+    for y in 0..n {
+        for x in 0..n {
+            let (u, v) = ((x as f32 + 0.5) / n as f32, (y as f32 + 0.5) / n as f32);
+            let region = 0.65 * perlin2(u, v, 3, 3, 21) + 0.35 * perlin2(u, v, 5, 5, 22);
+            let cells = 0.55 * worley2(u, v, 9, 9, 23) + 0.30 * worley2(u, v, 18, 18, 24) + 0.15 * worley2(u, v, 36, 36, 25);
+            let wob = 0.5 * perlin2(u, v, 12, 12, 26) + 0.25 * perlin2(u, v, 24, 24, 27);
+            let cov = cells + 0.18 * wob + 0.42 * region;
+            let typ = (0.5 + 0.6 * perlin2(u, v, 6, 6, 28) + 0.2 * perlin2(u, v, 13, 13, 29)).clamp(0.0, 1.0);
+            let alto = 0.55 * worley2(u, v, 40, 40, 30) + 0.25 * perlin2(u, v, 20, 20, 31) + 0.55 * perlin2(u, v, 4, 4, 32);
+            // Cirrus: long thin streaks along x, warped so they curve.
+            let warp = 0.06 * perlin2(u, v, 3, 3, 33);
+            let (cu, cv) = (u, (v + warp).rem_euclid(1.0));
+            let cir = 0.55 * perlin2(cu, cv, 3, 28, 34) + 0.30 * perlin2(cu, cv, 6, 56, 35) + 0.65 * perlin2(u, v, 3, 3, 36);
+            raw[y * n + x] = [cov, typ, alto, cir];
+        }
+    }
+    for c in [0, 2, 3] {
+        rank_normalise(&mut raw, c);
+    }
+    raw.iter().flat_map(|v| v.iter().map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)).collect()
+}
+
 /// The resolved-cloud image at `size`: a render target the dome material samples (filtered) and the
 /// pass copies into its history. No CPU data: the GPU texture is created empty.
 pub(crate) fn target_image(size: UVec2) -> Image {
@@ -226,11 +312,111 @@ pub(crate) fn target_image(size: UVec2) -> Image {
 }
 
 /// What the render world needs from the main world each frame.
-#[derive(Resource, Clone, Copy, Default, PartialEq, ExtractResource)]
+#[derive(Resource, Clone, Default, PartialEq, ExtractResource)]
 pub struct CloudMarchSettings {
     pub on: bool,
     /// The dome's cover term, `max(cloud cover, storm)`, quantized as `sync_cloud_weather` does.
     pub cover: f32,
+    /// The lit-volume lane (clouds rebuild 2026-12-12; `LAB_CLOUDS_OLD=1` brings the old slab back): the light and
+    /// sky colours it shades with, linear, from the zone's light for the hour. See [`v2_colours`].
+    pub v2: [[f32; 4]; 6],
+    /// The sky director's cloud actors for this frame ([`crate::sky_actors::build`]), empty unless the actor lane is on.
+    pub actors: Vec<[f32; 4]>,
+}
+
+/// Which clouds draw: `LAB_CLOUDS=actors` (sculpted cloud actors, the custom sky system), `noise` (the marched noise
+/// volume), anything else the slab before 2026-12-12 (the default for now; `LAB_CLOUDS_OLD=1` forces it).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CloudMode {
+    Old,
+    Noise,
+    Actors,
+}
+
+pub fn cloud_mode() -> CloudMode {
+    static M: std::sync::OnceLock<CloudMode> = std::sync::OnceLock::new();
+    *M.get_or_init(|| {
+        if std::env::var("LAB_CLOUDS_OLD").is_ok_and(|v| !v.trim().is_empty() && v.trim() != "0") {
+            return CloudMode::Old;
+        }
+        // Until the custom sky wins its blind rounds in both lighting modes the old slab stays the default.
+        match std::env::var("LAB_CLOUDS").unwrap_or_default().trim() {
+            "actors" => CloudMode::Actors,
+            "noise" => CloudMode::Noise,
+            _ => CloudMode::Old,
+        }
+    })
+}
+
+/// On unless `LAB_CLOUDS_OLD=1`: the lit-volume cloud lane (a real ray march with light marching toward the sun).
+pub fn clouds_v2_on() -> bool {
+    cloud_mode() != CloudMode::Old
+}
+
+/// Lit-volume knobs, read once (`LAB_CLOUD2=sun,ambient,density,cover,powder,haze,ground,silver`).
+fn v2_knobs() -> [f32; 8] {
+    static K: std::sync::OnceLock<[f32; 8]> = std::sync::OnceLock::new();
+    *K.get_or_init(|| {
+        let mut k = [1.7, 0.85, 1.0, 0.0, 0.35, 1.0, 1.0, 1.0];
+        if let Ok(v) = std::env::var("LAB_CLOUD2") {
+            for (i, x) in v.split(',').take(8).enumerate() {
+                k[i] = x.trim().parse().unwrap_or(k[i]);
+            }
+        }
+        k
+    })
+}
+
+fn lin(c: [f32; 3]) -> Vec3 {
+    let f = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    Vec3::new(f(c[0]), f(c[1]), f(c[2]))
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The lit-volume lane's light, from the zone light for the hour (all linear):
+/// 0 rgb light radiance on the clouds, w 1 (lane on); 1 xyz direction to the light (sun by day, the white moon at night),
+/// w night 0..1; 2 rgb sky light from above, w storm 0..1; 3 rgb ground bounce, w the authored cloud density;
+/// 4 rgb horizon haze, w aerial extinction per 1000 yd; 5 knobs x density, y coverage bias, z powder, w silver lining.
+fn v2_colours(light: &crate::lighting::WowLighting, cover: f32) -> [[f32; 4]; 6] {
+    let k = v2_knobs();
+    let sun = light.celestial_dir.normalize_or_zero();
+    let moon = light.moon_dir_white.normalize_or_zero();
+    let sun_w = smooth(-0.07, 0.06, sun.y);
+    let moon_w = (1.0 - smooth(-0.20, -0.07, sun.y)) * smooth(-0.04, 0.12, moon.y);
+    let (dir, night) = if sun.y > -0.07 { (sun, 0.0f32) } else { (moon, 1.0f32) };
+    let night = night.max(1.0 - smooth(-0.10, 0.10, sun.y));
+    let diffuse = lin(light.diffuse);
+    // A high sun lights the tops a near-neutral white (the zone's warm sun colour read as tan clouds, 2026-12-07); a low
+    // sun keeps its colour, so dusk tops go gold and peach.
+    let high = smooth(0.12, 0.55, sun.y);
+    let grey = diffuse.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    let sun_col = diffuse.lerp(Vec3::splat(grey) * Vec3::new(1.0, 0.97, 0.88), 0.65 * high);
+    // At a low sun the light reaching the clouds is redder and dimmer than the scene's (it crosses more air).
+    let low = 1.0 - smooth(0.0, 0.30, sun.y);
+    let sun_col = sun_col * Vec3::new(1.0, 1.0 - 0.10 * low, 1.0 - 0.28 * low) * (1.0 - 0.25 * low);
+    let moon_col = Vec3::new(0.55, 0.63, 0.85) * 0.06;
+    let rad = (sun_col * sun_w + moon_col * moon_w) * k[0] * (1.0 - 0.55 * cover);
+    // Sky light from above: the upper sky stops, a third of the way to grey (a cloud's top sees the whole dome).
+    let sky_up = lin(light.sky[1]) * 0.6 + lin(light.sky[2]) * 0.4;
+    let sky_grey = Vec3::splat(sky_up.dot(Vec3::new(0.2126, 0.7152, 0.0722)));
+    let amb = sky_up.lerp(sky_grey, 0.30) * k[1] * (1.0 - 0.35 * cover);
+    // Ground bounce: the scene's ambient and sun on an olive ground.
+    let ground = (lin(light.ambient) + diffuse * sun.y.max(0.0) * sun_w) * Vec3::new(0.28, 0.30, 0.20) * k[6];
+    let haze = lin(light.sky[4]) * 0.55 + lin(light.fog_color) * 0.45;
+    let ext = (1000.0 / 16000.0) * k[5] * (1.0 + 1.5 * cover); // per 1000 yd (the uniform is quantised)
+    let storm = light.storm_bcc.max(cover);
+    [
+        [rad.x, rad.y, rad.z, if cloud_mode() == CloudMode::Actors { 2.0 } else { 1.0 }],
+        [dir.x, dir.y, dir.z, night],
+        [amb.x, amb.y, amb.z, storm],
+        [ground.x, ground.y, ground.z, light.cloud_density],
+        [haze.x, haze.y, haze.z, ext],
+        [k[2], k[3], k[4], k[7]],
+    ]
 }
 
 /// Turns the lane on and off from [`crate::sky::PaintedSky`] and keeps [`CLOUD_MARCH_IMAGE`] at
@@ -238,7 +424,9 @@ pub struct CloudMarchSettings {
 fn sync_cloud_march(
     painted: Res<crate::sky::PaintedSky>,
     light: Res<crate::lighting::WowLighting>,
-    cameras: Query<&Camera, With<WorldCamera>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    time: Res<Time>,
+    layer: Local<crate::sky_actors::CumulusLayer>,
     mut settings: ResMut<CloudMarchSettings>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -246,18 +434,28 @@ fn sync_cloud_march(
     let on = painted.enabled && painted.volume && painted.volume_lowres;
     let want = cameras
         .iter()
-        .find_map(|camera| camera.physical_viewport_size())
+        .find_map(|(camera, _)| camera.physical_viewport_size())
         .filter(|_| on)
-        .map_or(UVec2::ONE, |size| UVec2::new(size.x.div_ceil(SCALE), size.y.div_ceil(SCALE)).max(UVec2::ONE));
+        .map_or(UVec2::ONE, |size| UVec2::new(size.x.div_ceil(scale()), size.y.div_ceil(scale())).max(UVec2::ONE));
     if images.get(&CLOUD_MARCH_IMAGE).map(Image::size) != Some(want) {
         // A UUID id always inserts. The dome material is touched on the asset event (`clouds`).
         let _ = images.insert(&CLOUD_MARCH_IMAGE, target_image(want));
     }
-    let next = CloudMarchSettings {
-        on,
-        cover: q(painted.cloud_cover).max(q(light.storm_bcc)),
+    let cover = q(painted.cloud_cover).max(q(light.storm_bcc));
+    let v2 = if clouds_v2_on() {
+        v2_colours(&light, cover).map(|r| r.map(|x| wrathplus_assets::quantize(x, 1024.0)))
+    } else {
+        [[0.0; 4]; 6]
     };
-    settings.set_if_neq(next);
+    let actors = match (on, cloud_mode(), cameras.iter().next()) {
+        (true, CloudMode::Actors, Some((_, at))) => crate::sky_actors::build(at.translation(), time.elapsed_secs(), cover, &layer),
+        _ => Vec::new(),
+    };
+    let next = CloudMarchSettings { on, cover, v2, actors };
+    if v2 != settings.v2 && std::env::var_os("WOW_CLOUD_DUMP").is_some() {
+        eprintln!("[cloud2] {v2:?} sky {:?} diffuse {:?} C {}", light.sky, light.diffuse, light.cloud_density);
+    }
+    *settings = next;
 }
 
 #[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
@@ -271,6 +469,8 @@ struct CloudMarchPipelines {
     /// The tileable cloud-shape volume and its repeating trilinear sampler (the march's bindings 4 and 5).
     noise_view: TextureView,
     noise_sampler: Sampler,
+    /// The tileable 2D weather map (`build_weather_map`), bindings 6 and 7 of the march.
+    weather_view: TextureView,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -298,6 +498,8 @@ fn layout(stage: Stage) -> BindGroupLayoutDescriptor {
                     shared.3,
                     texture_3d(TextureSampleType::Float { filterable: true }),
                     sampler(SamplerBindingType::Filtering),
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                    uniform_buffer_sized(false, std::num::NonZero::new(ACTOR_BYTES)),
                 ),
             ),
         ),
@@ -395,7 +597,23 @@ fn init_pipelines(
         mipmap_filter: FilterMode::Linear,
         ..default()
     });
+    let weather = render_device.create_texture_with_data(
+        &render_queue,
+        &TextureDescriptor {
+            label: Some("cloud_weather"),
+            size: Extent3d { width: WEATHER_SIZE, height: WEATHER_SIZE, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        bevy::render::render_resource::TextureDataOrder::LayerMajor,
+        &build_weather_map(),
+    );
     commands.insert_resource(CloudMarchPipelines {
+        weather_view: weather.create_view(&TextureViewDescriptor::default()),
         shader: asset_server.load("embedded://wrathplus_world/shaders/cloud_march.wgsl"),
         fullscreen: fullscreen.clone(),
         history_sampler,
@@ -417,6 +635,8 @@ struct CloudMarchView {
     /// Last frame's `clip_from_world`; `None` until one frame has been resolved.
     prev_clip_from_world: Option<Mat4>,
     params: Buffer,
+    /// The sky director's cloud actors ([`crate::sky_actors`]), rewritten every frame.
+    actors: Buffer,
     march: CachedRenderPipelineId,
     resolve: CachedRenderPipelineId,
 }
@@ -449,12 +669,13 @@ fn tune2() -> [f32; 4] {
     })
 }
 
-fn uniform(cover: f32, jitter: f32, blend: f32, prev_clip_from_world: Mat4) -> [f32; UNIFORM_FLOATS] {
+fn uniform(cover: f32, jitter: f32, blend: f32, prev_clip_from_world: Mat4, v2: &[[f32; 4]; 6]) -> [f32; UNIFORM_FLOATS] {
     let mut out = [0.0; UNIFORM_FLOATS];
     out[..4].copy_from_slice(&[cover.clamp(0.0, 1.0), jitter, blend, if crate::light2_on() { 1.0 } else { 0.0 }]);
     out[4..20].copy_from_slice(&prev_clip_from_world.to_cols_array());
     out[20..24].copy_from_slice(&tune());
     out[24..28].copy_from_slice(&tune2());
+    out[28..52].copy_from_slice(v2.as_flattened());
     out
 }
 
@@ -471,7 +692,7 @@ fn prepare_views(
     mut specialized: ResMut<SpecializedRenderPipelines<CloudMarchPipelines>>,
     mut views: Query<(Entity, &ExtractedView, Option<&mut CloudMarchView>), With<WorldCamera>>,
 ) {
-    let settings = settings.map(|s| *s).unwrap_or_default();
+    let settings = settings.map(|s| s.clone()).unwrap_or_default();
     // The 1x1 placeholder means the main world has not sized the image yet.
     let target = images
         .get(&CLOUD_MARCH_IMAGE)
@@ -510,10 +731,13 @@ fn prepare_views(
                 render_queue.write_buffer(
                     &state.params,
                     0,
-                    bytemuck::cast_slice(&uniform(settings.cover, jitter, blend, before)),
+                    bytemuck::cast_slice(&uniform(settings.cover, jitter, blend, before, &settings.v2)),
                 );
                 state.prev_clip_from_world = Some(clip_from_world);
                 state.raw = raw;
+                if !settings.actors.is_empty() {
+                    render_queue.write_buffer(&state.actors, 0, bytemuck::cast_slice(&settings.actors));
+                }
                 continue;
             }
         }
@@ -527,8 +751,17 @@ fn prepare_views(
         render_queue.write_buffer(
             &params,
             0,
-            bytemuck::cast_slice(&uniform(settings.cover, 0.0, 1.0, clip_from_world)),
+            bytemuck::cast_slice(&uniform(settings.cover, 0.0, 1.0, clip_from_world, &settings.v2)),
         );
+        let actors = render_device.create_buffer(&BufferDescriptor {
+            label: Some("cloud_actors"),
+            size: ACTOR_BYTES,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if !settings.actors.is_empty() {
+            render_queue.write_buffer(&actors, 0, bytemuck::cast_slice(&settings.actors));
+        }
         // Kept by this view, not the per-frame cache: last frame's clouds must still be there.
         let history = render_device.create_texture(&TextureDescriptor {
             label: Some("cloud_march_history"),
@@ -551,6 +784,7 @@ fn prepare_views(
             // Set, so the next frame blends; this frame's blend of 1 ignores the history.
             prev_clip_from_world: Some(clip_from_world),
             params,
+            actors,
             march: stage(Stage::March),
             resolve: stage(Stage::Resolve),
         });
@@ -609,6 +843,8 @@ impl ViewNode for CloudMarchNode {
                 state.params.as_entire_binding(),
                 &pipelines.noise_view,
                 &pipelines.noise_sampler,
+                &pipelines.weather_view,
+                state.actors.as_entire_binding(),
             )),
         );
         // `LAB_CLOUD_REPEAT=N` (dev): draw the march N times, so its GPU cost shows as frame time when the frame is CPU-bound.
@@ -713,6 +949,6 @@ mod tests {
 
     #[test]
     fn the_uniform_matches_the_shader_struct() {
-        assert_eq!(uniform(0.0, 0.0, 1.0, Mat4::IDENTITY).len() as u64 * 4, UNIFORM_BYTES);
+        assert_eq!(uniform(0.0, 0.0, 1.0, Mat4::IDENTITY, &[[0.0; 4]; 6]).len() as u64 * 4, UNIFORM_BYTES);
     }
 }

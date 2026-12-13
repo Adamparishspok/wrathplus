@@ -177,7 +177,7 @@ fn sync_cloud_weather(
         let t = light.celestial_tint;
         let day = (light.celestial_dir.y * 6.0 + 0.5).clamp(0.0, 1.0);
         // The overcast deck's grey is the fog colour, decoded like the texels in the linear lane.
-        let lin = modern.is_some_and(|m| m.linear_hdr);
+        let lin = modern.as_ref().is_some_and(|m| m.linear_hdr);
         let f = light.fog_color.map(|c| q(if lin { srgb_to_linear(c) } else { c }));
         (
             // 3 the volumetric lane marched at half resolution (`cloud_march`), 2 marched in the dome
@@ -189,14 +189,17 @@ fn sync_cloud_weather(
     } else {
         (Vec4::ZERO, Vec4::ZERO, Vec4::ZERO)
     };
+    // `l2.z`: the frame is linear (the lit-volume clouds then skip their sRGB encode).
+    let lin = if modern.as_ref().is_some_and(|m| m.linear_hdr) { 1.0 } else { 0.0 };
     wrathplus_assets::write_gated(
         &mut materials,
         &layer.material,
-        |m| m.extension.weather != weather || m.extension.light != tint || m.extension.deck != deck,
+        |m| m.extension.weather != weather || m.extension.light != tint || m.extension.deck != deck || m.extension.l2.z != lin,
         |m| {
             m.extension.weather = weather;
             m.extension.light = tint;
             m.extension.deck = deck;
+            m.extension.l2.z = lin;
         },
     );
 }
