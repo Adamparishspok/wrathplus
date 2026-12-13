@@ -33,7 +33,7 @@ use crate::app_core::session::ObjectStore;
 use crate::app_core::session::SelfPlayer;
 use crate::app_core::state::Factions;
 use crate::app_core::state::Selection;
-use crate::entities::{overhead_anchor, BoneAttach, OverheadFallback};
+use crate::entities::{capped_overhead_anchor as overhead_anchor, BoneAttach, OverheadFallback};
 use crate::names::NameCache;
 use crate::net::{Guid, NetCommands, NetEntity, Reputations};
 use crate::target::{Hovered, TargetUpdate};
@@ -220,7 +220,7 @@ const SKULL_SIZE: f32 = 0.01;
 /// left edge.
 const RAID_ICON_SIZE: f32 = 0.02;
 /// `[0x80abfc]`.
-const PLATE_LIFT: f32 = 2.0 / 3.0;
+const PLATE_LIFT: f32 = 0.15;
 /// 41 yd squared, `[0xadaa7c]` = 1681.0, compared at `0x72b33d`; an arena (`Map.dbc` instance
 /// type 4) has no limit (`0x72b2df`).
 const MAX_DIST_SQ: f32 = 1681.0;

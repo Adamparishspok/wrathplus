@@ -57,7 +57,7 @@ use bevy::prelude::*;
 use wrathplus_ui::script::{JustifyH, JustifyV, Outline};
 
 use crate::app_core::schedule::UiQuadAppend;
-use crate::entities::{overhead_anchor, BoneAttach, OverheadFallback};
+use crate::entities::{BoneAttach, OverheadFallback};
 use crate::overlay::overlay_z;
 use crate::overlay::UiQuads;
 use crate::ui_text::{layout_text_quads, FontSpec, Justify, UiFontAtlas};
@@ -80,6 +80,8 @@ pub struct CombatTextSpawn {
 struct WorldText {
     anchor: Entity,
     pos: Vec3,
+    /// The unit's root at spawn: the text rides the unit's later movement from here.
+    follow: Vec3,
     born: f64,
     text: String,
     category: u8,
@@ -164,7 +166,7 @@ pub(crate) fn float_combat_text(
             continue; // anchor despawned before the spawn landed
         };
         // The spawn snapshot (`0x6c73f0`): the overhead anchor (`0x608640`), then `z − 1/3`.
-        let overhead = overhead_anchor(
+        let overhead = crate::entities::capped_overhead_anchor(
             spawn.anchor,
             tf,
             &anchors,
@@ -199,6 +201,7 @@ pub(crate) fn float_combat_text(
         texts.0.push(WorldText {
             anchor: spawn.anchor,
             pos,
+            follow: tf.translation,
             born: now,
             text: spawn.text.clone(),
             category: spawn.category,
@@ -234,7 +237,11 @@ pub(crate) fn float_combat_text(
         let elapsed_ms = ((now - t.born) * 1000.0) as f32;
         let life = elapsed_ms / cat.dur_ms;
         // The rise enters world z before projection (`6c7d29`, projected at `6c7d96`).
-        let world = t.pos + Vec3::Y * (cat.rise * life);
+        // Deviation: the text rides its unit (the reference's snapshot stays where the unit was).
+        let moved = transforms
+            .get(t.anchor)
+            .map_or(Vec3::ZERO, |u| u.translation - t.follow);
+        let world = t.pos + moved + Vec3::Y * (cat.rise * life);
         let Some(screen) = crate::overlay::project_overlay(cam, &cam_tf, world, viewport) else {
             culled.push(i); // behind the camera or off the viewport
             continue;
@@ -259,7 +266,8 @@ pub(crate) fn float_combat_text(
                 // The bound face, not a hardcoded Friz: an addon's assignment is what draws.
                 path: font.as_ref().and_then(|f| f.0.as_deref()),
                 height: Some(target_px),
-                outline: Outline::None,
+                // Deviation: outlined, so it reads over bright and dark ground.
+                outline: Outline::Thick,
                 alpha_gradient: None,
             },
             // A world overlay with its own seat; the UI grid does not apply.

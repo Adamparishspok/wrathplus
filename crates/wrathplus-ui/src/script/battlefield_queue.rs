@@ -391,6 +391,20 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                 args.front().unwrap_or(&Value::Nil),
                 "Usage: JoinBattlefield(index)",
             )?;
+            // Index 0 is "the selected battlefield" (SetSelectedBattlefield): resolve it to the
+            // selected row's own number, so a select-then-join caller queues that instance; an
+            // unresolved 0 stays "first available" (-1).
+            let index = if index == 0 {
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                let q = &model.battlefield;
+                q.list
+                    .instances
+                    .iter()
+                    .position(|&id| id == q.selected && id != 0)
+                    .map_or(0, |i| i as i64 + 1)
+            } else {
+                index
+            };
             push(
                 lua,
                 BattlefieldRequest::Join {

@@ -1543,23 +1543,41 @@ pub(crate) fn feed_units(
                 // `ChatFrame.lua:1283-1320` reads them; missing gains are zeros, since stock's
                 // `if ( argN > 0 )` raises on nil.
                 let (info, talent_points) = sink.chat.take_level_up_gains(level).unzip();
-                let gain = |f: fn(&wrathplus_protocol::types::LevelUpInfo) -> u32| {
-                    ScriptValue::Int(i64::from(info.as_ref().map_or(0, f)))
-                };
+                // Deviation: stock prints one chat line per gain (health/mana, five stats). The
+                // gain args go out as zeros, which the stock handler skips (`if ( argN > 0 )`),
+                // and one summary line carries them instead.
                 script.fire_event(
                     "PLAYER_LEVEL_UP",
                     vec![
                         ScriptValue::Int(i64::from(level)),
-                        gain(|l| l.health),
-                        gain(|l| l.powers[0]),
+                        ScriptValue::Int(0),
+                        ScriptValue::Int(0),
                         ScriptValue::Int(i64::from(talent_points.unwrap_or(0))),
-                        gain(|l| l.stats[0]),
-                        gain(|l| l.stats[1]),
-                        gain(|l| l.stats[2]),
-                        gain(|l| l.stats[3]),
-                        gain(|l| l.stats[4]),
+                        ScriptValue::Int(0),
+                        ScriptValue::Int(0),
+                        ScriptValue::Int(0),
+                        ScriptValue::Int(0),
+                        ScriptValue::Int(0),
                     ],
                 );
+                if let Some(i) = info.as_ref().filter(|i| level > 1 && i.health > 0) {
+                    const STATS: [&str; 5] = ["Strength", "Agility", "Stamina", "Intellect", "Spirit"];
+                    let mut parts = vec![format!("{} health", i.health)];
+                    if i.powers[0] > 0 {
+                        parts.push(format!("{} mana", i.powers[0]));
+                    }
+                    parts.extend(
+                        STATS
+                            .iter()
+                            .zip(i.stats)
+                            .filter(|(_, g)| *g > 0)
+                            .map(|(n, g)| format!("{g} {n}")),
+                    );
+                    crate::ui_chat::away::push_system(
+                        &mut sink.chat,
+                        format!("You have gained {}.", parts.join(", ")),
+                    );
+                }
             }
         }
     }

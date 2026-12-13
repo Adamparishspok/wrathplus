@@ -191,7 +191,9 @@ impl Default for EditBoxState {
             advances_key: 0,
             rows: vec![0],
             cell_h: 0.0,
-            dirty: Self::DIRTY_TEXT,
+            // Deviation: the first flush also runs the caret leg, so `OnCursorChanged` fires before
+            // the first `OnTextChanged` (stock `ScrollingEdit_OnTextChanged` reads what it stores).
+            dirty: Self::DIRTY_TEXT | Self::DIRTY_CURSOR,
             relayout_owed: false,
             scroll_start: 0,
             drag_active: false,

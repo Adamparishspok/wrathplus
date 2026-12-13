@@ -641,7 +641,7 @@ fn drain_battlefield(
                 if arena {
                     send(Bg::JoinArena {
                         battlemaster,
-                        slot: index as u8,
+                        slot: index.max(0) as u8,
                         as_group: u8::from(as_group),
                         rated: u8::from(rated),
                     });

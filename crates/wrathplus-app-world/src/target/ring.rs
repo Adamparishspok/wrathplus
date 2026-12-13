@@ -54,10 +54,10 @@ const RING_FALLBACK_RADIUS: f32 = wrathplus_formats::DEGENERATE_RING_FOOTPRINT;
 /// `0xFF7F7F7F`; players soft blue `0xFF6060FF` or, PvP-flagged, green; party members (the table
 /// `0xbc6f48`) pale blue `0xFFAAAAFF` or pale green `0xFFAAFFAA`.
 // `linear_rgb` passes the authored bytes raw: the framebuffer is gamma-encoded.
-const RING_HOSTILE: Color = Color::linear_rgb(1.0, 0.0, 0.0);
-const RING_UNFRIENDLY: Color = Color::linear_rgb(1.0, 0.502, 0.0);
-const RING_NEUTRAL: Color = Color::linear_rgb(1.0, 1.0, 0.0);
-const RING_FRIENDLY: Color = Color::linear_rgb(0.0, 1.0, 0.0);
+const RING_HOSTILE: Color = Color::linear_rgb(0.85, 0.25, 0.20); // softened from 1,0,0 (HUD lane)
+const RING_UNFRIENDLY: Color = Color::linear_rgb(0.9, 0.55, 0.2);
+const RING_NEUTRAL: Color = Color::linear_rgb(0.9, 0.85, 0.4);
+const RING_FRIENDLY: Color = Color::linear_rgb(0.3, 0.8, 0.4);
 const RING_PLAYER: Color = Color::linear_rgb(0.376, 0.376, 1.0);
 const RING_DEAD: Color = Color::linear_rgb(0.498, 0.498, 0.498);
 const RING_PARTY: Color = Color::linear_rgb(0.667, 0.667, 1.0); // 0xFFAAAAFF

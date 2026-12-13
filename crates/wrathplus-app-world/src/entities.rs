@@ -209,6 +209,27 @@ pub(crate) fn overhead_anchor<F: bevy::ecs::query::QueryFilter>(
         })
 }
 
+/// [`overhead_anchor`] held to the model's own height: a custom model's authored head attachment
+/// (or the 1.25 fallback) can sit well above the visible head, so overlays on it (plates, floating
+/// text) float far above the character. Capped at 1.05 x the model's bounding-box height above the
+/// feet; mounted units keep the raw anchor (the rider's slot is not the body's box).
+pub(crate) fn capped_overhead_anchor<F: bevy::ecs::query::QueryFilter>(
+    entity: Entity,
+    tf: &Transform,
+    anchors: &Query<&BoneAttach>,
+    poses: &Query<&wrathplus_world::rig_anim::RigPose>,
+    fallbacks: &Query<&OverheadFallback>,
+    globals: &Query<&GlobalTransform, F>,
+    mounts: &Query<(), With<mount::MountChild>>,
+) -> Vec3 {
+    let mut a = overhead_anchor(entity, tf, anchors, poses, fallbacks, globals, mounts);
+    let bbox_z = fallbacks.get(entity).map_or(0.0, |f| f.0);
+    if bbox_z > 0.0 && !mounts.contains(entity) {
+        a.y = a.y.min(tf.translation.y + tf.scale.y * bbox_z * 1.05);
+    }
+    a
+}
+
 /// Marks the cube spawned for an entity whose display named no loadable model, so
 /// `WOW_UNIT_VISUALS` can count the cubes and their displays.
 #[derive(Component)]

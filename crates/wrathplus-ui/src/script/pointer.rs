@@ -29,6 +29,13 @@ pub(super) fn install(lua: &mlua::Lua) -> mlua::Result<()> {
         "GetCursorPosition",
         lua.create_function(|lua, ()| {
             let model = lua.app_data_ref::<super::Model>().expect("model app_data");
+            // Deviation: before any pointer event (a headless or just-started client) the cursor
+            // reads the screen centre, not the corner, so `LootFrame_Show` seats the loot window
+            // near the middle of the view instead of over the bottom-left chat.
+            if model.cursor_pos == (0.0, 0.0) {
+                let s = model.screen;
+                return Ok(((s.left + s.right) * 0.5, (s.bottom + s.top) * 0.5));
+            }
             Ok(model.cursor_pos)
         })?,
     )?;

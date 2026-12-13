@@ -30,7 +30,7 @@ use crate::app_core::session::ObjectStore;
 use crate::app_core::session::SelfPlayer;
 use crate::app_core::state::Factions;
 use crate::app_core::state::Selection;
-use crate::entities::{overhead_anchor, BoneAttach, OverheadFallback};
+use crate::entities::{capped_overhead_anchor as overhead_anchor, BoneAttach, OverheadFallback};
 use crate::names::NameCache;
 use crate::net::{Guid, NetCommands, NetEntity, Reputations};
 use crate::target::{ring_variant, CombatFlash, RingVariant};
