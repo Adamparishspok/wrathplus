@@ -324,8 +324,8 @@ pub struct CloudMarchSettings {
     pub actors: Vec<[f32; 4]>,
 }
 
-/// Which clouds draw: `LAB_CLOUDS=actors` (sculpted cloud actors, the custom sky system), `noise` (the marched noise
-/// volume), anything else the slab before 2026-12-12 (the default for now; `LAB_CLOUDS_OLD=1` forces it).
+/// Which clouds draw: the sculpted cloud actors of the custom sky system (the default since 2026-12-13, owner approval);
+/// `LAB_CLOUDS=old` (or `LAB_CLOUDS_OLD=1`) the slab before 2026-12-12; `LAB_CLOUDS=noise` the marched noise volume.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CloudMode {
     Old,
@@ -339,11 +339,10 @@ pub fn cloud_mode() -> CloudMode {
         if std::env::var("LAB_CLOUDS_OLD").is_ok_and(|v| !v.trim().is_empty() && v.trim() != "0") {
             return CloudMode::Old;
         }
-        // Until the custom sky wins its blind rounds in both lighting modes the old slab stays the default.
         match std::env::var("LAB_CLOUDS").unwrap_or_default().trim() {
-            "actors" => CloudMode::Actors,
+            "old" => CloudMode::Old,
             "noise" => CloudMode::Noise,
-            _ => CloudMode::Old,
+            _ => CloudMode::Actors,
         }
     })
 }
