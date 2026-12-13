@@ -413,6 +413,84 @@ impl Default for GrassSettings {
 #[derive(Component)]
 struct GroundCover(f32);
 
+/// Ground cover shading and spread (`LAB_COVER2=1` turns it on; default OFF: it lost four blind pairs, docs/proof-1213/cover): each tuft and
+/// fern gets one of [`COVER_VARIANTS`] hue and value shifts, a height class, a scale and yaw jitter, and the models'
+/// vertices a base-to-tip ramp with an up-biased normal; low-frequency noise opens bare patches and tall patches.
+/// Cover meshes cast no shadow (twenty thousand cards shading their own bases was the "dark hard base").
+fn cover2() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAB_COVER2").as_deref() == Ok("1"))
+}
+
+fn is_cover_model(model: &str) -> bool {
+    model.contains("grass") || model.contains("fern")
+}
+
+/// The tint variant of a cover instance (index into [`COVER_VARIANTS`]).
+#[derive(Component)]
+pub(crate) struct CoverLook(u8);
+
+/// Linear multipliers on the material colour: value and hue drift across the meadow.
+const COVER_VARIANTS: [[f32; 3]; 6] = [
+    [1.00, 1.00, 1.00],
+    [1.14, 1.06, 0.80],
+    [0.94, 1.08, 0.96],
+    [1.20, 1.16, 0.92],
+    [1.02, 1.04, 0.78],
+    [1.08, 1.12, 1.00],
+];
+
+#[derive(Default)]
+pub(crate) struct CoverCache {
+    mats: std::collections::HashMap<(AssetId<StandardMaterial>, u8), Handle<StandardMaterial>>,
+    meshes: std::collections::HashSet<AssetId<Mesh>>,
+}
+
+fn cover_hash(x: f32, y: f32, salt: f32) -> f32 {
+    let h = ((x + salt) * 12.9898 + (y - salt * 0.37) * 78.233).sin() * 43758.547;
+    h - h.floor()
+}
+
+/// Smooth low-frequency noise in -1..1 (patches 40 to 70 yd across, a finer octave on top).
+fn cover_noise(x: f32, y: f32, salt: f32) -> f32 {
+    let a = (x * 0.09 + (y * 0.06 + salt).sin() * 1.7 + salt).sin();
+    let b = (y * 0.11 - x * 0.04 + salt * 2.0).sin();
+    let c = (x * 0.27 + y * 0.23 + salt * 3.0).sin();
+    ((a + b) * 0.5) * 0.8 + c * 0.2
+}
+
+/// Base-to-tip colour ramp and up-biased normals on a shared cover mesh (done once per mesh asset).
+fn shape_cover_mesh(mesh: &mut Mesh) {
+    use bevy::mesh::VertexAttributeValues as V;
+    let gain: f32 = std::env::var("LAB_COVER2_GAIN").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+    let Some(V::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION).cloned() else { return };
+    if pos.is_empty() {
+        return;
+    }
+    let (lo, hi) = pos.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p[1]), h.max(p[1])));
+    let span = (hi - lo).max(1e-4);
+    let (base, tip) = ([0.88, 0.95, 0.72], [1.20, 1.26, 0.92]);
+    let colors: Vec<[f32; 4]> = pos
+        .iter()
+        .map(|p| {
+            let t = ((p[1] - lo) / span).clamp(0.0, 1.0);
+            let t = t * t * (3.0 - 2.0 * t);
+            [0, 1, 2].map(|i| (base[i] + (tip[i] - base[i]) * t) * gain).into_iter().chain([1.0]).collect::<Vec<_>>().try_into().unwrap()
+        })
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    if let Some(V::Float32x3(n)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).cloned() {
+        let up: Vec<[f32; 3]> = n
+            .iter()
+            .map(|n| {
+                let v = (Vec3::from(*n) * 0.3 + Vec3::Y * 0.7).normalize_or(Vec3::Y);
+                v.to_array()
+            })
+            .collect();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, up);
+    }
+}
+
 /// A placed prop's layout entry as loaded: what an editor matches it by in `layout.json`.
 #[derive(Component, Clone, Debug)]
 pub struct PropKey {
@@ -601,9 +679,26 @@ fn place_props(
 /// One layout prop: its scene, flame socket, gain, glow, ambient clip, colliders and indoor box.
 fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p: &Prop) -> Entity {
     let at = wrathplus_assets::coords::wow_to_bevy(p.pos);
-    let tf = Transform::from_translation(at)
+    let mut tf = Transform::from_translation(at)
         .with_rotation(p.rotation())
         .with_scale(Vec3::splat(p.scale));
+    let cover = cover2() && is_cover_model(&p.model);
+    let (mut cover_variant, mut cover_keep) = (0u8, 0.0f32);
+    if cover {
+        let (x, y) = (p.pos[0], p.pos[1]);
+        let n = cover_noise(x, y, 0.0);
+        let n2 = cover_noise(x + 311.0, y - 173.0, 4.0);
+        let (h1, h2, h3) = (cover_hash(x, y, 1.0), cover_hash(x, y, 2.0), cover_hash(x, y, 3.0));
+        // Height class by patch: short meadow, mid, tall; bare patches keep one tuft in five.
+        let fern = p.model.contains("fern");
+        let class = if n > 0.35 { if fern { 1.1 } else { 1.35 } } else if n < -0.2 { 0.7 } else { 1.0 };
+        let hs = p.scale * class * (0.85 + 0.35 * h1);
+        let ws = p.scale * (0.9 + 0.2 * h2) * (0.85 + 0.15 * class);
+        tf.scale = Vec3::new(ws, hs, ws);
+        tf.rotation = Quat::from_rotation_y(h3 * std::f32::consts::TAU) * tf.rotation;
+        cover_variant = ((n2 * 0.5 + 0.5 + (h2 - 0.5) * 0.6).clamp(0.0, 0.999) * COVER_VARIANTS.len() as f32) as u8;
+        cover_keep = if (n < -0.55 && h1 > 0.2) || (fern && h2 > 0.6) { 2.0 } else { 0.0 };
+    }
     let key = PropKey {
         model: p.model.clone(),
         map: p.map.unwrap_or(layout.map),
@@ -632,7 +727,13 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
     }
     if p.model.contains("grass") {
         let h = (p.pos[0] * 12.9898 + p.pos[1] * 78.233).sin() * 43758.547;
-        e.insert(GroundCover(h - h.floor()));
+        e.insert(GroundCover(if cover_keep > 1.0 { cover_keep } else { h - h.floor() }));
+    }
+    if cover {
+        if p.model.contains("fern") {
+            e.insert(GroundCover(if cover_keep > 1.0 { cover_keep } else { cover_hash(p.pos[0], p.pos[1], 5.0) }));
+        }
+        e.insert(CoverLook(cover_variant));
     }
     // WOW_TERRAIN_ROCK=0 ignores the flag (A/B against the prop's own material).
     if p.terrain_rock && std::env::var("WOW_TERRAIN_ROCK").as_deref() != Ok("0") {
@@ -936,7 +1037,7 @@ pub(crate) fn make_unlit(
     ready: On<SceneInstanceReady>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
-    (gains, prop_glow, mut capped, mut cap_jobs, root_vis, mut glass_set, mut glass_kit, rock_flag, mut rock_kit, mut rock_mats): (Query<&PropGain>, Query<&glow::PropGlow>, Local<std::collections::HashSet<AssetId<Image>>>, ResMut<texcap::CapJobs>, Query<&Visibility>, ResMut<glass::GlassPending>, ResMut<glass::GlassKit>, Query<(), With<terrain_rock::TerrainRock>>, ResMut<terrain_rock::TerrainRockKit>, ResMut<Assets<terrain_rock::TerrainRockMaterial>>),
+    (gains, prop_glow, mut capped, mut cap_jobs, root_vis, mut glass_set, mut glass_kit, rock_flag, mut rock_kit, mut rock_mats, covers, mut cover_cache, mut cover_meshes, mesh3ds): (Query<&PropGain>, Query<&glow::PropGlow>, Local<std::collections::HashSet<AssetId<Image>>>, ResMut<texcap::CapJobs>, Query<&Visibility>, ResMut<glass::GlassPending>, ResMut<glass::GlassKit>, Query<(), With<terrain_rock::TerrainRock>>, ResMut<terrain_rock::TerrainRockKit>, ResMut<Assets<terrain_rock::TerrainRockMaterial>>, Query<&CoverLook>, Local<CoverCache>, ResMut<Assets<Mesh>>, Query<&Mesh3d>),
     tuning: Option<Res<crate::tuning::WorldTuning>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -1072,6 +1173,38 @@ pub(crate) fn make_unlit(
         glow_set.set_base(h.id(), base);
         lit_set.0.insert(h.id());
         commands.entity(e).insert(MeshMaterial3d(h));
+    }
+    // Ground cover: per-instance tint variant (a cached material copy per original and variant), no shadow cast,
+    // and the shared meshes get their base-to-tip ramp and up-biased normals once.
+    if let Ok(CoverLook(v)) = covers.get(ready.entity) {
+        let v = *v;
+        for e in children.iter_descendants(ready.entity) {
+            if let Ok(h) = handles.get(e) {
+                let vh = match cover_cache.mats.get(&(h.0.id(), v)) {
+                    Some(vh) => Some(vh.clone()),
+                    None => materials.get(&h.0).cloned().map(|mut m| {
+                        let f = COVER_VARIANTS[(v as usize) % COVER_VARIANTS.len()];
+                        let c = m.base_color.to_linear();
+                        m.base_color = Color::linear_rgba(c.red * f[0], c.green * f[1], c.blue * f[2], c.alpha);
+                        m.diffuse_transmission = 0.25;
+                        let vh = materials.add(m);
+                        cover_cache.mats.insert((h.0.id(), v), vh.clone());
+                        vh
+                    }),
+                };
+                if let Some(vh) = vh {
+                    lit_set.0.insert(vh.id());
+                    commands.entity(e).insert((MeshMaterial3d(vh), bevy::light::NotShadowCaster));
+                }
+            }
+            if let Ok(mh) = mesh3ds.get(e) {
+                if cover_cache.meshes.insert(mh.0.id()) {
+                    if let Some(mesh) = cover_meshes.get_mut(&mh.0) {
+                        shape_cover_mesh(mesh);
+                    }
+                }
+            }
+        }
     }
     // Terrain-rock props: last, so it wins over every per-material edit and copy above. One shared material for all of them.
     if rock_flag.contains(ready.entity) {
