@@ -397,13 +397,15 @@ fn v2_colours(light: &crate::lighting::WowLighting, cover: f32) -> [[f32; 4]; 6]
     let sun_col = diffuse.lerp(Vec3::splat(grey) * Vec3::new(1.0, 0.97, 0.88), 0.65 * high);
     // At a low sun the light reaching the clouds is redder and dimmer than the scene's (it crosses more air).
     let low = 1.0 - smooth(0.0, 0.30, sun.y);
-    let sun_col = sun_col * Vec3::new(1.0, 1.0 - 0.10 * low, 1.0 - 0.28 * low) * (1.0 - 0.25 * low);
-    let moon_col = Vec3::new(0.55, 0.63, 0.85) * 0.06;
-    let rad = (sun_col * sun_w + moon_col * moon_w) * k[0] * (1.0 - 0.55 * cover);
+    // Golden hour (the references): lit tops go cream-peach and stay bright; only the colour shifts.
+    let sun_col = sun_col.lerp(Vec3::splat(sun_col.max_element().max(0.5)) * Vec3::new(1.0, 0.80, 0.55), 0.55 * low);
+    let moon_col = Vec3::new(0.55, 0.63, 0.85) * 0.30;
+    // A low sun keeps its punch on the clouds (the golden references: lit tops 2-3x the shade), so it gains as the sky fill drops.
+    let rad = (sun_col * sun_w * (1.0 + 0.6 * low) + moon_col * moon_w) * k[0] * (1.0 - 0.55 * cover);
     // Sky light from above: the upper sky stops, a third of the way to grey (a cloud's top sees the whole dome).
     let sky_up = lin(light.sky[1]) * 0.6 + lin(light.sky[2]) * 0.4;
     let sky_grey = Vec3::splat(sky_up.dot(Vec3::new(0.2126, 0.7152, 0.0722)));
-    let amb = sky_up.lerp(sky_grey, 0.30) * k[1] * (1.0 - 0.35 * cover);
+    let amb = sky_up.lerp(sky_grey, 0.30) * k[1] * (1.0 - 0.35 * cover) * (1.0 - 0.40 * low * sun_w);
     // Ground bounce: the scene's ambient and sun on an olive ground.
     let ground = (lin(light.ambient) + diffuse * sun.y.max(0.0) * sun_w) * Vec3::new(0.28, 0.30, 0.20) * k[6];
     let haze = lin(light.sky[4]) * 0.55 + lin(light.fog_color) * 0.45;

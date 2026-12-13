@@ -13,7 +13,7 @@ struct SkyColors {
     sky3: vec4<f32>, // 3.7°
     sky4: vec4<f32>, // 1.8°
     fog: vec4<f32>,  // horizon (0°) and below: LightIntBand row 7
-    warp: vec4<f32>, // x = dawn/dusk warp strength S (0 = off), y = sun azimuth (rad), z = linear-HDR lane, w reserved
+    warp: vec4<f32>, // x = dawn/dusk warp strength S (0 = off), y = sun azimuth (rad), z = linear-HDR lane, w = night fx (0 off, else 1 + meteor rate)
     // The painted lane (`PaintedSky`), all zero when off.
     sun: vec4<f32>,     // xyz camera to sun, w = 1 painted on
     moon: vec4<f32>,    // xyz camera to moon, w = phase 0 new .. 0.5 full
@@ -81,6 +81,86 @@ fn star_layer(dir: vec3<f32>, scale: f32, keep: f32, size: f32) -> vec3<f32> {
     let k = fract(h * 53.0);
     let tint = select(select(vec3<f32>(1.0), vec3<f32>(1.0, 0.85, 0.7), k < 0.25), vec3<f32>(0.75, 0.85, 1.0), k > 0.8);
     return tint * b;
+}
+
+// ---- The custom night (sky system stage d, `warp.w` > 0) ------------------------------------------------------------
+
+// Hero stars: a very sparse lattice, each a soft core with four long diffraction spikes, pulsing slowly.
+fn hero_stars(sd: vec3<f32>) -> vec3<f32> {
+    let scale = 9.0;
+    let p = sd * scale;
+    let c = vec3<i32>(floor(p));
+    let h = hash3(c + vec3<i32>(31, 17, 5));
+    if (h > 0.06) { return vec3<f32>(0.0); }
+    let centre = vec3<f32>(c) + 0.3 + 0.4 * vec3<f32>(hash3(c + vec3<i32>(3, 8, 1)), hash3(c + vec3<i32>(6, 2, 9)), hash3(c + vec3<i32>(1, 5, 4)));
+    var o = p - centre;
+    o -= sd * dot(o, sd);
+    let ax = disc_axes(sd);
+    let x = dot(o, ax[0]);
+    let y = dot(o, ax[1]);
+    let r = length(vec2<f32>(x, y));
+    let spikes = max(exp(-abs(y) * 140.0) * exp(-abs(x) * 9.0), exp(-abs(x) * 140.0) * exp(-abs(y) * 9.0));
+    let core = exp(-r * 70.0) * 1.6 + exp(-r * 18.0) * 0.25;
+    let pulse = 0.8 + 0.2 * sin(globals.time * (0.6 + h * 20.0) + h * 900.0);
+    let k = fract(h * 977.0);
+    let tint = mix(vec3<f32>(0.80, 0.88, 1.0), vec3<f32>(1.0, 0.90, 0.78), step(0.6, k));
+    return tint * (core + spikes * 0.9) * pulse;
+}
+
+// The nebula band: magenta and teal gas along a tilted great circle, cut by dark dust lanes.
+fn nebula(sd: vec3<f32>) -> vec3<f32> {
+    let axis = normalize(vec3<f32>(0.35, 0.55, 0.76));
+    let d = dot(sd, axis);
+    let g = exp(-pow(d / 0.20, 2.0));
+    if (g < 0.01) { return vec3<f32>(0.0); }
+    let n1 = vnoise3(sd * 4.0) * 0.55 + vnoise3(sd * 9.0 + 3.1) * 0.30 + vnoise3(sd * 21.0) * 0.15;
+    let n2 = vnoise3(sd * 3.0 + 11.0) * 0.7 + vnoise3(sd * 8.0 + 5.0) * 0.3;
+    let dens = smoothstep(0.32, 0.85, n1) * g;
+    let col = mix(vec3<f32>(0.10, 0.34, 0.42), vec3<f32>(0.48, 0.14, 0.42), smoothstep(0.35, 0.70, n2));
+    let dust = 1.0 - 0.75 * smoothstep(0.52, 0.72, vnoise3(sd * 16.0 + 7.0) * 0.7 + vnoise3(sd * 40.0) * 0.3) * g;
+    // A pale core along the band's centre line.
+    let core = exp(-pow(d / 0.06, 2.0)) * smoothstep(0.3, 0.8, n1) * vec3<f32>(0.20, 0.19, 0.24);
+    return (col * dens * 0.42 + core) * dust;
+}
+
+// One shooting star in time slot `s`: a short bright streak along a great circle, head first, the tail fading.
+fn meteor(dir: vec3<f32>, s: f32, slot_t: f32, chance: f32) -> f32 {
+    let si = vec3<i32>(i32(s), 91, 7);
+    if (hash3(si) > chance) { return 0.0; }
+    let dur = 0.55 + 0.5 * hash3(si + vec3<i32>(0, 3, 0));
+    let u = slot_t / dur;
+    if (u > 1.0) { return 0.0; }
+    let az = hash3(si + vec3<i32>(0, 5, 0)) * 6.2831853;
+    let el = 0.30 + 0.45 * hash3(si + vec3<i32>(0, 6, 0));
+    let start = vec3<f32>(cos(az) * cos(el), sin(el), sin(az) * cos(el));
+    // Mostly falling: the path's plane normal is near horizontal.
+    let side = normalize(cross(start, vec3<f32>(0.0, 1.0, 0.0)) + vec3<f32>(0.0, 0.0, 1e-4));
+    let tilt = (hash3(si + vec3<i32>(0, 8, 0)) - 0.5) * 1.6;
+    let axis = normalize(side * cos(tilt) + cross(side, start) * sin(tilt));
+    let along = cross(axis, start);
+    let len = 0.22 + 0.25 * hash3(si + vec3<i32>(0, 9, 0));
+    let head = u * len;
+    let tail = 0.10 + 0.08 * hash3(si + vec3<i32>(0, 4, 0));
+    let a = atan2(dot(dir, along), dot(dir, start));
+    let off = abs(dot(dir, axis));
+    if (dot(dir, start) < 0.0 || a > head || a < head - tail) { return 0.0; }
+    let line = exp(-pow(off / 0.0016, 2.0));
+    let fade = (a - (head - tail)) / tail;
+    let env = sin(3.14159 * min(u * 1.6, 1.0)) * (1.0 - smoothstep(0.75, 1.0, u));
+    return line * fade * fade * max(env, 0.0) * 2.2;
+}
+
+fn meteors(dir: vec3<f32>, rate: f32) -> vec3<f32> {
+    var acc = 0.0;
+    // A normal night: a chance of one every few seconds. A shower: four interleaved clocks, most slots firing.
+    let n = select(1, 4, rate > 0.05);
+    for (var k = 0; k < n; k++) {
+        let period = mix(4.0, 1.3, rate) + f32(k) * 0.37;
+        let tt = globals.time + f32(k) * 17.3;
+        let s = floor(tt / period) + f32(k) * 1000.0;
+        acc += meteor(dir, s, tt - floor(tt / period) * period, mix(0.22, 0.85, rate));
+    }
+    return vec3<f32>(0.92, 0.96, 1.0) * acc;
 }
 
 // Two orthonormal axes across a body's disc at `c`.
@@ -245,8 +325,14 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
         let axis = normalize(vec3<f32>(0.35, 0.55, 0.76));
         let g = exp(-pow(dot(sd, axis) / 0.22, 2.0));
         let n = vnoise3(sd * 6.0) * 0.6 + vnoise3(sd * 15.0) * 0.4;
-        let milky = g * smoothstep(0.35, 0.85, n) * vec3<f32>(0.20, 0.20, 0.30);
+        var milky = g * smoothstep(0.35, 0.85, n) * vec3<f32>(0.20, 0.20, 0.30);
         stars += star_layer(sd, 420.0, 0.35 * g, 0.12) * 0.5;
+        if (sky.warp.w > 0.5) {
+            // The custom night: a bright magnitude class, hero stars, the coloured band, shooting stars.
+            milky = nebula(sd);
+            stars += star_layer(sd, 48.0, 0.10, 0.20) * 1.5 + star_layer(sd, 420.0, 0.9 * g, 0.10) * 0.35 + hero_stars(sd);
+            stars += meteors(dir, sky.warp.w - 1.0);
+        }
         col += (stars + milky) * night;
         if (sky.extra.y > 0.0) {
             col += aurora(dir) * sky.extra.y * night;
@@ -266,7 +352,8 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
 
     // The moon: a lit sphere by the phase, faint by day, with a soft cool glow at night.
     let cm = dot(dir, moon);
-    let moon_r = radians(2.6);
+    let fx = sky.warp.w > 0.5;
+    let moon_r = radians(select(2.6, 3.4, fx));
     let moon_vis = smoothstep(-0.02, 0.06, moon.y) * (1.0 - 0.9 * cover);
     let phase_a = sky.moon.w * 6.2831853;
     let illum = 0.5 - 0.5 * cos(phase_a); // lit fraction
@@ -274,6 +361,12 @@ fn painted_sky(dir: vec3<f32>) -> vec3<f32> {
     if (moon_vis > 0.0) {
         col += vec3<f32>(0.62, 0.70, 0.95) * (pow(max(cm, 0.0), 1500.0) * 0.32 + pow(max(cm, 0.0), 180.0) * 0.16 + pow(max(cm, 0.0), 30.0) * 0.05 + pow(max(cm, 0.0), 8.0) * 0.05 * sky.extra.z)
             * illum * night_k * moon_vis;
+        if (fx) {
+            // A wide soft halo and a faint 22-degree ring, cool white.
+            let ang = acos(clamp(cm, -1.0, 1.0));
+            let ring = exp(-pow((ang - radians(22.0)) / radians(2.0), 2.0)) * 0.012;
+            col += vec3<f32>(0.70, 0.78, 1.0) * (pow(max(cm, 0.0), 60.0) * 0.12 + ring) * illum * night_k * moon_vis;
+        }
         if (cm > cos(moon_r * 1.1)) {
             let ax = disc_axes(moon);
             let uv = vec2<f32>(dot(dir, ax[0]), dot(dir, ax[1])) / sin(moon_r);

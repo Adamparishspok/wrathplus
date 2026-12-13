@@ -3,7 +3,7 @@
 //! The references paint cumulus as sculpted heaps: a few large, crisp, billowed masses with a flat base and a domed
 //! top, cream on the sun side and blue-grey on the shade side, against clear blue. Noise volumes (the old slab and the
 //! marched noise layer) read as soft blobs or flat plates. So each cloud here is an authored shape: a cluster of
-//! spheres (a base row, a middle tier, a crown; taller stacks for towers) that the march pass ray-traces as one smooth
+//! spheres (a broad body, unequal shoulders, leaning crowns; banks, heaps and towers) that the march pass ray-traces as one smooth
 //! signed-distance surface, cut flat at the base and roughened by Worley billows, and lights at runtime from the sun or
 //! moon (`cloud_march.wgsl` `march_actors`).
 //!
@@ -16,9 +16,9 @@
 use bevy::prelude::*;
 
 /// Most actors the march pass reads.
-pub const MAX_ACTORS: usize = 64;
+pub const MAX_ACTORS: usize = 52;
 /// Most spheres per actor, and in all.
-pub const MAX_PUFFS_EACH: usize = 14;
+pub const MAX_PUFFS_EACH: usize = 17;
 pub const MAX_PUFFS: usize = MAX_ACTORS * MAX_PUFFS_EACH;
 /// The uniform: one header, two rows per actor, one per sphere.
 pub const ACTOR_ROWS: usize = 1 + MAX_ACTORS * 2 + MAX_PUFFS;
@@ -58,7 +58,7 @@ impl Default for CumulusLayer {
 fn knobs() -> [f32; 6] {
     static K: std::sync::OnceLock<[f32; 6]> = std::sync::OnceLock::new();
     *K.get_or_init(|| {
-        let mut k = [0.70, 1400.0, 2000.0, 600.0, 1700.0, 0.25];
+        let mut k = [0.80, 1400.0, 2000.0, 600.0, 1700.0, 0.25];
         if let Ok(v) = std::env::var("LAB_SKY_CU") {
             for (i, x) in v.split(',').take(6).enumerate() {
                 k[i] = x.trim().parse().unwrap_or(k[i]);
@@ -108,50 +108,94 @@ fn region(x: f32, y: f32) -> f32 {
     a + (b - a) * s(fy)
 }
 
-/// The puffs of one cloud in its own frame (base at y 0, centred on x z 0): `[x, y, z, r]`.
-fn shape(seed: u32, width: f32, tower: f32) -> Vec<[f32; 4]> {
+/// Cloud kinds the director mixes.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// A wide, low bank: one long body with several unequal peaks.
+    Bank,
+    /// A fair-weather heap.
+    Heap,
+    /// A tower growing out of a wide body.
+    Tower,
+}
+
+/// The puffs of one cloud in its own frame (base at y 0, centred on x z 0): `[x, y, z, r]`. A negative `r` marks a
+/// body puff, which the shader blends very smoothly with its neighbours (one continuous mass); positive radii are
+/// lobes, blended tightly so each peak keeps a shaded seam. The grammar follows the references: a broad shared body
+/// with a flat base, unequal shoulders rising from it, then one to three crowns, leaning; never a stack of equal balls.
+fn shape(seed: u32, width: f32, kind: Kind) -> Vec<[f32; 4]> {
     let mut r = Rng(seed);
-    let mut out = Vec::with_capacity(MAX_PUFFS_EACH);
+    let mut out: Vec<[f32; 4]> = Vec::with_capacity(MAX_PUFFS_EACH);
     let w = width;
-    let depth = r.range(0.45, 0.75); // how deep across the cloud is, against its width
-    // Base row: a line of round lumps along the cloud's long axis, their middles just above the flat base.
-    let nb = 5 + (r.next() * 4.0) as usize;
-    for k in 0..nb {
-        let f = k as f32 / (nb - 1) as f32;
-        let rr = w * r.range(0.13, 0.19) * (1.0 - 0.35 * (2.0 * f - 1.0).abs());
-        let x = (f - 0.5) * w * 0.92 + r.range(-0.05, 0.05) * w;
-        let z = r.range(-0.18, 0.18) * w * depth;
-        out.push([x, rr * 0.22, z, rr]);
-    }
-    // Middle tier: bigger lumps over the middle of the row.
-    let nm = 2 + (r.next() * 3.0) as usize;
-    let lift = 1.0 + 0.6 * tower;
-    for k in 0..nm {
-        let f = if nm == 1 { 0.5 } else { k as f32 / (nm - 1) as f32 };
-        let rr = w * r.range(0.17, 0.24);
-        let x = (f - 0.5) * w * 0.48 + r.range(-0.06, 0.06) * w;
+    let depth = r.range(0.40, 0.70);
+    let (nbody, lift, ncrown) = match kind {
+        Kind::Bank => (4 + (r.next() * 2.0) as usize, 0.55, 1 + (r.next() * 1.5) as usize),
+        Kind::Heap => (3 + (r.next() * 2.0) as usize, 1.0, 1 + (r.next() * 2.0) as usize),
+        Kind::Tower => (4, 1.0, 2 + (r.next() * 2.0) as usize),
+    };
+    // Body: a row of big puffs blended into one mass, cut flat at the base.
+    let span = match kind {
+        Kind::Bank => 0.85,
+        Kind::Heap => 0.62,
+        Kind::Tower => 0.62,
+    };
+    for k in 0..nbody {
+        let f = k as f32 / (nbody - 1).max(1) as f32;
+        let rr = w * r.range(0.17, 0.24) * (1.0 - 0.30 * (2.0 * f - 1.0).abs());
+        let x = (f - 0.5) * w * span + r.range(-0.04, 0.04) * w;
         let z = r.range(-0.12, 0.12) * w * depth;
-        out.push([x, w * 0.17 * lift + rr * 0.35, z, rr]);
+        out.push([x, rr * 0.30, z, -rr]);
     }
-    // Crown: one to three domes; towers stack more on top.
-    // Each crown lobe leans off the one below (a column of spheres read as a snowman), and towers grow a side lobe per
-    // tier so they widen into a cauliflower, not a stack.
-    let nt = 1 + (r.next() * 2.4) as usize + (tower * 3.0) as usize;
-    let mut y = w * 0.33 * lift;
-    let mut x = r.range(-0.12, 0.12) * w;
-    for k in 0..nt {
+    let body_top = w * 0.17 * lift;
+    // Shoulders: unequal peaks spread along the body (bigger toward the middle, a random few skipped).
+    let nsh = match kind {
+        Kind::Bank => 5 + (r.next() * 3.0) as usize,
+        Kind::Heap => 2 + (r.next() * 3.0) as usize,
+        Kind::Tower => 2,
+    };
+    let mut peaks: Vec<(f32, f32, f32)> = Vec::new();
+    for _ in 0..nsh {
+        if out.len() + 1 >= MAX_PUFFS_EACH {
+            break;
+        }
+        let f = r.next();
+        let mid = 1.0 - (2.0 * f - 1.0).abs();
+        let rr = w * r.range(0.12, 0.23) * (0.65 + 0.55 * mid) * if kind == Kind::Bank { 0.85 } else { 1.0 };
+        let x = (f - 0.5) * w * span * 0.95;
+        let y = body_top + rr * r.range(0.10, 0.95) * lift;
+        let z = r.range(-0.10, 0.10) * w * depth;
+        out.push([x, y, z, rr]);
+        peaks.push((x, y, rr));
+    }
+    // Crowns: on the tallest shoulder, leaning; towers keep climbing with a side lobe now and then.
+    let (mut x, mut y, base_r) = peaks.iter().copied().fold((0.0, body_top, w * 0.15), |a, b| if b.1 + b.2 > a.1 + a.2 { b } else { a });
+    let climb = if kind == Kind::Tower { 1.0 } else { 0.55 };
+    for k in 0..ncrown {
         if out.len() >= MAX_PUFFS_EACH {
             break;
         }
-        let rr = w * r.range(0.15, 0.22) * (1.0 - 0.07 * k as f32);
-        let z = r.range(-0.10, 0.10) * w * depth;
-        out.push([x, y + rr * 0.3, z, rr]);
-        if tower > 0.4 && out.len() < MAX_PUFFS_EACH {
-            let side = if r.next() < 0.5 { -1.0 } else { 1.0 };
-            out.push([x + side * rr * r.range(0.8, 1.1), y + rr * r.range(-0.1, 0.25), z + r.range(-0.3, 0.3) * rr, rr * r.range(0.6, 0.8)]);
-        }
-        y += rr * r.range(0.40, 0.70) * tower.max(0.25).sqrt();
+        let rr = (base_r * r.range(0.75, 1.05)).max(w * 0.07) * (1.0 - 0.10 * k as f32);
         x += r.range(-0.45, 0.45) * rr;
+        y += rr * r.range(0.45, 0.75) * climb;
+        out.push([x, y, r.range(-0.08, 0.08) * w * depth, rr]);
+        if kind == Kind::Tower && k % 2 == 1 && out.len() < MAX_PUFFS_EACH {
+            let side = if r.next() < 0.5 { -1.0 } else { 1.0 };
+            out.push([x + side * rr * 0.9, y - rr * 0.35, r.range(-0.2, 0.2) * rr, rr * 0.7]);
+        }
+    }
+    // Detail lobes: small knobs pushed out of the bigger lobes, so the surface is not a set of equal cushions.
+    let big: Vec<[f32; 4]> = out.iter().copied().filter(|p| p[3] > 0.0).collect();
+    let mut k = 0;
+    while out.len() < MAX_PUFFS_EACH && !big.is_empty() && k < 4 {
+        let p = big[(r.next() * big.len() as f32) as usize % big.len()];
+        let a = r.range(0.0, std::f32::consts::TAU);
+        let up = r.range(0.50, 0.95);
+        let h = (1.0 - up * up).sqrt();
+        let d = [a.cos() * h, up, a.sin() * h];
+        let rr = p[3] * r.range(0.30, 0.50);
+        let reach = p[3] - rr * 0.35;
+        out.push([p[0] + d[0] * reach, p[1] + d[1] * reach, p[2] + d[2] * reach, rr]);
+        k += 1;
     }
     // A random turn about the vertical, so the long axes do not line up.
     let a = r.range(0.0, std::f32::consts::TAU);
@@ -201,10 +245,22 @@ pub fn build(cam: Vec3, time: f32, cover: f32, layer: &CumulusLayer) -> Vec<[f32
     for (d, gx, gy, at) in picks {
         let h = hash(gx, gy, 6);
         let size = u(hash(gx, gy, 7));
-        let width = layer.width[0] + (layer.width[1] - layer.width[0]) * size.powf(1.6);
-        let tower = if u(hash(gx, gy, 8)) < layer.towers { 0.5 + 0.5 * u(hash(gx, gy, 9)) } else { 0.15 * u(hash(gx, gy, 9)) };
+        let roll = u(hash(gx, gy, 8));
+        let kind = if roll < layer.towers * 0.6 {
+            Kind::Tower
+        } else if roll > 1.0 - layer.towers {
+            Kind::Bank
+        } else {
+            Kind::Heap
+        };
+        let width = match kind {
+            // Banks are the big masses of a sky (a few per view), heaps the many, towers between.
+            Kind::Bank => layer.width[1] * (0.95 + 0.45 * size),
+            Kind::Tower => layer.width[1] * (0.6 + 0.4 * size),
+            Kind::Heap => layer.width[0] + (layer.width[1] - layer.width[0]) * size.powf(1.6),
+        };
         let base = layer.base + 250.0 * (u(hash(gx, gy, 10)) - 0.5) - d * d / (2.0 * PLANET);
-        let puffs = shape(h, width, tower);
+        let puffs = shape(h, width, kind);
         let world = at + drift;
         let o = Vec3::new(world.x - cam.x, base - cam.y, world.y - cam.z);
         let mut centre = Vec3::ZERO;
@@ -215,7 +271,7 @@ pub fn build(cam: Vec3, time: f32, cover: f32, layer: &CumulusLayer) -> Vec<[f32
         let billow = width * 0.05;
         let mut bound = 0.0f32;
         for p in &puffs {
-            bound = bound.max(Vec3::new(p[0], p[1], p[2]).distance(centre) + p[3] + billow);
+            bound = bound.max(Vec3::new(p[0], p[1], p[2]).distance(centre) + p[3].abs() * 1.3 + billow);
         }
         let first = 1 + MAX_ACTORS * 2 + puff_at;
         for (k, p) in puffs.iter().enumerate() {

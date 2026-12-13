@@ -97,6 +97,10 @@ pub struct PaintedSky {
     /// a new step offset each frame blended over about eight frames, and let the dome sample the
     /// result. Off, the dome shader marches every sky pixel itself.
     pub volume_lowres: bool,
+    /// The custom night sky (stage d of the sky system): 0 keeps the old night; otherwise `1 + meteor rate`, where the
+    /// rate is 0 for a normal night's odd shooting star and 1 for a full meteor shower. Adds bright and hero four-point
+    /// stars, a coloured nebula band with dust lanes, shooting stars and a bigger haloed moon.
+    pub night_fx: f32,
 }
 
 impl PaintedSky {
@@ -347,7 +351,7 @@ fn update_sky_colors(
         wrathplus_assets::quantize(sun_az, 4096.0),
         // The linear-HDR lane (`ModernLighting::linear_hdr`): the shader decodes its gamma out.
         if modern.is_some_and(|m| m.linear_hdr) { 1.0 } else { 0.0 },
-        0.0,
+        if painted.enabled { wrathplus_assets::quantize(painted.night_fx, 256.0) } else { 0.0 },
     );
     // The painted lane; all zero when off, so the reference path never re-uploads for it.
     let q = |v: f32| wrathplus_assets::quantize(v, 4096.0);

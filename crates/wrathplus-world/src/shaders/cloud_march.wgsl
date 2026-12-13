@@ -47,7 +47,7 @@ struct CloudMarchParams {
 // The sky director's cloud actors (`sky_actors.rs`): row 0 [count, billow-frame origin xyz]; per actor two rows
 // [centre xyz, bound] and [first puff row, puffs, base y, billow]; per puff [xyz, r]. All camera-relative, yards.
 struct SkyActors {
-    rows: array<vec4<f32>, 1025>,
+    rows: array<vec4<f32>, 989>,
 }
 @group(0) @binding(7) var<uniform> sky: SkyActors;
 #endif
@@ -398,7 +398,9 @@ fn actor_sdf(a: i32, p: vec3<f32>) -> f32 {
     var d = 1e9;
     for (var k = 0; k < n; k++) {
         let s = sky.rows[i0 + k];
-        d = smin(d, length(p - s.xyz) - s.w, s.w * 0.28);
+        // Body puffs (negative radius) melt into one mass; lobes keep a seam.
+        let r = abs(s.w);
+        d = smin(d, length(p - s.xyz) - r, select(r * 0.26, r * 0.55, s.w < 0.0));
     }
     // A flat base, eased so the bottom edge is a soft rounded lip, not a knife.
     let cut = r1.z - p.y;
@@ -446,12 +448,16 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         var t = max(b - sq, 0.0);
         let t_end = b + sq;
         var min_px = 1e9;
+        var t_min = t;
         var hit = false;
         let lod = clamp(log2(max(t * px / (sky.rows[2 + a * 2].w * 22.0 / 64.0), 1e-3)), 0.0, 4.0);
         for (var i = 0; i < 48; i++) {
             let d = actor_full(a, dir * t, lod);
             let foot = px * t;
-            min_px = min(min_px, d / foot);
+            if d / foot < min_px {
+                min_px = d / foot;
+                t_min = t;
+            }
             if d < foot * 0.3 {
                 hit = true;
                 break;
@@ -466,6 +472,10 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         var alpha = select(1.0 - smoothstep(0.0, 1.1, min_px), 1.0, hit);
         if alpha <= 0.002 {
             continue;
+        }
+        // A ray that only grazes the cloud is shaded where it passed closest (where it stopped is past the cloud).
+        if !hit {
+            t = t_min;
         }
         let p = dir * t;
         let e = max(px * t * 0.8, 4.0);
@@ -485,8 +495,10 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         sh = clamp(sh, 0.0, 1.0);
         sh = sh * sh * (3.0 - 2.0 * sh);
         // Crevice occlusion: how open the space is just off the surface, so lobes separate with a shaded seam.
+        // Two scales: the billow's own crease and the cloud's (a lobe tucked under or behind another goes dark).
         let ak = sky.rows[2 + a * 2].w * 5.0;
-        let ao = clamp(actor_sdf(a, p + n * ak) / ak, 0.0, 1.0);
+        let ak2 = c.w * 0.16;
+        let ao = clamp(actor_sdf(a, p + n * ak) / ak, 0.0, 1.0) * mix(0.35, 1.0, clamp(actor_sdf(a, p + n * ak2) / ak2, 0.0, 1.0));
         let ndl = dot(n, ln);
         // The lit/shade ramp: lit side, a soft terminator, shade side, as the references paint it.
         // Painted top light: whatever the sun's bearing, a heap's upper lobes catch light and its belly is shaded (every
@@ -495,8 +507,8 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         let top = smoothstep(0.05, 0.80, n.y) * mix(0.45, 1.0, sh) * smoothstep(0.18, 0.55, hb0);
         // The sun side as one broad mass: the ramp follows a normal blended toward the cloud's own centre-out
         // direction, so small billows shade a little and the big lit and shaded halves carry the form.
-        let nb = normalize(mix(n, normalize(p - c.xyz), 0.45));
-        let ramp = max(smoothstep(-0.15, 0.60, dot(nb, ln)) * mix(0.10, 1.0, sh), top * 0.75) * mix(0.50, 1.0, ao);
+        let nb = normalize(mix(n, normalize(p - c.xyz), 0.60));
+        let ramp = max(smoothstep(-0.15, 0.60, dot(nb, ln)) * mix(0.10, 1.0, sh), top * 0.55) * mix(0.30, 1.0, ao);
         let hb = clamp((p.y - sky.rows[2 + a * 2].z) / max(c.w, 1.0), 0.0, 1.0);
         let up = n.y * 0.5 + 0.5;
         // Shade: the sky light, most of the way to neutral (the references' shade is a soft blue-grey, not sky blue),
@@ -504,8 +516,10 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         let at = params.amb_top.rgb;
         let sky_n = mix(at, vec3<f32>(dot(at, vec3<f32>(0.2126, 0.7152, 0.0722))), 0.55) * 1.6;
         let lav = sky_n * vec3<f32>(1.0, 0.94, 1.06);
-        let shade_col = mix(lav * 0.24 + params.amb_bot.rgb * 0.22, lav * 0.48, up) * mix(0.78, 1.0, hb) * mix(0.70, 1.0, ao);
-        var col = shade_col + params.sun.rgb * ramp * 0.48 * params.knob.x;
+        let shade_col = mix(lav * 0.24 + params.amb_bot.rgb * 0.22, lav * 0.48, up) * mix(0.78, 1.0, hb) * mix(0.55, 1.0, ao);
+        // At night the shade sits just under the night sky's own colour (soft shapes, never black holes in the stars).
+        let shade_n = mix(shade_col, params.haze.rgb * mix(0.80, 1.0, up), params.ldir.w * 0.75);
+        var col = shade_n + params.sun.rgb * ramp * 0.48 * params.knob.x;
         // Forward scatter at the silhouette toward the sun: a lit fringe that fades with the angle from the sun.
         let fresnel = pow(1.0 - abs(dot(n, dir)), 3.0);
         col += params.sun.rgb * pow(max(cos_t, 0.0), 8.0) * fresnel * 0.35 * params.knob.w * (1.0 - smoothstep(0.0, 1.0, min_px));
@@ -516,9 +530,9 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
             col = n * 0.5 + 0.5;
         }
         // The base thins out rather than ending in a hard rim: the lowest tenth of the heap is partly transparent.
-        alpha *= mix(0.55, 1.0, smoothstep(0.0, 0.14, hb0));
+        alpha *= mix(0.30, 1.0, smoothstep(0.0, 0.22, hb0));
         // Distance haze: far clouds sink into the horizon colour.
-        let f = 1.0 - exp(-t * params.haze.w * 0.001);
+        let f = min(1.0 - exp(-t * params.haze.w * 0.0019), 0.45 + 0.4 * params.amb_top.w);
         col = mix(col, params.haze.rgb, f);
         col *= 1.0 - 0.45 * params.amb_top.w;
         alpha *= 1.0 - 0.35 * f;
