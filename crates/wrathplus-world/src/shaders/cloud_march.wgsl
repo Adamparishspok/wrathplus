@@ -473,7 +473,7 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
     let px = 2.0 * duv / view.clip_from_view[1][1];
     var tr = 1.0;
     var lum = vec3<f32>(0.0);
-    // C19: a clear night keeps about a fifth of the clouds (the stars are the subject); the rest fade out by dusk.
+    // C19: a clear night keeps about a tenth of the clouds, a little see-through (the stars are the subject); the rest fade out by dusk.
     let nt = params.ldir.w;
     let clear_n = nt * (1.0 - smoothstep(0.30, 0.70, params.amb_top.w));
     // The night sky behind the clouds (sky.wgsl's night floor, linear), so night bodies sit just under it.
@@ -524,8 +524,8 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         var alpha = select(1.0 - smoothstep(0.0, edge_w, min_px), 1.0, hit);
         // Wisps are thin: they fade to a third rather than holding full cover across the soft band.
         alpha *= select(mix(1.0, 0.55, smoothstep(1.1, 4.0, min_px)), 1.0, hit);
-        let thin = 1.0 - clear_n * smoothstep(0.18, 0.28, fract(c.w * 0.0731 + 0.29));
-        alpha *= thin;
+        let thin = 1.0 - clear_n * smoothstep(0.08, 0.14, fract(c.w * 0.0731 + 0.29));
+        alpha *= thin * (1.0 - 0.25 * clear_n);
         let behind = front_px;
         if thin > 0.5 {
             front_px = min(front_px, select(min_px, 0.0, hit));
