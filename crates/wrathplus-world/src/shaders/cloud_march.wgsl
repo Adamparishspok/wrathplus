@@ -473,6 +473,15 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
     let px = 2.0 * duv / view.clip_from_view[1][1];
     var tr = 1.0;
     var lum = vec3<f32>(0.0);
+    // C19: a clear night keeps about a fifth of the clouds (the stars are the subject); the rest fade out by dusk.
+    let nt = params.ldir.w;
+    let clear_n = nt * (1.0 - smoothstep(0.30, 0.70, params.amb_top.w));
+    // The night sky behind the clouds (sky.wgsl's night floor, linear), so night bodies sit just under it.
+    let ns = mix(vec3<f32>(0.012, 0.020, 0.052), vec3<f32>(0.090, 0.110, 0.195), exp(-max(dir.y, 0.0) * 7.0));
+    let sky_lin = pow(ns, vec3<f32>(2.2));
+    // How close (half-res pixels) this ray passed a nearer cloud's silhouette: a farther cloud just behind it is shaded
+    // there, so overlapping masses separate (the daytime critique: weak shadow between masses).
+    var front_px = 1e9;
     for (var a = 0; a < count; a++) {
         let c = sky.rows[1 + a * 2];
         let b = dot(dir, c.xyz);
@@ -515,6 +524,12 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         var alpha = select(1.0 - smoothstep(0.0, edge_w, min_px), 1.0, hit);
         // Wisps are thin: they fade to a third rather than holding full cover across the soft band.
         alpha *= select(mix(1.0, 0.55, smoothstep(1.1, 4.0, min_px)), 1.0, hit);
+        let thin = 1.0 - clear_n * smoothstep(0.18, 0.28, fract(c.w * 0.0731 + 0.29));
+        alpha *= thin;
+        let behind = front_px;
+        if thin > 0.5 {
+            front_px = min(front_px, select(min_px, 0.0, hit));
+        }
         if alpha <= 0.002 {
             continue;
         }
@@ -558,7 +573,8 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         // Painted top light: whatever the sun's bearing, a heap's upper lobes catch light and its belly is shaded (every
         // reference cloud reads this way, back-lit or not); the sun ramp adds its side on top.
         let hb0 = clamp((p.y - sky.rows[2 + a * 2].z) / max(c.w, 1.0), 0.0, 1.0);
-        let top = smoothstep(0.05, 0.80, n.y) * mix(0.45, 1.0, sh) * smoothstep(0.18, 0.55, hb0);
+        // At night only the moon's side lights (C19: the top light drew pale rims on every night cloud).
+        let top = smoothstep(0.05, 0.80, n.y) * mix(0.45, 1.0, sh) * smoothstep(0.18, 0.55, hb0) * (1.0 - 0.85 * nt);
         // The sun side as one broad mass: the ramp follows a normal blended toward the cloud's own centre-out
         // direction, so small billows shade a little and the big lit and shaded halves carry the form.
         let nb = normalize(mix(n, normalize(p - c.xyz), 0.60));
@@ -572,11 +588,18 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         let lav = sky_n * vec3<f32>(1.0, 0.94, 1.06);
         let shade_col = mix(lav * 0.24 + params.amb_bot.rgb * 0.22, lav * 0.48, up) * mix(0.78, 1.0, hb) * mix(0.55, 1.0, ao);
         // At night the shade sits just under the night sky's own colour (soft shapes, never black holes in the stars).
-        let shade_n = mix(shade_col, params.haze.rgb * mix(0.80, 1.0, up), params.ldir.w * 0.75);
-        var col = shade_n + params.sun.rgb * ramp * 0.48 * params.knob.x;
+        // C19: a little under the night sky, so a cloud is a soft dark shape that hides the stars, never a pale smoke.
+        let body_n = sky_lin * mix(0.50, 0.80, up) * mix(0.75, 1.0, ao);
+        let shade_n = mix(shade_col, body_n, nt);
+        var col = shade_n + params.sun.rgb * ramp * 0.48 * params.knob.x * (1.0 - 0.55 * nt);
         // Forward scatter at the silhouette toward the sun: a lit fringe that fades with the angle from the sun.
         let fresnel = pow(1.0 - abs(dot(n, dir)), 3.0);
-        col += params.sun.rgb * pow(max(cos_t, 0.0), 8.0) * fresnel * 0.35 * params.knob.w * (1.0 - smoothstep(0.0, 1.0, min_px)) * (1.0 - 0.9 * params.ldir.w);
+        col += params.sun.rgb * pow(max(cos_t, 0.0), 8.0) * fresnel * 0.35 * params.knob.w * (1.0 - smoothstep(0.0, 1.0, min_px)) * (1.0 - 0.9 * nt);
+        // Moonlit silver (C19): the moon-facing edge of a cloud near the moon, none on the far side.
+        let moon_side = pow(max(cos_t, 0.0), 2.0);
+        col += params.sun.rgb * fresnel * smoothstep(-0.05, 0.6, dot(n, ln)) * (0.06 + 2.2 * moon_side) * nt;
+        // Overlap shade: just behind a nearer cloud's silhouette this one is darker.
+        col *= mix(0.62, 1.0, smoothstep(0.0, 9.0, behind));
         // Debug (`LAB_CLOUD2=,,,10` normals; `,,,20` ramp, shadow, occlusion as rgb).
         if params.knob.y > 15.0 {
             col = vec3<f32>(ramp, sh, ao);
@@ -587,7 +610,7 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
         alpha *= mix(0.30, 1.0, smoothstep(0.0, 0.22, hb0));
         // Distance haze: far clouds sink into the horizon colour.
         let f = min(1.0 - exp(-t * params.haze.w * 0.0019), 0.45 + 0.4 * params.amb_top.w);
-        col = mix(col, params.haze.rgb, f);
+        col = mix(col, mix(params.haze.rgb, sky_lin, nt), f);
         col *= 1.0 - 0.45 * params.amb_top.w;
         alpha *= 1.0 - 0.35 * f;
         lum += tr * alpha * col;
@@ -596,7 +619,7 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
             break;
         }
     }
-    let cir = thin_layer(dir, V2_CIRRUS, true, ln, cos_t) * (1.0 - 0.6 * params.amb_top.w) * 0.5;
+    let cir = thin_layer(dir, V2_CIRRUS, true, ln, cos_t) * (1.0 - 0.6 * params.amb_top.w) * 0.5 * (1.0 - 0.8 * clear_n);
     // Composition: the references keep the zenith clear (from below a heap is only its flat base), so heaps thin out
     // above about 40 degrees.
     let zen = 1.0 - 0.85 * smoothstep(0.55, 0.85, dir.y);

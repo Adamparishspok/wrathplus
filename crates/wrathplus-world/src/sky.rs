@@ -351,7 +351,13 @@ fn update_sky_colors(
         wrathplus_assets::quantize(sun_az, 4096.0),
         // The linear-HDR lane (`ModernLighting::linear_hdr`): the shader decodes its gamma out.
         if modern.is_some_and(|m| m.linear_hdr) { 1.0 } else { 0.0 },
-        if painted.enabled { wrathplus_assets::quantize(painted.night_fx, 256.0) } else { 0.0 },
+        // The custom night lane, plus 4 when the cloud actors draw the clouds (the shader then drops its own soft night clouds).
+        if painted.enabled {
+            let actors = if painted.night_fx > 0.5 && crate::cloud_march::cloud_mode() == crate::cloud_march::CloudMode::Actors { 4.0 } else { 0.0 };
+            wrathplus_assets::quantize(painted.night_fx + actors, 256.0)
+        } else {
+            0.0
+        },
     );
     // The painted lane; all zero when off, so the reference path never re-uploads for it.
     let q = |v: f32| wrathplus_assets::quantize(v, 4096.0);
