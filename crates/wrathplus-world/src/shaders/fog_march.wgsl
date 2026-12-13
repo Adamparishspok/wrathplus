@@ -50,6 +50,8 @@ struct FogMarchParams {
     l2a: vec4<f32>,
     // LAB_LIGHT2 wet world: rgb the sky colour the wet ground mirrors, a wetness 0..1 (0 dry; also switches the finer rain streaks).
     l2b: vec4<f32>,
+    // LAB_RAINFX2: x on (1) / off (0); the rest spare.
+    l2c: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -470,7 +472,8 @@ fn rain_sheets(pixel: vec2<i32>, dist: f32) -> f32 {
         let fi = f32(i);
         let layer = select(select(12.0, 38.0, i == 1), 110.0, i == 2);
         let dens = select(select(0.055, 0.12, i == 1), 0.26, i == 2);
-        let gain = select(select(0.60, 0.32, i == 1), 0.20, i == 2);
+        let bold = params.l2c.x > 0.5;   // LAB_RAINFX2: slightly wider, clearer near drops
+        let gain = select(select(0.60, 0.32, i == 1), 0.20, i == 2) * select(1.0, select(1.7, 1.35, i == 1), bold);
         let vis = smoothstep(layer * 0.75, layer * 1.25, dist);
         if vis <= 0.0 {
             continue;
@@ -478,7 +481,7 @@ fn rain_sheets(pixel: vec2<i32>, dist: f32) -> f32 {
         let per_yd = focal / layer;
         // LAB_LIGHT2 (l2b.a > 0): shorter, finer streaks, a little more of them.
         let fine = params.l2b.a > 0.0;
-        let width = max(per_yd * select(0.032, 0.020, fine), 1.0);          // streak width in pixels
+        let width = max(per_yd * select(0.032, select(0.020, 0.026, bold), fine), 1.0);          // streak width in pixels
         let length_px = max(per_yd * select(1.5, 0.80, fine), select(10.0, 7.0, fine));       // streak period down the screen
         let x = f32(pixel.x) + f32(pixel.y) * 0.16;    // wind slant
         let col = floor(x / (width * 2.0));
@@ -563,15 +566,35 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             let v = to_eye / max(reach_l2, 1e-3);
             let fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 4.0);
             let near = 1.0 - smoothstep(120.0, 260.0, reach_l2);
+            let fx2 = params.l2c.x > 0.5;
             // Puddles: low-frequency noise over flat ground, mirroring the sky.
             let pn = textureSampleLevel(noise_tex, noise_sampler, vec3<f32>(wp.x * 0.030, 0.37, wp.z * 0.030), 0.0).r * 0.65
                 + textureSampleLevel(noise_tex, noise_sampler, vec3<f32>(wp.x * 0.11, 0.71, wp.z * 0.11), 0.0).r * 0.35;
-            let flat_g = smoothstep(0.88, 0.97, n.y);
-            let pud = flat_g * smoothstep(0.50, 0.60, pn) * smoothstep(0.35, 0.8, wet) * near;
+            // Round 2 (LAB_RAINFX2): street cobbles count as flat (a little slope), more of them, crisp edges, and a broken edge from a finer octave.
+            let flat_g = select(smoothstep(0.88, 0.97, n.y), smoothstep(0.80, 0.93, n.y), fx2);
+            let pn2 = textureSampleLevel(noise_tex, noise_sampler, vec3<f32>(wp.x * 0.45, 0.13, wp.z * 0.45), 0.0).r;
+            let pud_mask = select(smoothstep(0.50, 0.60, pn), smoothstep(0.53, 0.58, pn + (pn2 - 0.5) * 0.06), fx2);
+            let pud = flat_g * pud_mask * smoothstep(0.35, 0.8, wet) * near;
             // Wet surfaces facing up (ground, roofs) go darker; a puddle darker still, and both pick up the sky at a grazing view.
-            let dark = (0.16 * up + 0.26 * pud) * wet * near;
-            let refl = (0.06 * up * fres * wet + pud * (0.18 + 0.40 * fres)) * near;
-            fog = vec4<f32>(fog.rgb + params.l2b.rgb * (refl * fog.a), fog.a * (1.0 - dark));
+            // Round 2: wet stone and timber walls go a little deeper too, so buildings hold their value against the sky.
+            let wall = select(0.0, (1.0 - up) * 0.11 * smoothstep(0.2, 0.6, wet), fx2);
+            let dark = (select(0.16, 0.20, fx2) * up + select(0.26, 0.34, fx2) * pud + wall) * wet * near;
+            let fres_k = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), select(4.0, 2.6, fx2));
+            let refl = (select(0.06, 0.10, fx2) * up * fres_k * wet + pud * select(0.18 + 0.40 * fres, 0.16 + 0.30 * fres_k, fx2)) * near;
+            var glow = vec3<f32>(0.0);
+            if fx2 {
+                // Warm lantern light lying on wet ground: a pool under each lit lamp, a long streak down the puddles.
+                let lamps = i32(params.lamp_color.a);
+                for (var i = 0; i < lamps; i++) {
+                    let lamp = params.lamps[i];
+                    let d = wp.xz - lamp.xz;
+                    let r = 2.4 + max(lamp.y - wp.y, 0.0) * 0.9;
+                    let k = exp(-dot(d, d) / (r * r)) * lamp.w;
+                    glow += params.lamp_color.rgb * k;
+                }
+                glow *= flat_g * (0.10 + 0.9 * pud) * wet * near * 0.55;
+            }
+            fog = vec4<f32>(fog.rgb + params.l2b.rgb * (refl * fog.a) + glow * fog.a, fog.a * (1.0 - dark));
         }
     }
     if params.spray_info.w > 0.0 {

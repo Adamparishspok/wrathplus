@@ -356,6 +356,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if heavy > 0.0 {
         var deck = cw.deck.rgb * mix(1.06, 0.78, smoothstep(0.0, 0.6, dir.y));
         deck *= 0.93 + 0.14 * fbm(p * 0.7 + vec2<f32>(2.1, 8.4), 4);
+        if cw.l2.w > 0.5 {
+            // LAB_RAIN_SKY: a storm deck with structure. Big dark billowed masses with smaller ones riding them, ragged lighter
+            // gaps between, a cool slate in the dark and a warmer grey on the thin edges; lighter toward the horizon only.
+            let big = fbm(p * 0.28 + vec2<f32>(5.3, 1.7), 5);
+            let mid = fbm(p * 0.95 + vec2<f32>(9.1, 3.3) + vec2<f32>(big, big) * 1.6, 4);
+            let shape = smoothstep(0.34, 0.74, big * 0.62 + mid * 0.38);
+            let dark = deck * vec3<f32>(0.62, 0.67, 0.78);
+            let thin = deck * vec3<f32>(1.20, 1.16, 1.08);
+            deck = mix(dark, thin, shape);
+        }
         deck = mix(deck, vec3<f32>(0.85, 0.88, 1.0), cw.weather.z * 0.7);
         col = mix(col, deck, heavy);
     }

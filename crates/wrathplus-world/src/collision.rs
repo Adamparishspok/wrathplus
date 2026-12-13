@@ -198,8 +198,19 @@ impl WorldCollision<'_, '_> {
                 movement,
                 0.0,
                 &Self::camera_filter(),
-            )
-            .map(|h| h.distance);
+            );
+        // `WOW_CAM_HIT=1`: name what shortened the boom (entity, provenance, contact point), at most a line a second.
+        if let Some(h) = &solid {
+            static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *ON.get_or_init(|| std::env::var_os("WOW_CAM_HIT").is_some()) && h.distance < movement.length() * 0.5 {
+                static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                if LAST.swap(now, std::sync::atomic::Ordering::Relaxed) != now {
+                    eprintln!("[camhit] d {:.3} entity {:?} src {} point {:?} from {:?}", h.distance, h.entity, self.collider_source(h.entity).label(), h.point1, from);
+                }
+            }
+        }
+        let solid = solid.map(|h| h.distance);
         let water = liquid.then(|| self.waterline_ray(from, movement)).flatten();
         match (solid, water) {
             (Some(a), Some(b)) => Some(a.min(b)),

@@ -191,15 +191,19 @@ fn sync_cloud_weather(
     };
     // `l2.z`: the frame is linear (the lit-volume clouds then skip their sRGB encode).
     let lin = if modern.as_ref().is_some_and(|m| m.linear_hdr) { 1.0 } else { 0.0 };
+    // `l2.w`: a storm deck with structure (`LAB_RAIN_SKY`, default on, `=0` the smooth grey sheet): dark billowed masses and ragged lighter gaps.
+    static STORM: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    let storm = *STORM.get_or_init(|| if std::env::var("LAB_RAIN_SKY").as_deref() == Ok("0") { 0.0 } else { 1.0 });
     wrathplus_assets::write_gated(
         &mut materials,
         &layer.material,
-        |m| m.extension.weather != weather || m.extension.light != tint || m.extension.deck != deck || m.extension.l2.z != lin,
+        |m| m.extension.weather != weather || m.extension.light != tint || m.extension.deck != deck || m.extension.l2.z != lin || m.extension.l2.w != storm,
         |m| {
             m.extension.weather = weather;
             m.extension.light = tint;
             m.extension.deck = deck;
             m.extension.l2.z = lin;
+            m.extension.l2.w = storm;
         },
     );
 }

@@ -167,6 +167,13 @@ impl FlameSocket {
     /// `outdoor`: on the layout's own open-air map; only then may the light fade with daylight (night_only), never in crypts.
     pub(super) fn new(def: &FlameDef, outdoor: bool) -> Self {
         let mut d = def.clone();
+        // `LAB_CRYPT_WARM` (default on, `=0` off): one scheme for the crypt, warm torches as the key and the cold blue-white braziers a faint accent
+        // (PS21: 160-320k lm of blue beside 32k lm of torch took the whole room cold). The blue flame itself stays; only its light is cut.
+        static WARM_KEY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if d.vfx == "prop_flame_cold" && *WARM_KEY.get_or_init(|| std::env::var("LAB_CRYPT_WARM").as_deref() != Ok("0")) {
+            d.intensity *= 0.18;
+            d.range *= 0.8;
+        }
         // shortcut: outdoor lanterns/braziers/lamps are all < 40k lm (lantern post and lamp 36k: they lit the ground by day too); replace with the layout flag once layout.json carries it.
         // Dusk lights: every lit outdoor socket is a lamp (the 90k lantern post was always lit by day under the 40k test).
         d.night_only = outdoor && (d.night_only || (d.intensity > 0.0 && (dusk_on() || d.intensity < 40_000.0)));  // a def can ask for night_only itself (intensity 0: a candle)
@@ -229,7 +236,9 @@ pub(super) fn tend_flames(
     }
     let lights = lit(&mut near);
     // Far lamps: lit sockets that hold no real light, nearest first, while the lamps are (becoming) on.
-    let lamp = lighting.as_ref().map_or(0.0, |l| lamp_k(l.celestial_dir.y, super::glow::rain_dark(painted.as_deref())));
+    let lamp = lighting.as_ref().map_or(0.0, |l| lamp_k(l.celestial_dir.y, super::glow::rain_dark_lamps(painted.as_deref())));
+    // Window glow follows the sun only: a rain deck lights street lanterns, never windows.
+    let lamp_windows = lighting.as_ref().map_or(0.0, |l| lamp_k(l.celestial_dir.y, super::glow::rain_dark(painted.as_deref())));
     let mut far_set = std::collections::HashSet::new();
     if dusk_on() && lamp > 0.01 && far_assets.is_some() {
         let mut cand: Vec<(f32, usize)> = all
@@ -244,7 +253,7 @@ pub(super) fn tend_flames(
         let mut wc: Vec<(f32, usize)> = all
             .iter()
             .enumerate()
-            .filter(|(_, (_, _, s))| s.def.window && s.def.night_only)
+            .filter(|(_, (_, _, s))| s.def.window && s.def.night_only && lamp_windows > 0.01)
             .map(|(i, (_, gt, _))| (gt.translation().distance(eye), i))
             .filter(|(d, _)| *d > WINDOW_NEAR - 4.0 && *d < FAR_MAX)
             .collect();
@@ -401,7 +410,7 @@ pub(super) fn flicker(
 ) {
     let ft = crate::tuning::WorldTuning::get(&tuning).flames;
     let t = time.elapsed_secs();
-    let rd = super::glow::rain_dark(painted.as_deref());
+    let rd = super::glow::rain_dark_lamps(painted.as_deref());
     let dark = lighting.map_or(1.0, |l| lamp_k(l.celestial_dir.y, rd));
     for (f, mut l, m2) in &mut lights {
         let ts = t * ft.flicker_speed;
@@ -435,7 +444,8 @@ pub(super) fn animate_far(
 ) {
     let (Some(l), Some(fa), Ok(cam)) = (lighting, assets, camera.single()) else { return };
     let ft = crate::tuning::WorldTuning::get(&tuning).flames;
-    let lamp = lamp_k(l.celestial_dir.y, super::glow::rain_dark(painted.as_deref()));
+    let lamp = lamp_k(l.celestial_dir.y, super::glow::rain_dark_lamps(painted.as_deref()));
+    let lamp_win = lamp_k(l.celestial_dir.y, super::glow::rain_dark(painted.as_deref()));
     if let Some(m) = materials.get_mut(&fa.core) {
         m.base_color = Color::linear_rgba(2.6, 1.5, 0.6, lamp.min(1.0));
     }
@@ -445,7 +455,7 @@ pub(super) fn animate_far(
     let (eye, t) = (cam.translation(), time.elapsed_secs() * ft.flicker_speed);
     for (gt, f, mut wl) in &mut lamps {
         let w = 0.6 * (t * 9.0 + f.phase).sin() + 0.4 * (t * 23.0 + f.phase * 2.3).sin();
-        let gain = (1.0 + f.flicker * ft.flicker * 0.5 * w) * lamp;
+        let gain = (1.0 + f.flicker * ft.flicker * 0.5 * w) * if f.window { lamp_win } else { lamp };
         let win = if f.window { ((eye.distance(gt.translation()) - WINDOW_NEAR) / WINDOW_FADE).clamp(0.0, 1.0) } else { 1.0 };
         wl.intensity = if f.real { 0.0 } else { m2_intensity() * ft.intensity * gain * win * if f.window { 0.7 } else { 1.0 } };
         wl.color = m2_color([f.color[0] * ft.tint[0], f.color[1] * ft.tint[1], f.color[2] * ft.tint[2]]);
@@ -468,7 +478,8 @@ pub(super) fn animate_far(
         };
         // The flame point hands over to the real flame effect inside 45-70 yd; the soft halo never goes (a lantern stays lit at 3 yd).
         let fade = if f.window { win } else if card.0 == 0 { near } else { 0.45 + 0.55 * near };
-        let s = size * fade * (1.0 + 0.06 * f.flicker * w);
+        let wk = if f.window { (lamp_win / lamp.max(1e-3)).min(1.0) } else { 1.0 }; // a rain deck lights lanterns, not windows
+        let s = size * fade * wk * (1.0 + 0.06 * f.flicker * w);
         *tf = Transform::from_translation(Vec3::ZERO)
             .looking_at(eye - p, Vec3::Y)
             .with_scale(Vec3::splat(s));

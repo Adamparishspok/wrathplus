@@ -87,6 +87,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var light = min(ambient.rgb + diffuse.rgb * nl, vec3<f32>(1.0));
     let steep = 1.0 - clamp(n.y, 0.0, 1.0);
     light = max(light, (ambient.rgb * 1.3 + diffuse.rgb * 0.25) * steep);
+    // LAB_ROCK_FILL (sun_travel.w = 1): faces the low sun does not reach keep the sky's fill and a warm ground bounce, strongest on
+    // the undersides and far sides, none at night (ambient and the sun colour fall away together).
+    if sun_travel.w > 0.5 {
+        let away = 1.0 - clamp(nl * 2.0, 0.0, 1.0);
+        let fill = (ambient.rgb * 1.35 + diffuse.rgb * vec3<f32>(0.20, 0.15, 0.09)) * (0.5 + 0.5 * (1.0 - clamp(n.y, 0.0, 1.0)));
+        light = max(light, fill * away);
+    }
     light *= 0.3 * shadow + 0.7;
 
     var out: FragmentOutput;

@@ -165,7 +165,11 @@ pub(super) fn retune(
     let t = crate::tuning::WorldTuning::get(&tuning).terrain_rock;
     let (amb, dif, dir) = lighting.map_or(([0.5; 3], [0.5; 3], Vec3::NEG_Y), |l| (l.ambient, l.diffuse, l.sun_dir));
     let dir = dir.try_normalize().unwrap_or(Vec3::NEG_Y);
-    let want = [params_of(&t), Vec3::from(amb).extend(0.0), Vec3::from(dif).extend(0.0), dir.extend(0.0)];
+    // `LAB_ROCK_FILL` (default on, `=0` off): the sun_travel `.w` lane tells the shader to light faces turned from a low sun with the
+    // sky fill and a little ground bounce, so a rock's far side at dusk is shaded, not black (PS21 lake dusk).
+    static FILL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let fill = if *FILL.get_or_init(|| std::env::var("LAB_ROCK_FILL").as_deref() != Ok("0")) { 1.0 } else { 0.0 };
+    let want = [params_of(&t), Vec3::from(amb).extend(0.0), Vec3::from(dif).extend(0.0), dir.extend(fill)];
     if *applied == Some(want) {
         return;
     }

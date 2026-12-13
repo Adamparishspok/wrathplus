@@ -290,6 +290,22 @@ pub(super) fn rain_dark(painted: Option<&wrathplus_world::sky::PaintedSky>) -> f
     0.6 * t * t * (3.0 - 2.0 * t)
 }
 
+/// LAB_RAIN_LAMPS (default on, `=0` restores the old behaviour: lanterns stay dark by day in rain unless LAB_RAIN_LIGHT=1): under a rain deck
+/// street lanterns and braziers light, so the grey gets warm pools. Flames only: window glow and interior room lights are not touched.
+pub(super) fn rain_lamps_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LAB_RAIN_LAMPS").as_deref() != Ok("0"))
+}
+
+/// The lantern lever in rain (0..0.85 by the overcast deck); the old [`rain_dark`] when LAB_RAIN_LAMPS=0.
+pub(super) fn rain_dark_lamps(painted: Option<&wrathplus_world::sky::PaintedSky>) -> f32 {
+    if !rain_lamps_on() {
+        return rain_dark(painted);
+    }
+    let t = painted.map_or(0.0, |p| ((p.cloud_cover - 0.55) / 0.40).clamp(0.0, 1.0));
+    0.85 * t * t * (3.0 - 2.0 * t)
+}
+
 /// 1 at night, 0 by day, from the visible sun's height (`celestial_dir.y`).
 pub(super) fn night_factor(sun_y: f32) -> f32 {
     let el = sun_y.clamp(-1.0, 1.0).asin().to_degrees();
