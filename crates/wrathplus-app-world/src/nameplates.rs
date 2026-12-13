@@ -770,8 +770,8 @@ fn place_nameplates(
             continue;
         };
         let raw_depth = (anchor - cam_tf.translation).dot(*cam_tf.forward());
-        // 15 px under 20 yd down to 11 px at 40 yd (the hide range).
-        let px720 = 15.0 - 4.0 * ((dist - 20.0) / 20.0).clamp(0.0, 1.0);
+        // 15 px under 12 yd down to 9 px at 40 yd (the hide range): a far plate is a label, not a headline.
+        let px720 = 15.0 - 6.0 * ((dist - 12.0) / 28.0).clamp(0.0, 1.0);
         let scale = plate_world_scale(px720, raw_depth, tan_half);
         // A hidden (near-camera) plate takes no de-overlap seat.
         let px = if scale > 0.0 { px720 * vh / 720.0 } else { 0.0 };
