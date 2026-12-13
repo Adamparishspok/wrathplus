@@ -1551,6 +1551,15 @@ fn sync_portraits(
             }
             continue;
         }
+        // A listed NPC on one of our hero bodies (`WRATHPLUS_CUSTOM_NPCS`): the body is a glTF over a hidden
+        // base M2, and the booth can only bake that base (a blank bust). Its race and sex's stand-in shows.
+        if let Some(npc) = crate::custom_gltf::npcs::of(stores_q.get(unit).ok()) {
+            let src = PortraitSource::File(player_temporary_portrait(Some(npc.race), Some(npc.gender)));
+            if portraits.0.get(token) != Some(&src) {
+                portraits.0.insert(token.to_string(), src);
+            }
+            continue;
+        }
         let (parts, riders, billboards, effects) = look.collect(unit);
         if parts.is_empty() {
             // Not attached yet: a 2D stand-in. The reference blanks the widget (`0x519fcc`) and
@@ -2345,6 +2354,8 @@ fn player_temporary_portrait(race: Option<u8>, sex: Option<u8>) -> String {
         Some(6) => "Tauren",
         Some(7) => "Gnome",
         Some(8) => "Troll",
+        Some(10) => "BloodElf",
+        Some(11) => "Draenei",
         _ => return format!("{TEMPORARY_PORTRAIT}.blp"),
     };
     format!("{TEMPORARY_PORTRAIT}-{sex}-{race}.blp")
