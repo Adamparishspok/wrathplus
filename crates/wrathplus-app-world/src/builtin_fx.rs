@@ -30,10 +30,10 @@ enum Aa {
 
 fn aa_switch() -> Aa {
     match std::env::var("WOW_AA").ok().as_deref() {
-        Some("taa") => Aa::Taa,
+        Some("smaa") => Aa::Smaa,
         Some("fxaa") => Aa::Fxaa,
         Some("off") => Aa::Off,
-        _ => Aa::Smaa,
+        _ => Aa::Taa, // the default since 2026-12-14 (owner: Bevy's own features on by default)
     }
 }
 
@@ -44,13 +44,15 @@ fn prepass_switch() -> (bool, bool, bool) {
 }
 
 fn contact_switch() -> bool {
-    std::env::var("WOW_CONTACT_SHADOWS").is_ok_and(|v| v == "1")
+    std::env::var("WOW_CONTACT_SHADOWS").as_deref() != Ok("0") // on by default since 2026-12-14
 }
 
 /// `WOW_SHARPEN=<0..1>` (default off): Bevy's contrast-adaptive sharpening on the world camera, the usual partner of
 /// TAA's softness. 0.6 is Bevy's own default strength.
 fn sharpen_switch() -> Option<f32> {
-    std::env::var("WOW_SHARPEN").ok()?.parse::<f32>().ok().filter(|v| *v > 0.0).map(|v| v.min(1.0))
+    // On by default at Bevy's own strength since 2026-12-14; `WOW_SHARPEN=0` turns it off.
+    let v = std::env::var("WOW_SHARPEN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.6);
+    (v > 0.0).then_some(v.min(1.0))
 }
 
 pub fn plugin(app: &mut App) {

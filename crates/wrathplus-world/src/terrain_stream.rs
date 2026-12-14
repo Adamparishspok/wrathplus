@@ -798,9 +798,8 @@ fn stream_terrain(
                                 std::env::var("WOW_TERRAIN_PBR_GAIN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d).clamp(0.0, 4.0) / 10.0
                             };
                             match std::env::var("WOW_TERRAIN_PBR").as_deref() {
-                                Ok("1") => 9.0 + gain(0.7),
-                                Ok("linear") => 10.0 + gain(0.55),
-                                _ => 0.0,
+                                Ok("0") => 0.0,
+                                _ => 9.0 + gain(0.7), // the default since 2026-12-14
                             }
                         }
                     },

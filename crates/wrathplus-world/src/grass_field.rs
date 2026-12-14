@@ -32,7 +32,8 @@ pub(crate) struct GrassFieldPlugin;
 
 impl Plugin for GrassFieldPlugin {
     fn build(&self, app: &mut App) {
-        if std::env::var("WOW_GRASS").as_deref() != Ok("1") {
+        // On by default since 2026-12-14; `WOW_GRASS=0` turns it off, `feronia` hands over to the card trial.
+        if matches!(std::env::var("WOW_GRASS").as_deref(), Ok("0" | "feronia")) {
             return;
         }
         app.init_resource::<FieldState>().add_systems(Update, stream_field);
