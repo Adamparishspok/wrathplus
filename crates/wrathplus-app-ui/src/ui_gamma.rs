@@ -266,6 +266,19 @@ fn use_gamma_ui_shaders(
 
 pub(crate) struct UiGammaPlugin;
 
+/// Every [`ImageNode`] draws over its whole node (the border box), as Bevy 0.18 did. 0.20 added
+/// `ImageNode::visual_box` with `ContentBox` as the default, which shrinks a padded node's art to
+/// its content: the glue's painted buttons (labels kept off their caps by padding) drew as narrow
+/// plates under overflowing labels (E1, 2026-12-13). Nothing here sets `visual_box`, so the one
+/// rule holds for every screen; a node that ever wants `PaddingBox` would need an opt-out here.
+fn image_nodes_fill_border_box(mut nodes: Query<&mut ImageNode, Changed<ImageNode>>) {
+    for mut node in &mut nodes {
+        if node.visual_box == bevy::ui::VisualBox::ContentBox {
+            node.bypass_change_detection().visual_box = bevy::ui::VisualBox::BorderBox;
+        }
+    }
+}
+
 /// The `gamma` CVar's change callback, clamped to [`GAMMA_RANGE`].
 pub fn on_cvar(ev: On<crate::cvars::CvarChanged>, mut gamma: ResMut<DisplayGamma>) {
     if ev.is(wrathplus_ui::script::CVAR_GAMMA) {
@@ -303,7 +316,11 @@ impl Plugin for UiGammaPlugin {
         app.add_observer(on_cvar);
         app.init_resource::<DisplayGamma>()
             .add_plugins(ExtractComponentPlugin::<UiGammaLane>::default())
-            .add_systems(Update, stamp_lane_gamma);
+            .add_systems(Update, stamp_lane_gamma)
+            .add_systems(
+                PostUpdate,
+                image_nodes_fill_border_box.before(bevy::ui::UiSystems::Prepare),
+            );
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
