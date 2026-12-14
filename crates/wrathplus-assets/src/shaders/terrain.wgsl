@@ -697,7 +697,9 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     color *= in.tint;
     var primary = in.primary;
     var sun_visibility = 1.0;
-    if (wow_light.sh_c16.w > 0.5 && (mesh[in.instance_index].flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u) {
+    let plus_shadows = wow_light.sh_c16.w > 0.5
+        && (mesh[in.instance_index].flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u;
+    if (plus_shadows) {
         let view_z = (view.view_from_world * in.world_position).z;
         for (var i = 0u; i < lights.n_directional_lights; i += 1u) {
             if ((lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
@@ -804,7 +806,7 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     color = mix(vec3<f32>(dot(color, vec3<f32>(0.299, 0.587, 0.114))), color, 1.0 + 0.10 * wet);
     let diffuse_term = color * primary * dusk_tint * (0.3 * shadow_lit + 0.7) + dusk_rim * shadow_lit;
     var spec_term = in.specular * specmask * shadow_lit;
-    if (wow_light.sh_c16.w > 0.5 && (mesh[in.instance_index].flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u) {
+    if (plus_shadows) {
         spec_term *= sun_visibility;
     }
     // Roughness-driven sun sheen on the detail normal (ground PBR lane only; gloss is 0 elsewhere).
@@ -853,15 +855,16 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         let eye_z = -(view.view_from_world * vec4<f32>(in.world_position.xyz, 1.0)).z;
         let denom = max(wow_light.fog_params.y - wow_light.fog_params.x, 0.001);
         var factor = clamp((wow_light.fog_params.y - eye_z) / denom, 0.0, 1.0);
-        // Plus only: radial extinction with an exponential height density. No new fog
-        // arithmetic runs under Classic; the old planar factor above is unchanged.
+        // Plus only: gentle radial atmospheric perspective with bounded height density and
+        // smooth horizon convergence to 0.0 at fog_end so detailed terrain blends into WDL.
         if (wow_light.fog_params.z > 0.5) {
             let ray = in.world_position.xyz - view.world_position.xyz;
             let distance = length(ray);
             let midpoint_y = 0.5 * (in.world_position.xyz.y + view.world_position.y);
-            let density = exp(clamp(-(wow_light.wmo_fog_params.w) * (midpoint_y - wow_light.wmo_fog_params.z), -4.0, 4.0));
-            let optical_depth = max(distance - wow_light.fog_params.xy.x, 0.0) * 3.0 / denom * density;
-            factor = exp(-optical_depth);
+            let density = exp(clamp(-wow_light.wmo_fog_params.w * (midpoint_y - wow_light.wmo_fog_params.z), -0.45, 0.45));
+            let t = clamp((distance - wow_light.fog_params.x) / denom, 0.0, 1.0);
+            let horizon_fade = 1.0 - smoothstep(0.70, 1.0, t);
+            factor = clamp(exp(-t * 1.65 * density) * horizon_fade, 0.0, 1.0);
         }
         factor *= classic_haze(in.world_position.xyz);
         // Render lane round 3: thin the haze in the 150 to 400 yd band (a third of what it takes returns), easing out to 900 yd,
