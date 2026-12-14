@@ -113,6 +113,12 @@ fn rng_next(s: &mut u64) -> f32 {
     ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
 }
 
+/// A ground-cover model that reads as grass: stock `*grass*` doodads and our own `LabTuft*` tufts.
+fn is_blade(m: &str) -> bool {
+    let m = m.to_lowercase();
+    m.contains("grass") || m.contains("tuft")
+}
+
 /// Find a grass blade model through the ground-effect catalog and build the mesh and material.
 fn make_blade(
     chunk_sets: &[&ChunkMesh],
@@ -130,11 +136,11 @@ fn make_blade(
                     return None;
                 }
                 let e = catalog.catalog.effect(*id)?;
-                e.models().into_iter().find(|m| !grass_only || m.to_lowercase().contains("grass")).map(String::from)
+                e.models().into_iter().find(|m| !grass_only || is_blade(m)).map(String::from)
             })
         })
     };
-    let path = model_for(true).or_else(|| model_for(false).filter(|m| m.to_lowercase().contains("grass")))?;
+    let path = model_for(true).or_else(|| model_for(false).filter(|m| is_blade(m)))?;
     let subs = load_m2_mesh(&mut assets.chain.lock_recover(), &path).ok()?;
     let sub = subs.iter().find(|s| !s.indices.is_empty() && !s.positions.is_empty())?;
     let pos: Vec<[f32; 3]> = sub.positions.iter().map(|p| wow_to_bevy(*p).to_array()).collect();

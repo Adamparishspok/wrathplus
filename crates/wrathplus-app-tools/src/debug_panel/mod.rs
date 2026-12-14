@@ -243,7 +243,10 @@ fn gate_egui_lane(
     // The lab's tuning panel (F10) draws on this lane too.
     tuning_panel: Option<Res<crate::tuning::TuningPanelOpen>>,
 ) {
-    let open = debug.open || inspect.enabled || tuning_panel.is_some_and(|p| p.0);
+    // `WOW_INSPECTOR=1` keeps the lane awake: the inspector window is always drawn.
+    static INSPECTOR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let inspector = *INSPECTOR.get_or_init(|| std::env::var("WOW_INSPECTOR").is_ok_and(|v| v == "1"));
+    let open = inspector || debug.open || inspect.enabled || tuning_panel.is_some_and(|p| p.0);
     for (mut cam, mut settings) in &mut cams {
         if cam.is_active != open {
             cam.is_active = open;
