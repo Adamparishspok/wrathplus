@@ -223,6 +223,7 @@ impl Plugin for CustomGltfPlugin {
             if cover_fx::enabled() {
                 bevy::asset::embedded_asset!(app, "cover_fx.wesl");
                 app.add_plugins(MaterialPlugin::<cover_fx::CoverMaterial>::default());
+                app.add_systems(Update, cover_fx::dress_grass_field);
                 if cover_fx::push_on() {
                     app.add_systems(Update, cover_fx::update_push);
                 }

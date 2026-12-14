@@ -26,6 +26,7 @@ import bevy_pbr::render::mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT;
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
 import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE;
+@if(WOW_CAMERA_MOTION) import bevy_pbr::prepass::bindings::previous_view_uniforms;
 @if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::mesh_view_bindings::lights;
 @if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::shadows::fetch_directional_shadow;
 @if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT;
@@ -111,6 +112,9 @@ import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE;
 // the pipeline early-Z, so the sky lane pins its depth in the vertex stage.
 struct WowFragOut {
     @location(0) color: vec4<f32>,
+    // The camera prepass's motion target (`WOW_CAMERA_MOTION`: the camera-normal path under
+    // `MotionVectorPrepass`, which TAA brings).
+    @if(WOW_CAMERA_MOTION) @location(1) motion_vector: vec2<f32>,
 }
 
 // Per-material uniforms at binding 100, in `WowModelExt`'s field order (materials.rs).
@@ -280,6 +284,9 @@ struct WowVsOut {
     // A merged blob's per-placement fade alpha, constant over the placement.
     @if(WOW_MERGED_FADE) @location(9) merged_fade: f32,
     @if(WOW_MERGED_SLOT) @location(10) @interpolate(flat) merged_slot: u32,
+    // Last frame's world position, for the camera prepass's motion vectors: the mesh's previous
+    // transform for a rigid mesh; a rig has no previous palette, so it reports camera motion only.
+    @if(WOW_CAMERA_MOTION) @location(12) previous_world_position: vec4<f32>,
 }
 
 // Zero-safe normalize. M2s author `(0,0,0)` normals (`Creature\QuirajProphet`) and the reference
@@ -555,6 +562,9 @@ fn vertex(vertex: WowVertex) -> WowVsOut {
             m.wmo_unified.rgb, residual, dot(normalize(out.world_normal), -normalize(wow_light.light_sun.xyz)),
             m.model_flags.z > 0.5, m.model_flags.w > 0.5, m.sidn.w > 0.5, out.point_lit, floor(m.sidn.rgb * 255.0 * 0.5) / 255.0);
     }
+    @if(WOW_CAMERA_MOTION) out.previous_world_position = out.world_position;
+    @if(WOW_CAMERA_MOTION && VERTEX_POSITIONS && !WOW_RIG_SKIN) out.previous_world_position =
+        mesh_functions::get_previous_world_from_local(vertex.instance_index) * vec4<f32>(vertex.position, 1.0);
     return out;
 }
 
@@ -1209,6 +1219,12 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     // Raw gamma out: blending happens in gamma like the reference's byte framebuffer; the frame
     // decodes once, in the FFXGlow combine.
     @if(WOW_CAMERA_NORMAL) out.color = vec4<f32>(wow_normalize(in.world_normal) * 0.5 + vec3<f32>(0.5), 1.0);
+    // Bevy's `calculate_motion_vector` (pbr_prepass_functions), unjittered clip-space delta in UV units.
+    @if(WOW_CAMERA_MOTION) {
+        let clip_now = view.unjittered_clip_from_world * in.world_position;
+        let clip_prev = previous_view_uniforms.unjittered_clip_from_world * in.previous_world_position;
+        out.motion_vector = (clip_now.xy / clip_now.w - clip_prev.xy / clip_prev.w) * vec2<f32>(0.5, -0.5);
+    }
     @if(!WOW_CAMERA_NORMAL) out.color = vec4<f32>(out_rgb, select(faded_alpha, 1.0, opaque_intent));
     return out;
 }

@@ -190,3 +190,34 @@ pub(super) fn update_push(
         m.extension.push = push;
     }
 }
+
+/// Field grass (`wrathplus_world::grass_field`, `WOW_GRASS=1`): every new sub-cell mesh gets one shared cover material
+/// (white, matte, two-sided: the colour is in the vertices) and casts no shadow.
+pub(super) fn dress_grass_field(
+    mut commands: Commands,
+    new: Query<Entity, Added<wrathplus_world::grass_field::GrassFieldCell>>,
+    mut mats: ResMut<Assets<CoverMaterial>>,
+    mut shared: Local<Option<Handle<CoverMaterial>>>,
+) {
+    if new.is_empty() {
+        return;
+    }
+    let h = shared
+        .get_or_insert_with(|| {
+            mats.add(CoverMaterial {
+                base: StandardMaterial {
+                    base_color: Color::WHITE,
+                    perceptual_roughness: 1.0,
+                    reflectance: 0.0,
+                    double_sided: false, // both faces drawn (no cull) but lit alike: the normals point up
+                    cull_mode: None,
+                    ..default()
+                },
+                extension: default(),
+            })
+        })
+        .clone();
+    for e in &new {
+        commands.entity(e).insert((MeshMaterial3d(h.clone()), bevy::light::NotShadowCaster));
+    }
+}

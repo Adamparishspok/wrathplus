@@ -1,5 +1,5 @@
 //! Opt-in dense grass near the camera, drawn as `bevy_feronia` instanced wind-affected blades.
-//! Off unless `WOW_GRASS=1`. Tunables: `WOW_GRASS_RADIUS` (yd, 45), `WOW_GRASS_DENSITY` (blades per
+//! Off unless `WOW_GRASS=feronia` (`WOW_GRASS=1` is the blade-geometry field in `grass_field`). Tunables: `WOW_GRASS_RADIUS` (yd, 45), `WOW_GRASS_DENSITY` (blades per
 //! sq yd, 2.0), `WOW_GRASS_SCALE` (blade scale, 1.0), `WOW_GRASS_GAIN` (colour gain, 1.0).
 //! The scatter pipeline is bypassed: each terrain chunk near the camera is scattered here from its
 //! alpha maps and heights, split into 4x4 sub-cells (one entity and one colour each).
@@ -27,7 +27,7 @@ pub(crate) struct GrassFeroniaPlugin;
 
 impl Plugin for GrassFeroniaPlugin {
     fn build(&self, app: &mut App) {
-        if std::env::var("WOW_GRASS").as_deref() != Ok("1") {
+        if std::env::var("WOW_GRASS").as_deref() != Ok("feronia") {
             return;
         }
         app.add_plugins((WindPlugin, InstancedWindAffectedPlugin))
@@ -67,12 +67,12 @@ struct GrassState {
     chunks: HashMap<(i32, i32, u16), Built>,
 }
 
-fn env_f32(k: &str, d: f32) -> f32 {
+pub(crate) fn env_f32(k: &str, d: f32) -> f32 {
     std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(d)
 }
 
 /// Per-layer grass colour (linear), `None` for a non-grass layer.
-fn layer_grass(chunk: &ChunkMesh) -> Vec<Option<Vec3>> {
+pub(crate) fn layer_grass(chunk: &ChunkMesh) -> Vec<Option<Vec3>> {
     chunk
         .layer_textures
         .iter()
@@ -88,7 +88,7 @@ fn layer_grass(chunk: &ChunkMesh) -> Vec<Option<Vec3>> {
 }
 
 /// Layer weights at a chunk texel: `w_k = a_k * prod_{j>k}(1 - a_j)`, `w_0 = prod(1 - a_i)`.
-fn weights(chunk: &ChunkMesh, row: usize, col: usize, n: usize) -> [f32; 8] {
+pub(crate) fn weights(chunk: &ChunkMesh, row: usize, col: usize, n: usize) -> [f32; 8] {
     let at = |m: &Option<Vec<u8>>, c: usize| {
         m.as_ref().map_or(0.0, |v| v.get((row * 64 + col) * 4 + c).copied().unwrap_or(0) as f32 / 255.0)
     };
@@ -105,7 +105,7 @@ fn weights(chunk: &ChunkMesh, row: usize, col: usize, n: usize) -> [f32; 8] {
     w
 }
 
-fn rng_next(s: &mut u64) -> f32 {
+pub(crate) fn rng_next(s: &mut u64) -> f32 {
     *s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut z = *s;
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);

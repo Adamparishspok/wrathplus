@@ -22,6 +22,9 @@ mod shadow_material;
 
 const CAMERA_NORMAL_SHADER: Handle<bevy::shader::Shader> =
     bevy::asset::uuid_handle!("c5a00000-0000-4000-8000-000000000001");
+/// Terrain's camera-prepass fragment (`shaders/terrain_prepass.wesl`): the far-clip wall.
+const TERRAIN_PREPASS_SHADER: Handle<bevy::shader::Shader> =
+    bevy::asset::uuid_handle!("c5a00000-0000-4000-8000-000000000002");
 
 /// Compile the four WGSL files into the binary under `embedded://wrathplus_assets/shaders/…`. Call
 /// after Bevy's `AssetPlugin`, whose registry this fills; [`crate::register_asset_loaders`] does.
@@ -38,6 +41,12 @@ pub fn register_shaders(app: &mut App) {
     bevy::asset::embedded_asset!(app, "shaders/wow_shadow.wesl");
     bevy::asset::embedded_asset!(app, "shaders/wdl.wesl");
     bevy::asset::embedded_asset!(app, "shaders/liquid.wesl");
+    bevy::asset::load_internal_asset!(
+        app,
+        TERRAIN_PREPASS_SHADER,
+        "shaders/terrain_prepass.wesl",
+        bevy::shader::Shader::from_wesl
+    );
 }
 
 /// The WDL far-band shader's source, for the tests that live beside the renderer (`wdl.rs`).
@@ -185,6 +194,7 @@ impl MaterialExtension for WowModelExt {
                 )
             };
         let camera_normal = defined("PREPASS_PIPELINE") && defined("NORMAL_PREPASS");
+        let camera_motion = camera_normal && defined("MOTION_VECTOR_PREPASS");
         if camera_normal {
             // Camera depth/normals reuse visible vertex transforms and alpha coverage, not
             // the light-view caster exclusions. Keep the attachment/depth state from Bevy.
@@ -199,6 +209,9 @@ impl MaterialExtension for WowModelExt {
                     matches!(name.as_ref(), "PREPASS_PIPELINE" | "PREPASS_FRAGMENT" | "NORMAL_PREPASS" | "NORMAL_PREPASS_OR_DEFERRED_PREPASS" | "SCREEN_SPACE_AMBIENT_OCCLUSION" | "LOAD_PREPASS_NORMALS")));
                 defs.push("WOW_CAMERA_NORMAL".into());
                 defs.push("VERTEX_OUTPUT_INSTANCE_INDEX".into());
+                if camera_motion {
+                    defs.push("WOW_CAMERA_MOTION".into());
+                }
             }
             let mut attrs = Vec::new();
             for (attr, location) in [
@@ -427,6 +440,13 @@ impl MaterialExtension for WdlExt {
     fn fragment_shader() -> ShaderRef {
         "embedded://wrathplus_assets/shaders/wdl.wesl".into()
     }
+    /// The band is a backdrop: its fragment discards everything nearer than `farclip - 33` and
+    /// clamps the rest behind the world. Bevy's default prepass would write the whole hull at its
+    /// true depth, and wherever the coarse hull rises above the real ground that depth hides the
+    /// terrain, models and player behind it (E2: sky-coloured holes with any camera prepass on).
+    fn enable_prepass() -> bool {
+        false
+    }
 }
 
 /// Liquid surfaces, one `liquid.wesl` arm per reference liquid renderer: ADT MCLQ (the
@@ -534,6 +554,46 @@ impl MaterialExtension for TerrainExtension {
     }
     fn fragment_shader() -> ShaderRef {
         "embedded://wrathplus_assets/shaders/terrain.wesl".into()
+    }
+    fn prepass_fragment_shader() -> ShaderRef {
+        ShaderRef::Handle(TERRAIN_PREPASS_SHADER)
+    }
+
+    /// Camera prepasses (a perspective view: the only shadow-casting light is the ortho sun) get
+    /// the far-clip wall, even depth-only ones, which Bevy runs with no fragment stage at all.
+    /// Shadow views keep Bevy's default stage.
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        let defs = &descriptor.vertex.shader_defs;
+        let has = |name: &str| {
+            defs.iter()
+                .any(|d| matches!(d, bevy::shader::ShaderDefVal::Bool(n, true) if n == name))
+        };
+        if !(has("PREPASS_PIPELINE") && has("VIEW_PROJECTION_PERSPECTIVE")) {
+            return Ok(());
+        }
+        match descriptor.fragment.as_mut() {
+            Some(fragment) => {
+                fragment.shader = TERRAIN_PREPASS_SHADER;
+                fragment.shader_defs.push("WOW_TERRAIN_CAMERA".into());
+            }
+            None => {
+                let mut shader_defs = descriptor.vertex.shader_defs.clone();
+                shader_defs.push("WOW_TERRAIN_CAMERA".into());
+                descriptor.fragment = Some(bevy::render::render_resource::FragmentState {
+                    shader: TERRAIN_PREPASS_SHADER,
+                    shader_defs,
+                    entry_point: Some("fragment".into()),
+                    targets: Vec::new(),
+                    constants: Vec::new(),
+                })
+            }
+        }
+        Ok(())
     }
 }
 

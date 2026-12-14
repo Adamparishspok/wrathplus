@@ -154,6 +154,12 @@ impl MaterialExtension for CardExt {
     fn fragment_shader() -> ShaderRef {
         "embedded://wrathplus_app_world/tree_card.wesl".into()
     }
+    /// The card's fragment discards by its own distance fade and cut-out, which Bevy's default prepass knows nothing
+    /// of: with a camera prepass on (TAA, contact shadows) the whole quad wrote depth and hid the world behind the
+    /// discarded texels (E2: pale holes around far trees at dusk). A distant backdrop needs no prepass depth.
+    fn enable_prepass() -> bool {
+        false
+    }
 }
 
 struct Tree {

@@ -6,6 +6,9 @@
 //!   flagged for them; terrain and model shaders multiply Bevy's `calculate_contact_shadow` into
 //!   their own sun shadow.
 //!
+//! - `WOW_PREPASS` = comma list of `depth`, `normal`, `motion` (default none): the bare prepasses
+//!   on the world camera, with no feature reading them (E2 diagnosis).
+//!
 //! Read once when the world camera appears; a change needs a relaunch.
 
 use bevy::anti_alias::fxaa::Fxaa;
@@ -33,6 +36,12 @@ fn aa_switch() -> Aa {
     }
 }
 
+fn prepass_switch() -> (bool, bool, bool) {
+    let v = std::env::var("WOW_PREPASS").unwrap_or_default();
+    let has = |k: &str| v.split(',').any(|p| p.trim() == k);
+    (has("depth"), has("normal"), has("motion"))
+}
+
 fn contact_switch() -> bool {
     std::env::var("WOW_CONTACT_SHADOWS").is_ok_and(|v| v == "1")
 }
@@ -40,10 +49,11 @@ fn contact_switch() -> bool {
 pub fn plugin(app: &mut App) {
     let aa = aa_switch();
     let contact = contact_switch();
-    if aa == Aa::Smaa && !contact {
+    let (pre_depth, pre_normal, pre_motion) = prepass_switch();
+    if aa == Aa::Smaa && !contact && !(pre_depth || pre_normal || pre_motion) {
         return; // the defaults: nothing to change
     }
-    info!("builtin_fx: aa={aa:?} contact_shadows={contact}");
+    info!("builtin_fx: aa={aa:?} contact_shadows={contact} prepass depth={pre_depth} normal={pre_normal} motion={pre_motion}");
     app.add_systems(
         PostUpdate,
         (
@@ -64,6 +74,22 @@ pub fn plugin(app: &mut App) {
                     }
                     if contact {
                         e.insert(ContactShadows::default());
+                    }
+                    if pre_depth {
+                        e.insert(bevy::core_pipeline::prepass::DepthPrepass);
+                    }
+                    if pre_normal {
+                        e.insert(bevy::core_pipeline::prepass::NormalPrepass);
+                    }
+                    if pre_motion {
+                        e.insert(bevy::core_pipeline::prepass::MotionVectorPrepass);
+                    }
+                    // Any camera prepass brings the normal prepass: it is what routes our M2/WMO
+                    // material onto its camera path (visible coverage, far wall, fades), not the
+                    // shadow-caster rules its depth-only prepass shares with the sun's shadow map.
+                    // `WOW_PREPASS=depth` alone (diagnosis) skips this.
+                    if aa == Aa::Taa || contact || pre_normal {
+                        e.insert(bevy::core_pipeline::prepass::NormalPrepass);
                     }
                 }
             },

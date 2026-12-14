@@ -37,7 +37,16 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         let qz = packed - qx * 4096.0;
         let root_local = vec3<f32>(qx / 42.0 - 48.0, vertex_no_morph.position.y - h, qz / 42.0 - 48.0);
         let root = (world_from_local * vec4<f32>(root_local, 1.0)).xyz;
-        let hn = clamp(h / 1.0, 0.0, 1.0);
+        // Field grass (vertex alpha 0, grass_field.rs): short blades, so the sway and push scale over 0.45 yd, not 1 yd,
+        // and each blade shrinks into its root toward the fade distance in UV_0.x.
+        var h_full = 1.0;
+        @if(VERTEX_COLORS && VERTEX_UVS_A) if vertex_no_morph.color.a < 0.5 {
+            h_full = 0.45;
+            let fade_d = vertex_no_morph.uv.x;
+            let keep = 1.0 - smoothstep(fade_d * 0.65, fade_d, length(root - view.world_position.xyz));
+            wp = vec4<f32>(root + (wp.xyz - root) * keep, wp.w);
+        }
+        let hn = clamp(h / h_full, 0.0, 1.0);
         let hn2 = hn * sqrt(hn); // height^1.5: tip push ~0.35 yd on a 1 yd tuft
         var off = vec3<f32>(0.0);
         // wind: a slow gust field plus a quicker flutter, tips only
@@ -130,6 +139,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     @if(VERTEX_UVS_B) rgb = rgb * vec3<f32>(1.0 + 0.10 * drift, 1.0, 1.0 - 0.12 * drift) * (1.0 + 0.30 * bank * far_k);
     @if(VERTEX_UVS_B) let dry = clamp(-bank * 2.0, 0.0, 1.0) * far_k;
     @if(VERTEX_UVS_B) rgb = mix(rgb, vec3<f32>(dot(rgb, vec3<f32>(0.299, 0.587, 0.114))) * vec3<f32>(1.10, 1.0, 0.72), 0.25 * dry);
+    // Field grass keeps its vertex colour as authored (the terrain colour under the blade, lighter at the tip): only the
+    // ground tie above is shared with the tufts; no desaturation, no clump tint, and a short soft root shade.
+    @if(VERTEX_UVS_B && VERTEX_COLORS) if in.color.a < 0.5 {
+        let g_ao = mix(0.78, 1.0, smoothstep(0.0, 0.22, in.uv_b.y));
+        let tie = vec3<f32>(1.0 + 0.10 * drift, 1.0, 1.0 - 0.12 * drift) * (1.0 + 0.30 * bank * far_k);
+        rgb = in.color.rgb * tie * g_ao / ao;
+    }
     @if(VERTEX_UVS_B) pbr_input.material.base_color = vec4<f32>(rgb * ao, pbr_input.material.base_color.a);
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
