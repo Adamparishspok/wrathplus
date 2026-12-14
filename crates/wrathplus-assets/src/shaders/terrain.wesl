@@ -17,6 +17,9 @@
 // at its head), then twelve rotated compare taps filter that radius. No blocker nearby: lit, one path.
 @if(SCREEN_SPACE_AMBIENT_OCCLUSION) import bevy_pbr::render::mesh_view_bindings::screen_space_ambient_occlusion_texture;
 import bevy_pbr::render::mesh_functions;
+import bevy_pbr::render::pbr_types::pbr_input_new;
+import bevy_pbr::render::pbr_functions::apply_pbr_lighting;
+import bevy_pbr::render::pbr_functions::main_pass_post_lighting_processing;
 import bevy_pbr::render::forward_io::Vertex;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -684,6 +687,32 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     }
 
     color *= in.tint;
+    // `WOW_TERRAIN_PBR=1` (params.w 9, or 10 with the albedo left as stored): the blended ground handed to Bevy's own
+    // lighting, the same `apply_pbr_lighting` our glTF props take, so the sun, shadows, ambient, fog and every Bevy view
+    // feature (environment light, SSAO, contact shadows) act on the ground and the props alike. The Classic lighting,
+    // wetness and haze below are skipped on this path. Default off.
+    if (t.params.w > 8.5) {
+        var pin = pbr_input_new();
+        var albedo = max(color, vec3<f32>(0.0));
+        if (t.params.w < 9.5) {
+            albedo = select(pow((albedo + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), albedo / 12.92, albedo <= vec3<f32>(0.04045));
+        }
+        pin.material.base_color = vec4<f32>(albedo, 1.0);
+        pin.material.perceptual_roughness = clamp(0.95 - 0.35 * pbr_gloss, 0.45, 1.0);
+        pin.material.metallic = 0.0;
+        pin.material.reflectance = vec3<f32>(0.25);
+        pin.diffuse_occlusion = vec3<f32>(pbr_ao * mix(1.0, rock_ao, rock_w));
+        pin.frag_coord = in.clip_position;
+        pin.world_position = in.world_position;
+        pin.world_normal = wn;
+        pin.N = normalize(mix(pbr_spec_n, rock_n, rock_w));
+        pin.V = normalize(view.world_position.xyz - in.world_position.xyz);
+        pin.is_orthographic = false;
+        pin.flags = mesh[in.instance_index].flags;
+        var lit = apply_pbr_lighting(pin);
+        lit = main_pass_post_lighting_processing(pin, lit);
+        return vec4<f32>(lit.rgb, 1.0);
+    }
     var primary = in.primary;
     var sun_visibility = 1.0;
     let plus_shadows = wow_light.sh_c16.w > 0.5

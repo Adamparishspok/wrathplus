@@ -790,7 +790,13 @@ fn stream_terrain(
                         Ok("slope") => 1.0,
                         Ok("fog") => 2.0,
                         Ok("layers") => 3.0,
-                        _ => 0.0,
+                        // `WOW_TERRAIN_PBR=1`: the ground lit by Bevy's standard lighting (terrain.wesl); `raw` skips the
+                        // albedo decode (comparison only).
+                        _ => match std::env::var("WOW_TERRAIN_PBR").as_deref() {
+                            Ok("1") => 9.0,
+                            Ok("raw") => 10.0,
+                            _ => 0.0,
+                        },
                     },
                 ),
                 tune: Vec4::from(wrathplus_assets::ground_pbr::tune().0),
