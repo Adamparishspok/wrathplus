@@ -13,7 +13,7 @@
 //! * UV_1: the packed blade root and the height above it, as `cover_fx::pack` does for tufts.
 //!
 //! Tunables: `WOW_GRASS_RADIUS` (yd, 40), `WOW_GRASS_DENSITY` (clumps per sq yd, 9),
-//! `WOW_GRASS_BLADES` (blades per clump, 6), `WOW_GRASS_SCALE` (1.0), `WOW_GRASS_GAIN` (colour, 1.0).
+//! `WOW_GRASS_BLADES` (blades per clump, 6), `WOW_GRASS_SCALE` (1.0), `WOW_GRASS_GAIN` (colour, 1.3).
 
 use std::collections::HashMap;
 
@@ -155,7 +155,7 @@ fn build_chunk(commands: &mut Commands, meshes: &mut Assets<Mesh>, chunk: &Chunk
             let (ci, cj) = ((i * SUB / n).min(SUB - 1), (j * SUB / n).min(SUB - 1));
             let o = origin(ci, cj);
             let cell = &mut cells[ci * SUB + cj];
-            let clump_h = cfg.scale * (0.18 + 0.16 * sc) * (0.35 + 0.65 * mask);
+            let clump_h = cfg.scale * (0.18 + 0.16 * sc) * (0.25 + 0.75 * ((mask - 0.5) / 0.4).clamp(0.0, 1.0)); // short at path edges, full in solid grass
             for _ in 0..cfg.blades {
                 let (r, a) = (rng_next(&mut rng).sqrt() * 0.20, rng_next(&mut rng) * std::f32::consts::TAU);
                 let (bx, by) = (x + r * a.cos(), y + r * a.sin());
@@ -209,7 +209,7 @@ fn stream_field(
         density: env_f32("WOW_GRASS_DENSITY", 9.0).max(0.1),
         blades: env_f32("WOW_GRASS_BLADES", 6.0).clamp(1.0, 12.0) as usize,
         scale: env_f32("WOW_GRASS_SCALE", 1.0),
-        gain: env_f32("WOW_GRASS_GAIN", 1.0),
+        gain: env_f32("WOW_GRASS_GAIN", 1.3),
     };
     let (build_d, drop_d) = (cfg.radius + BUILD_MARGIN, cfg.radius + BUILD_MARGIN + DROP_HYSTERESIS);
     let c = Vec2::new(cam.translation().x, cam.translation().z);
