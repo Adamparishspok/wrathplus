@@ -19,7 +19,6 @@
 import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::pbr_types::pbr_input_new;
 import bevy_pbr::render::pbr_functions::apply_pbr_lighting;
-import bevy_pbr::render::pbr_functions::main_pass_post_lighting_processing;
 import bevy_pbr::render::forward_io::Vertex;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -687,14 +686,21 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     }
 
     color *= in.tint;
-    // `WOW_TERRAIN_PBR=1` (params.w 9, or 10 with the albedo left as stored): the blended ground handed to Bevy's own
-    // lighting, the same `apply_pbr_lighting` our glTF props take, so the sun, shadows, ambient, fog and every Bevy view
-    // feature (environment light, SSAO, contact shadows) act on the ground and the props alike. The Classic lighting,
-    // wetness and haze below are skipped on this path. Default off.
-    if (t.params.w > 8.5) {
+    // `WOW_TERRAIN_PBR=1` (params.w 9): the blended ground handed to Bevy's own lighting, the same `apply_pbr_lighting`
+    // our glTF props take, so the sun, shadows, ambient and every Bevy view feature (environment light, SSAO, contact
+    // shadows) act on the ground and the props alike. Like the props (`make_unlit`), the albedo goes in as the raw
+    // gamma values the frame holds. `=linear` (10) decodes the albedo, lights it and encodes the result instead
+    // (comparison). The Classic lighting and wetness below are replaced on this path; fog, haze and grade still run.
+    // Default off.
+    var pbr_rgb = vec3<f32>(0.0);
+    let pbr_path = t.params.w > 8.5;
+    // The exposure match to the Classic ground rides in the fraction: w = 9 (or 10, linear) + gain / 10.
+    let pbr_linear = t.params.w > 9.75;
+    let pbr_gain = (t.params.w - select(9.0, 10.0, pbr_linear)) * 10.0;
+    if (pbr_path) {
         var pin = pbr_input_new();
         var albedo = max(color, vec3<f32>(0.0));
-        if (t.params.w < 9.5) {
+        if (pbr_linear) {
             albedo = select(pow((albedo + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), albedo / 12.92, albedo <= vec3<f32>(0.04045));
         }
         pin.material.base_color = vec4<f32>(albedo, 1.0);
@@ -709,9 +715,11 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         pin.V = normalize(view.world_position.xyz - in.world_position.xyz);
         pin.is_orthographic = false;
         pin.flags = mesh[in.instance_index].flags;
-        var lit = apply_pbr_lighting(pin);
-        lit = main_pass_post_lighting_processing(pin, lit);
-        return vec4<f32>(lit.rgb, 1.0);
+        pbr_rgb = max(apply_pbr_lighting(pin).rgb, vec3<f32>(0.0));
+        pbr_rgb *= pbr_gain;
+        if (pbr_linear) {
+            pbr_rgb = select(1.055 * pow(pbr_rgb, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055), pbr_rgb * 12.92, pbr_rgb <= vec3<f32>(0.0031308));
+        }
     }
     var primary = in.primary;
     var sun_visibility = 1.0;
@@ -871,6 +879,9 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     }
     tuned += lant * (wet * (0.25 + 0.75 * wet_pud) * 1.2);
     tuned = clamp(tuned, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (pbr_path) {
+        tuned = clamp(pbr_rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
 
     // Gamma-space GL_LINEAR fog on planar eye-Z, as the reference computes `fogcoord`, not radial
     // distance. Per pixel matches its per-vertex fog, since a linear factor interpolates exactly.
@@ -958,7 +969,7 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         tuned = vec3<f32>(rock_w, scree_w * 2.0, steep_col) * band;
     } else if (dbg > 1.5 && dbg < 2.5) {
         tuned = vec3<f32>(dbg_fog);
-    } else if (dbg > 2.5) {
+    } else if (dbg > 2.5 && dbg < 3.5) {
         var dc = vec3<f32>(dot(tuned, vec3<f32>(0.3, 0.55, 0.15))) * 0.6;
         @if(VERTEX_TANGENTS) dc = mix(dc, vec3<f32>(1.0, 0.1, 0.1), ha.x);
         @if(VERTEX_TANGENTS) dc = mix(dc, vec3<f32>(0.1, 1.0, 0.1), ha.y);
