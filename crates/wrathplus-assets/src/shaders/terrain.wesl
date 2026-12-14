@@ -703,15 +703,22 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         if (pbr_linear) {
             albedo = select(pow((albedo + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), albedo / 12.92, albedo <= vec3<f32>(0.04045));
         }
+        // Rain (row 20.z = 1 + wet): wet ground darkens and smooths, and flat hollows fill to puddles that mirror the sky
+        // through the camera's environment map. The same noise field as the Classic puddles, so they sit where they did.
+        let p_wet = clamp(wow_light.point_count.z - 1.0, 0.0, 1.0);
+        let p_pud = smoothstep(0.9, 0.98, wn.y) * smoothstep(0.5, 0.8, p_wet)
+            * smoothstep(0.44, 0.52, wet_noise(wp.xz / 9.0) * 0.65 + wet_noise(wp.xz / 3.1) * 0.35);
+        albedo *= mix(1.0, 0.62, p_wet * 0.85) * mix(1.0, 0.7, p_pud);
+        let dry_rough = clamp(0.95 - 0.35 * pbr_gloss, 0.45, 1.0);
         pin.material.base_color = vec4<f32>(albedo, 1.0);
-        pin.material.perceptual_roughness = clamp(0.95 - 0.35 * pbr_gloss, 0.45, 1.0);
+        pin.material.perceptual_roughness = mix(mix(dry_rough, 0.5, p_wet * 0.7), 0.22, p_pud * 0.7);
         pin.material.metallic = 0.0;
-        pin.material.reflectance = vec3<f32>(0.25);
+        pin.material.reflectance = vec3<f32>(mix(0.25, 0.32, max(p_wet * 0.5, p_pud)));
         pin.diffuse_occlusion = vec3<f32>(pbr_ao * mix(1.0, rock_ao, rock_w));
         pin.frag_coord = in.clip_position;
         pin.world_position = in.world_position;
         pin.world_normal = wn;
-        pin.N = normalize(mix(pbr_spec_n, rock_n, rock_w));
+        pin.N = normalize(mix(normalize(mix(pbr_spec_n, rock_n, rock_w)), wn, p_pud));
         pin.V = normalize(view.world_position.xyz - in.world_position.xyz);
         pin.is_orthographic = false;
         pin.flags = mesh[in.instance_index].flags;
