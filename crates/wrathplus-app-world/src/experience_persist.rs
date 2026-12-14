@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use anyhow::Context;
+use anyhow::Context as ContextExt; // shadows bevy prelude ContextExt (same method names)
 
 use super::{ExperienceConfig, Profile};
 

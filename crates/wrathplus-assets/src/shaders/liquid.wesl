@@ -22,15 +22,16 @@
 // Culling is off for every kind: all four reference liquid passes disable GL_CULL_FACE. Water
 // blends with depth write off; magma and slime are opaque and write depth. Output is raw gamma.
 
-#import bevy_pbr::{
-    mesh_functions,
-    forward_io::Vertex,
-    view_transformations::position_world_to_clip,
-    mesh_view_bindings::{view, globals, view_transmission_texture, view_transmission_sampler},
-}
+import bevy_pbr::render::mesh_functions;
+import bevy_pbr::render::forward_io::Vertex;
+import bevy_pbr::render::view_transformations::position_world_to_clip;
+import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_view_bindings::globals;
+import bevy_pbr::render::mesh_view_bindings::view_transmission_texture;
+import bevy_pbr::render::mesh_view_bindings::view_transmission_sampler;
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var frames: texture_2d_array<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(101) var frames_samp: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var frames: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var frames_samp: sampler;
 
 struct LiquidParams {
     // x = fullbright (magma/slime); y = ocean swatch; z = interior fog; w = sun-sheen shininess.
@@ -45,7 +46,7 @@ struct LiquidParams {
     // sun, camera to sun (`surface::sync_painted_sky`); zero until synced.
     sky: array<vec4<f32>, 6>,
 };
-@group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> w: LiquidParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var<uniform> w: LiquidParams;
 
 // The prefix of the shared global light (`lighting::global_light`); it must match row for row.
 struct WowLight {
@@ -66,7 +67,7 @@ struct WowLight {
     // Two rows per light (`global_light::build_light_data`): `[pos.xyz, range]`, `[rgb, 0]`.
     points: array<vec4<f32>, 512>,
 };
-@group(#{MATERIAL_BIND_GROUP}) @binding(90) var<storage, read> wow_light: WowLight;
+@group(constants::MATERIAL_BIND_GROUP) @binding(90) var<storage, read> wow_light: WowLight;
 
 // The linear-HDR lane (`ModernLighting::linear_hdr`, row 20.y): the gamma result above decodes to
 // linear light at the exit, so the frame holds linear values for the camera's Bevy tonemapper.
@@ -210,11 +211,8 @@ fn vertex(in: Vertex) -> LiquidVsOut {
     out.clip_position = position_world_to_clip(out.world_position.xyz);
     out.world_normal = mesh_functions::mesh_normal_local_to_world(in.normal, in.instance_index);
     out.uv = in.uv;
-#ifdef VERTEX_COLORS
-    out.vcolor = in.color;
-#else
-    out.vcolor = vec4<f32>(1.0);
-#endif
+    @if(VERTEX_COLORS) out.vcolor = in.color;
+    @if(!VERTEX_COLORS) out.vcolor = vec4<f32>(1.0);
     // Depth coordinate V (0..1) in UV1.x: the swatch row on ADT water, the alpha ramp on WMO.
     out.depth = in.uv_b.x;
     out.secondary_vtx = sun_sheen(out.world_normal, out.world_position.xyz);
@@ -255,7 +253,6 @@ fn swatch_at(shallow: vec4<f32>, deep: vec4<f32>, v: f32, ocean: bool) -> vec4<f
         t - i0,
     );
 }
-
 
 // ── Stylized water (our own packs: `path.y` = 1) ─────────────────────────────────────────────
 //

@@ -336,7 +336,7 @@ pub(super) fn spawn_part(
     insert_pick_marker(&mut child, dress.kind);
     // Every part gets a tag, the instance slot and the live alpha: the slot is the instance's
     // identity (the tint reads it), not a skinning detail.
-    child.insert(MeshTag(wrathplus_world::mesh_tag::spawn_tag(
+    child.insert(MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(
         dress.inst_slot,
         tag_alpha,
     )));
@@ -446,7 +446,7 @@ fn spawn_billboard_part(
     ));
     insert_pick_marker(&mut card, dress.kind);
     // The unit's instance slot, though the card is never skinned: a tinted unit tints its cards.
-    card.insert(MeshTag(wrathplus_world::mesh_tag::spawn_tag(
+    card.insert(MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(
         dress.inst_slot,
         tag_alpha,
     )));

@@ -103,7 +103,7 @@ impl Default for TerrainRockTuning {
     }
 }
 
-/// The ground's steep faces (`terrain.wgsl`): past `steep_start` the painted layers are re-sampled from the side
+/// The ground's steep faces (`terrain.wesl`): past `steep_start` the painted layers are re-sampled from the side
 /// instead of from above, fully by `steep_full`. Live.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]

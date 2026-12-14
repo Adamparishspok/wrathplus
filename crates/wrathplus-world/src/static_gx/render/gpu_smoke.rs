@@ -54,7 +54,7 @@ fn retained_gx_gpu_smoke() {
         DownlevelFlags::all(),
         load_module,
     ));
-    let shader = Shader::from_wgsl(include_str!("../../shaders/static_gx.wgsl"), "gx_gpu_smoke");
+    let shader = Shader::from_wesl(include_str!("../../shaders/static_gx.wesl"), "gx_gpu_smoke");
     let id = assets.add(shader.clone()).id();
     cache.set_shader(id, shader);
 

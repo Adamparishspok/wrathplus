@@ -30,22 +30,22 @@ pub fn register_shaders(app: &mut App) {
     bevy::asset::load_internal_asset!(
         app,
         CAMERA_NORMAL_SHADER,
-        "shaders/wow_model.wgsl",
-        bevy::shader::Shader::from_wgsl
+        "shaders/wow_model.wesl",
+        bevy::shader::Shader::from_wesl
     );
-    bevy::asset::embedded_asset!(app, "shaders/terrain.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/wow_model.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/wow_shadow.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/wdl.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/liquid.wgsl");
+    bevy::asset::embedded_asset!(app, "shaders/terrain.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/wow_model.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/wow_shadow.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/wdl.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/liquid.wesl");
 }
 
 /// The WDL far-band shader's source, for the tests that live beside the renderer (`wdl.rs`).
-pub const WDL_WGSL: &str = include_str!("shaders/wdl.wgsl");
+pub const WDL_WGSL: &str = include_str!("shaders/wdl.wesl");
 
 /// Alpha-test reference for blend mode 1 (`Blend_AlphaKey`): 224 in the reference's
 /// per-blend-mode table at `0x85ad20`, `{0, 224, 1, 1, 1, 1, 1, 0, 0, 0, 0}`. Must stay in sync
-/// with `VANILLA_ALPHA_KEY` in `shaders/wow_model.wgsl`.
+/// with `VANILLA_ALPHA_KEY` in `shaders/wow_model.wesl`.
 pub const VANILLA_ALPHA_KEY_REF: f32 = 224.0 / 255.0;
 
 /// `StandardMaterial` plus the per-tile layer-blend extension.
@@ -102,7 +102,7 @@ impl From<&WowModelExt> for WowModelKey {
 
 /// The model material's extension. Every `Vec4` uniform packs into binding 100, one buffer entry,
 /// to stay under Metal's 16-buffer vertex-stage cap (Bevy 0.18 ignores `visibility` on uniforms);
-/// `ModelParams` in `wow_model.wgsl` must match the field order.
+/// `ModelParams` in `wow_model.wesl` must match the field order.
 #[derive(Asset, AsBindGroup, Clone, TypePath)]
 #[bind_group_data(WowModelKey)]
 pub struct WowModelExt {
@@ -155,19 +155,19 @@ pub struct WowModelExt {
 impl MaterialExtension for WowModelExt {
     /// Bevy's mesh vertex plus the point-light term, per vertex like the reference's FFP.
     fn vertex_shader() -> ShaderRef {
-        "embedded://wrathplus_assets/shaders/wow_model.wgsl".into()
+        "embedded://wrathplus_assets/shaders/wow_model.wesl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "embedded://wrathplus_assets/shaders/wow_model.wgsl".into()
+        "embedded://wrathplus_assets/shaders/wow_model.wesl".into()
     }
 
     fn prepass_vertex_shader() -> ShaderRef {
-        "embedded://wrathplus_assets/shaders/wow_shadow.wgsl".into()
+        "embedded://wrathplus_assets/shaders/wow_shadow.wesl".into()
     }
 
     fn prepass_fragment_shader() -> ShaderRef {
-        "embedded://wrathplus_assets/shaders/wow_shadow.wgsl".into()
+        "embedded://wrathplus_assets/shaders/wow_shadow.wesl".into()
     }
 
     /// The reference writes depth for every M2 batch, transparent ones too, and tests `LEQUAL`,
@@ -196,7 +196,7 @@ impl MaterialExtension for WowModelExt {
                 .chain(descriptor.fragment.iter_mut().map(|f| &mut f.shader_defs))
             {
                 defs.retain(|def| !matches!(def, bevy::shader::ShaderDefVal::Bool(name, _) if
-                    matches!(name.as_str(), "PREPASS_PIPELINE" | "PREPASS_FRAGMENT" | "NORMAL_PREPASS" | "NORMAL_PREPASS_OR_DEFERRED_PREPASS" | "SCREEN_SPACE_AMBIENT_OCCLUSION" | "LOAD_PREPASS_NORMALS")));
+                    matches!(name.as_ref(), "PREPASS_PIPELINE" | "PREPASS_FRAGMENT" | "NORMAL_PREPASS" | "NORMAL_PREPASS_OR_DEFERRED_PREPASS" | "SCREEN_SPACE_AMBIENT_OCCLUSION" | "LOAD_PREPASS_NORMALS")));
                 defs.push("WOW_CAMERA_NORMAL".into());
                 defs.push("VERTEX_OUTPUT_INSTANCE_INDEX".into());
             }
@@ -422,14 +422,14 @@ pub struct WdlExt {
 
 impl MaterialExtension for WdlExt {
     fn vertex_shader() -> ShaderRef {
-        "embedded://wrathplus_assets/shaders/wdl.wgsl".into()
+        "embedded://wrathplus_assets/shaders/wdl.wesl".into()
     }
     fn fragment_shader() -> ShaderRef {
-        "embedded://wrathplus_assets/shaders/wdl.wgsl".into()
+        "embedded://wrathplus_assets/shaders/wdl.wesl".into()
     }
 }
 
-/// Liquid surfaces, one `liquid.wgsl` arm per reference liquid renderer: ADT MCLQ (the
+/// Liquid surfaces, one `liquid.wesl` arm per reference liquid renderer: ADT MCLQ (the
 /// `ocean0_s.bls` combine), WMO exterior and interior water, and magma and slime.
 pub type LiquidMaterial = ExtendedMaterial<StandardMaterial, LiquidExt>;
 
@@ -457,7 +457,7 @@ pub struct LiquidExt {
     /// `y` = frame count, `z` = scroll flag, `w` = clock enable.
     #[uniform(102)]
     pub anim: Vec4,
-    /// The painted lake's sky (`liquid.wgsl::painted_lake`), synced each frame by
+    /// The painted lake's sky (`liquid.wesl::painted_lake`), synced each frame by
     /// `liquid::surface::sync_painted_sky`: `0..5` the `Light.dbc` SkyColor stops (zenith to the
     /// last ring, gamma rgb), `5.xyz` the visible sun (camera to sun). Zero off the painted arm.
     #[uniform(102)]
@@ -469,10 +469,10 @@ pub struct LiquidExt {
 
 impl MaterialExtension for LiquidExt {
     fn vertex_shader() -> ShaderRef {
-        "embedded://wrathplus_assets/shaders/liquid.wgsl".into()
+        "embedded://wrathplus_assets/shaders/liquid.wesl".into()
     }
     fn fragment_shader() -> ShaderRef {
-        "embedded://wrathplus_assets/shaders/liquid.wgsl".into()
+        "embedded://wrathplus_assets/shaders/liquid.wesl".into()
     }
 
     /// `sky_order::WATER_BIAS` (−2e4) is a sort rung, kept out of the rasterizer: as a depth-bias
@@ -495,7 +495,7 @@ impl MaterialExtension for LiquidExt {
 /// four layer indices (`COLOR`) and alpha layer (`UV1.x`), so a tile is one draw.
 ///
 /// One repeating sampler (105) serves every array, to stay under Metal's 16 fragment samplers;
-/// `terrain.wgsl` insets the alpha UVs by half a texel so they do not wrap at a chunk edge.
+/// `terrain.wesl` insets the alpha UVs by half a texel so they do not wrap at a chunk edge.
 #[derive(Asset, AsBindGroup, Clone, TypePath)]
 pub struct TerrainExtension {
     #[texture(100, dimension = "2d_array", visibility(fragment))]
@@ -530,10 +530,10 @@ pub struct TerrainExtension {
 impl MaterialExtension for TerrainExtension {
     // The sun specular is per vertex (the reference's light flush `0x59c820`).
     fn vertex_shader() -> ShaderRef {
-        "embedded://wrathplus_assets/shaders/terrain.wgsl".into()
+        "embedded://wrathplus_assets/shaders/terrain.wesl".into()
     }
     fn fragment_shader() -> ShaderRef {
-        "embedded://wrathplus_assets/shaders/terrain.wgsl".into()
+        "embedded://wrathplus_assets/shaders/terrain.wesl".into()
     }
 }
 
@@ -541,7 +541,7 @@ impl MaterialExtension for TerrainExtension {
 mod tests {
     #[test]
     fn camera_normal_uses_visible_coverage_not_shadow_exclusions() {
-        let forward = include_str!("shaders/wow_model.wgsl");
+        let forward = include_str!("shaders/wow_model.wesl");
         let specialization = include_str!("materials.rs");
         assert!(forward.contains("#ifdef WOW_CAMERA_NORMAL"));
         assert!(forward.contains("out.color = vec4<f32>(wow_normalize(in.world_normal)"));
@@ -558,14 +558,14 @@ mod tests {
 
     #[test]
     fn ao_attenuates_separated_ambient_not_interior_probe_dc() {
-        let forward = include_str!("shaders/wow_model.wgsl");
+        let forward = include_str!("shaders/wow_model.wesl");
         assert!(forward.contains(
             "if (m.model_flags.z < 0.5 && m.model_flags.x < 0.5) {\n        ao = textureLoad"
         ));
         assert!(forward.contains("ambient_nl *= ao"));
         assert!(forward.contains("sun_lobe -= vec3<f32>(wow_light.sh_c10_r.w"));
         assert!(!forward.contains("prop_probes[probe + 0u].w * ao"));
-        let terrain = include_str!("shaders/terrain.wgsl");
+        let terrain = include_str!("shaders/terrain.wesl");
         assert!(terrain.contains(
             "in.non_sun + in.sun * sun_visibility - wow_light.light_ambient.rgb * (1.0 - ao)"
         ));
@@ -574,7 +574,7 @@ mod tests {
     /// The sky depth law for the WMO skybox, the one sky element on the model lane.
     #[test]
     fn the_sky_lane_pins_the_far_depth_at_the_vertex() {
-        let src = include_str!("shaders/wow_model.wgsl");
+        let src = include_str!("shaders/wow_model.wesl");
         // The pin, matched behind its ifdef: ungated, every model draw sits at the far plane.
         let pin = src
             .find("#ifdef WOW_SKY_DEPTH")
@@ -597,7 +597,7 @@ mod tests {
     /// the row fill `0x68a830` on `Light.dbc` id 4, map 0, t = 1440, ocean `LightIntBand` 14 to 15.
     #[test]
     fn liquid_swatch_reproduces_the_reference_row_ramp() {
-        let src = include_str!("shaders/liquid.wgsl");
+        let src = include_str!("shaders/liquid.wesl");
         // The row accumulator `c0 + floor(i*(c1 - c0)/64)`, not a lerp to the deep endpoint.
         assert!(
             src.contains("let row = c0 + floor(i * (c1 - c0) / 64.0);"),

@@ -124,7 +124,7 @@ fn a_sealed_room_keeps_its_own_meshless_props_animating() {
         far: 5000.0,
         ..default()
     });
-    let frustum = bevy::camera::primitives::Frustum(bevy::math::primitives::ViewFrustum::from_clip_from_world(
+    let frustum = bevy::camera::primitives::Frustum(bevy::shape::ViewFrustum::from_clip_from_world(
         &(projection.get_clip_from_view() * GlobalTransform::from(seat).affine().inverse()),
     ));
     app.world_mut().spawn((
@@ -201,7 +201,7 @@ fn a_reseated_camera_is_not_a_still_scene() {
         far: 5000.0,
         ..default()
     });
-    let frustum = bevy::camera::primitives::Frustum(bevy::math::primitives::ViewFrustum::from_clip_from_world(
+    let frustum = bevy::camera::primitives::Frustum(bevy::shape::ViewFrustum::from_clip_from_world(
         &(projection.get_clip_from_view() * GlobalTransform::from(far).affine().inverse()),
     ));
     let cam = app
@@ -255,7 +255,7 @@ fn a_reseated_camera_is_not_a_still_scene() {
 
     // The snap: the seat writes the local next to the host, facing it; the global stays stale.
     let near = Transform::from_xyz(0.0, 0.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y);
-    let near_frustum = bevy::camera::primitives::Frustum(bevy::math::primitives::ViewFrustum::from_clip_from_world(
+    let near_frustum = bevy::camera::primitives::Frustum(bevy::shape::ViewFrustum::from_clip_from_world(
         &(bevy::camera::Projection::from(bevy::camera::PerspectiveProjection {
             far: 5000.0,
             ..default()
@@ -295,7 +295,7 @@ fn a_meshed_host_outside_the_frustum_is_parked() {
         far: 5000.0,
         ..default()
     });
-    let frustum = bevy::camera::primitives::Frustum(bevy::math::primitives::ViewFrustum::from_clip_from_world(
+    let frustum = bevy::camera::primitives::Frustum(bevy::shape::ViewFrustum::from_clip_from_world(
         &(projection.get_clip_from_view() * GlobalTransform::from(seat).affine().inverse()),
     ));
     app.world_mut().spawn((

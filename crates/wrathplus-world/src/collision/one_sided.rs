@@ -58,8 +58,8 @@ pub(crate) fn cast_move(
     let (dir, len) = Dir3::new_and_length(movement).unwrap_or((Dir3::X, 0.0));
     let max_toi = len + skin_width;
 
-    let a0 = shape.aabb(from, Quat::IDENTITY);
-    let a1 = shape.aabb(from + movement, Quat::IDENTITY);
+    let a0 = shape.aabb(from, Quat::IDENTITY, 0.0);
+    let a1 = shape.aabb(from + movement, Quat::IDENTITY, 0.0);
     let swept = ColliderAabb {
         min: a0.min.min(a1.min) - Vec3::splat(skin_width),
         max: a0.max.max(a1.max) + Vec3::splat(skin_width),
@@ -368,7 +368,7 @@ fn for_each_contact(
     let Ok(motion_dir) = Dir3::new(motion) else {
         return; // a zero velocity has nothing to clip
     };
-    let a = shape.aabb(position, Quat::IDENTITY);
+    let a = shape.aabb(position, Quat::IDENTITY, 0.0);
     let grown = ColliderAabb {
         min: a.min - Vec3::splat(prediction),
         max: a.max + Vec3::splat(prediction),

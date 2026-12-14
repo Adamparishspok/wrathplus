@@ -5,7 +5,7 @@
 //! marched noise layer) read as soft blobs or flat plates. So each cloud here is an authored shape: a cluster of
 //! spheres (a broad body, unequal shoulders, leaning crowns; banks, heaps and towers) that the march pass ray-traces as one smooth
 //! signed-distance surface, cut flat at the base and roughened by Worley billows, and lights at runtime from the sun or
-//! moon (`cloud_march.wgsl` `march_actors`).
+//! moon (`cloud_march.wesl` `march_actors`).
 //!
 //! Placement is procedural and stable: the sky is a grid of cells in a frame that drifts with the wind, and each cell
 //! holds at most one cloud chosen by a hash of the cell (type, size, turn, puff layout), so a cloud keeps its shape for

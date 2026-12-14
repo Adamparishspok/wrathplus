@@ -1,11 +1,11 @@
-//! The volumetric cloud lane at half resolution: the slab march of `cloud.wgsl`'s volumetric lane,
+//! The volumetric cloud lane at half resolution: the slab march of `cloud.wesl`'s volumetric lane,
 //! moved out of the dome shader into two full-screen passes the dome then samples.
 //!
 //! In the dome shader every sky pixel marched 8 to 28 samples with a fixed per-pixel offset, which
 //! cost a full-resolution march and left radial streaks where neighbouring offsets lined up. Here:
 //!
 //! 1. March, at half resolution: 12 samples from an offset that moves every frame, into a target
-//!    holding r opacity, g lit share, b thickness, a cirrus (`shaders/cloud_march.wgsl`).
+//!    holding r opacity, g lit share, b thickness, a cirrus (`shaders/cloud_march.wesl`).
 //! 2. Resolve, at half resolution: blend the new march into last frame's result, re-projected with
 //!    last frame's camera (the clouds are at infinity, so only its turn counts) and clamped to the
 //!    new neighbourhood, so the moving offset averages out over about eight frames.
@@ -311,6 +311,7 @@ pub(crate) fn target_image(size: UVec2) -> Image {
 
 /// What the render world needs from the main world each frame.
 #[derive(Resource, Clone, Default, PartialEq, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct CloudMarchSettings {
     pub on: bool,
     /// The dome's cover term, `max(cloud cover, storm)`, quantized as `sync_cloud_weather` does.
@@ -557,6 +558,7 @@ impl SpecializedRenderPipeline for CloudMarchPipelines {
                     blend: None,
                     write_mask: ColorWrites::ALL,
                 })],
+            constants: Vec::new(),
             }),
             ..default()
         }
@@ -690,7 +692,7 @@ fn init_pipelines(
     commands.insert_resource(CloudMarchPipelines {
         detail_view: detail.create_view(&TextureViewDescriptor::default()),
         weather_view: weather.create_view(&TextureViewDescriptor::default()),
-        shader: asset_server.load("embedded://wrathplus_world/shaders/cloud_march.wgsl"),
+        shader: asset_server.load("embedded://wrathplus_world/shaders/cloud_march.wesl"),
         fullscreen: fullscreen.clone(),
         history_sampler,
         noise_view: noise.create_view(&TextureViewDescriptor::default()),

@@ -3,6 +3,7 @@
 
 use bevy::input::mouse::{AccumulatedMouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
+use crate::legacy_button::Button;
 
 use crate::char_select::{class_name, race_name};
 use crate::entities::CharCreate;

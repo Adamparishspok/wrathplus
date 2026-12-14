@@ -465,7 +465,7 @@ fn the_author_owns_the_tree_then_releases_at_opaque() {
         .world_mut()
         .spawn((
             fm.clone(),
-            MeshTag(0),
+            MeshTag::new(0),
             MeshMaterial3d(cutout.clone()),
             ChildOf(root),
         ))
@@ -475,7 +475,7 @@ fn the_author_owns_the_tree_then_releases_at_opaque() {
         .world_mut()
         .spawn((
             fm.clone(),
-            MeshTag(0),
+            MeshTag::new(0),
             MeshMaterial3d(cutout.clone()),
             ChildOf(joint),
         ))

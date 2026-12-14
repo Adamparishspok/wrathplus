@@ -2,6 +2,7 @@
 #![cfg_attr(not(feature = "dev"), allow(dead_code, unused_imports))]
 
 pub mod bindings;
+pub mod legacy_button;
 pub mod char_create;
 pub mod char_select;
 pub mod combat_log;

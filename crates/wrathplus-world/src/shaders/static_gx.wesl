@@ -4,12 +4,10 @@
 // env map and no depth flags. The light prefix, helpers and lighting lanes copy `wow_model.wgsl`'s
 // and must stay in sync: naga_oil cannot import functions that use another module's bindings.
 
-#import bevy_render::view::View
+import bevy_render::view::View;
 
 @group(0) @binding(0) var<uniform> view: View;
-#ifdef GX_AO
-@group(2) @binding(0) var gx_ambient_occlusion: texture_2d<f32>;
-#endif
+@if(GX_AO) @group(2) @binding(0) var gx_ambient_occlusion: texture_2d<f32>;
 
 // Prefix of lighting::global_light's buffer; field order in sync with it and wow_model.wgsl.
 struct WowLight {
@@ -280,14 +278,12 @@ fn camera_base(in: GxVsOut) -> vec4<f32> {
             base = c_mixed;
         }
     }
-#ifdef GX_CUTOUT
-    if ((in.word & (WORD_UNIFIED | WORD_HAS_VC)) == (WORD_UNIFIED | WORD_HAS_VC)) {
+    @if(GX_CUTOUT) if ((in.word & (WORD_UNIFIED | WORD_HAS_VC)) == (WORD_UNIFIED | WORD_HAS_VC)) {
         base.a *= in.color.a; // native MapObjDiffuse coverage, exactly once
     }
-    if (base.a < VANILLA_ALPHA_KEY) {
+    @if(GX_CUTOUT) if (base.a < VANILLA_ALPHA_KEY) {
         discard;
     }
-#endif
     return base;
 }
 
@@ -303,13 +299,11 @@ fn fragment(in: GxVsOut) -> @location(0) vec4<f32> {
     let eye_z = -(view.view_from_world * vec4<f32>(in.world_position.xyz, 1.0)).z;
     var ambient = wow_light.light_ambient.rgb;
     var ao = 1.0;
-#ifdef GX_AO
     // Indoor MOCV/probe lobes mix ambient and direct light; do not darken those.
-    if ((in.word & WORD_INTERIOR) == 0u) {
+    @if(GX_AO) if ((in.word & WORD_INTERIOR) == 0u) {
         ao = textureLoad(gx_ambient_occlusion, vec2<i32>(in.position.xy), 0).r;
         ambient *= ao;
     }
-#endif
     // Both faces light from the submitted normal (no GL_LIGHT_MODEL_TWO_SIDE in the reference);
     // this pipeline never negates back faces, so it has no front-face select like wow_model.wgsl.
     let n_lit = wow_normalize(in.world_normal);
@@ -443,9 +437,7 @@ fn fragment(in: GxVsOut) -> @location(0) vec4<f32> {
                         + wow_light.sh_c16.z * x2y2),
         );
         sun_lobe += amb_h - wow_light.light_ambient.rgb;
-#ifdef GX_AO
-        sun_lobe -= vec3<f32>(wow_light.sh_c10_r.w, wow_light.sh_c10_g.w, wow_light.sh_c10_b.w) * (1.0 - ao);
-#endif
+        @if(GX_AO) sun_lobe -= vec3<f32>(wow_light.sh_c10_r.w, wow_light.sh_c10_g.w, wow_light.sh_c10_b.w) * (1.0 - ao);
         let lit_doodad = clamp(sun_lobe, vec3<f32>(0.0), vec3<f32>(1.0));
         // Sun disabled (light_sun.w) falls back to the FFP matte, like the entity path.
         let lit = select(lit_nl, lit_doodad, wow_light.light_sun.w > 0.5);

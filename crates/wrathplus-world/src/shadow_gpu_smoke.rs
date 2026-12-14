@@ -80,7 +80,7 @@ fn wow_shadowcaster_gpu_smoke() {
     // create cyclic dependents in ShaderCache::clear when the alias is inserted twice.
     let shader_id = assets
         .iter()
-        .find(|(_, shader)| shader.path.ends_with("/wow_shadow.wgsl"))
+        .find(|(_, shader)| shader.path.ends_with("/wow_shadow.wesl"))
         .expect("embedded shadow shader")
         .0;
     for reference in [
@@ -92,7 +92,7 @@ fn wow_shadowcaster_gpu_smoke() {
         };
         assert_eq!(
             path.to_string(),
-            "embedded://wrathplus_assets/shaders/wow_shadow.wgsl"
+            "embedded://wrathplus_assets/shaders/wow_shadow.wesl"
         );
     }
     let vertex = assets

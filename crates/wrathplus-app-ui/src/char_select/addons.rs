@@ -14,6 +14,7 @@
 //! [`crate::ui_script::addons::EnableStore`], as world entry does.
 
 use bevy::prelude::*;
+use crate::legacy_button::Button;
 use bevy::ui_render::ui_material::MaterialNode;
 
 use wrathplus_ui::script::addon_gate::{can_load, GateRow, Verdict};
@@ -647,7 +648,7 @@ fn checkbox_button<A: Component>(
     state: BoxState,
     node: Node,
 ) {
-    let mut b = parent.spawn((action, Button, node));
+    let mut b = parent.spawn((action, Button::default(), node));
     match &art.checkbox {
         Some(c) => {
             b.insert((
@@ -817,7 +818,7 @@ fn spawn_panel(
                 {
                     let mut x = b.spawn((
                         AddonsAction::Cancel,
-                        Button,
+                        Button::default(),
                         abs(BG_W - 42.0 - 32.0, 3.0, 32.0, 32.0),
                     ));
                     if let Some(cb) = &art.close_btn {
@@ -885,7 +886,7 @@ fn spawn_panel(
                 {
                     let mut drop = b.spawn((
                         AddonsAction::DropdownToggle,
-                        Button,
+                        Button::default(),
                         abs(0.0, DROP_ART_TOP, DROP_W, DROP_ART_H),
                     ));
                     drop.with_children(|d| {
@@ -935,7 +936,7 @@ fn spawn_panel(
                         // The 24² arrow (`UI-ChatIcon-ScrollDown-*`, `UI-Common-MouseHilight`).
                         let mut arrow = d.spawn((
                             AddonsAction::DropdownToggle,
-                            Button,
+                            Button::default(),
                             abs(DROP_W - 16.0 - 24.0, 18.0, 24.0, 24.0),
                         ));
                         match (&art.dropdown_arrow_up, &art.dropdown_arrow_down) {
@@ -1025,7 +1026,7 @@ fn spawn_panel(
                     // The row strip: tooltip hover only, no click and no highlight.
                     b.spawn((
                         AddonsAction::RowHover(index),
-                        Button,
+                        Button::default(),
                         abs(ROW_LEFT, top, ROW_W, ROW_H),
                     ))
                     .with_children(|r| {
@@ -1137,7 +1138,7 @@ fn spawn_panel(
                         ] {
                             b.spawn((
                                 action,
-                                Button,
+                                Button::default(),
                                 ImageNode {
                                     image: up.up.clone(),
                                     rect: Some(tc_rect(up.size, crate::glue::art::SCROLL_BTN_TC)),
@@ -1158,7 +1159,7 @@ fn spawn_panel(
                         b.spawn((
                             AddonsAction::ScrollBar,
                             ScrollBand,
-                            Button,
+                            Button::default(),
                             abs(bar_left, bar_top, KNOB, bar_h),
                         ))
                         .with_children(|band| {
@@ -1189,7 +1190,7 @@ fn spawn_panel(
                         ] {
                             b.spawn((
                                 action,
-                                Button,
+                                Button::default(),
                                 BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.10)),
                                 Node {
                                     justify_content: JustifyContent::Center,
@@ -1273,7 +1274,7 @@ fn spawn_panel(
                 if panel.dropdown_open {
                     b.spawn((
                         AddonsAction::DropdownToggle,
-                        Button,
+                        Button::default(),
                         GlobalZIndex(1205),
                         Node {
                             position_type: PositionType::Absolute,
@@ -1333,7 +1334,7 @@ fn spawn_panel(
                             let current = view == panel.view;
                             let mut row = list.spawn((
                                 AddonsAction::DropdownPick(view),
-                                Button,
+                                Button::default(),
                                 Node {
                                     height: px(ROW_H),
                                     min_width: px(120.0),

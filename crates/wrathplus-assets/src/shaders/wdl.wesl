@@ -10,15 +10,14 @@
 // (depth = near / eye_z) that range becomes a clamp just below `near / farclip`, the farthest
 // depth the detailed world keeps (it discards past the wall), still in front of the sky's 0.0.
 
-#import bevy_pbr::{
-    mesh_functions,
-    forward_io::Vertex,
-    view_transformations::{position_world_to_clip, view_z_to_depth_ndc},
-    mesh_view_bindings::view,
-}
-
 /// How far the band reaches inside the far-clip wall: the reference's far-band near plane
 /// `farclip - 33.0` (`[0x8101b0]`, about one WDL outer cell).
+import bevy_pbr::render::mesh_functions;
+import bevy_pbr::render::forward_io::Vertex;
+import bevy_pbr::render::view_transformations::position_world_to_clip;
+import bevy_pbr::render::view_transformations::view_z_to_depth_ndc;
+import bevy_pbr::render::mesh_view_bindings::view;
+
 const WDL_OVERLAP: f32 = 33.0;
 
 /// Keeps the band strictly behind a world fragment exactly at the wall (`GreaterEqual` passes a
@@ -37,7 +36,7 @@ struct WowLight {
     _rows_6_19: array<vec4<f32>, 14>,
     point_count: vec4<f32>,    // 20 y = the linear-HDR lane, z = the painted sky (`PaintedSky`)
 };
-@group(#{MATERIAL_BIND_GROUP}) @binding(90) var<storage, read> w: WowLight;
+@group(constants::MATERIAL_BIND_GROUP) @binding(90) var<storage, read> w: WowLight;
 
 // The linear-HDR lane (`ModernLighting::linear_hdr`, row 20.y): the gamma result above decodes to
 // linear light at the exit, so the frame holds linear values for the camera's Bevy tonemapper.

@@ -190,7 +190,8 @@ pub(crate) fn tip_bundle() -> impl Bundle {
             linebreak: LineBreak::WordBoundary,
             justify: Justify::Left,
         },
-        TextFont::default(),
+        // Bevy 0.20 made the default Rem(1); pin 0.19's 20 px until the tip sets its own size.
+        TextFont { font_size: bevy::text::FontSize::Px(20.0), ..default() },
         TextColor(TIP_COLOR),
         TextShadow::default(),
         Node {

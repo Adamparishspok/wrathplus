@@ -525,7 +525,7 @@ pub(crate) fn stream_chunk_clutter(
 mod tests {
     use super::*;
 
-    /// The fade ramp `wow_model.wgsl` evaluates, mirrored as a pin on its constants.
+    /// The fade ramp `wow_model.wesl` evaluates, mirrored as a pin on its constants.
     fn ramp(z: f32, far: f32) -> f32 {
         let near = far * 0.75;
         let u = (z - near) / (far - near);

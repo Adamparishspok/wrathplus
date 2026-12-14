@@ -481,6 +481,8 @@ fn spawn_view_camera(mut commands: Commands, msaa: Res<crate::view::MsaaSetting>
     let far = crate::view::CAM_FAR;
     commands.spawn((
         Camera3d::default(),
+        // Bevy 0.20 made this opt-in; the liquid shader reads `view_transmission_texture`.
+        bevy::pbr::ScreenSpaceTransmission::default(),
         crate::view::WorldCamera,
         msaa.level(),
         Projection::from(PerspectiveProjection {

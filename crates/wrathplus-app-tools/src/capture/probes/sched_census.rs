@@ -88,10 +88,9 @@ fn dump_schedule(
             nonsend += 1;
             flags.push('N');
         }
-        if sys.is_exclusive() {
-            exclusive += 1;
-            flags.push('X');
-        }
+        // Bevy 0.20 moved exclusivity into the `SystemAccess` that `initialize` returns; a
+        // built schedule no longer exposes it, so `X` (and the exclusive count) stays empty.
+        let _ = &mut exclusive;
         if sys.has_deferred() {
             deferred += 1;
             flags.push('D');

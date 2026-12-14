@@ -30,11 +30,11 @@ fn four_candidates_seat_the_farthest_three() {
 #[test]
 fn every_point_light_lane_seats_from_the_farthest_gathered() {
     for (lane, src) in [
-        ("wow_model", include_str!("shaders/wow_model.wgsl")),
-        ("terrain", include_str!("shaders/terrain.wgsl")),
+        ("wow_model", include_str!("shaders/wow_model.wesl")),
+        ("terrain", include_str!("shaders/terrain.wesl")),
         (
             "static_gx",
-            include_str!("../../wrathplus-world/src/shaders/static_gx.wgsl"),
+            include_str!("../../wrathplus-world/src/shaders/static_gx.wesl"),
         ),
     ] {
         assert!(
@@ -58,7 +58,7 @@ fn every_point_light_lane_seats_from_the_farthest_gathered() {
         } else if lane == "terrain" {
             // The ground sums all four gathered lights: the reference's farthest-three seat drops
             // the nearest of four, which left a fire's own ground dark beside three other lamps
-            // (terrain.wgsl, docs/proof-1206/night-road-slope-light-1).
+            // (terrain.wesl, docs/proof-1206/night-road-slope-light-1).
             assert!(
                 src.contains("for (var s = 0u; s < n; s = s + 1u) {"),
                 "{lane}: the ground sums all four gathered lights"
@@ -93,7 +93,7 @@ fn the_m2_lane_sweeps_the_receiver_spheres_cells() {
     assert!(swept([5.0, 5.0], 30.0, [59.0, -39.0]));
     assert!(!swept([5.0, 5.0], 30.0, [61.0, 0.0]));
 
-    let forward = include_str!("shaders/wow_model.wgsl");
+    let forward = include_str!("shaders/wow_model.wesl");
     assert!(forward.contains("let lo = floor((anchor.xz - vec2<f32>(reach)) * 0.05 - 0.5);"));
     assert!(forward.contains("let hi = floor((anchor.xz + vec2<f32>(reach)) * 0.05 + 0.5);"));
     assert!(forward.contains("let cell = floor(pos_range.xz * 0.05);"));

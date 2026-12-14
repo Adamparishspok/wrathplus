@@ -1,6 +1,6 @@
 //! Liquid: the animated surfaces (`surface`), where the liquid is and whether a subject or the
 //! camera eye is in it (`query`, indexed by `spatial`), and the underwater drift cloud (`drift`).
-//! The MCLQ parse and flat mesh are `wrathplus_formats::liquid`; the shading is `liquid.wgsl`.
+//! The MCLQ parse and flat mesh are `wrathplus_formats::liquid`; the shading is `liquid.wesl`.
 //! Wrath MH2O layers draw through `wrath_surface` (lanes from LiquidType/LiquidMaterial) on the
 //! same WGSL arms, never through the MCLQ mesh; `wrath_inputs` is their CPU vertex contract.
 //!

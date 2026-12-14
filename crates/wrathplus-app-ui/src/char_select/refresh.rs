@@ -2,6 +2,7 @@
 //! locked row highlight, the realm banner, the selected name, button states and the glue booth.
 
 use bevy::prelude::*;
+use crate::legacy_button::Button;
 
 use crate::area::AreaTableRes;
 use crate::glue::widgets::{GlueDisabled, Hilight, LockHighlight};

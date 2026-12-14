@@ -250,7 +250,7 @@ fn sync_dispatch(
 pub(crate) fn wheel_lines(unit: MouseScrollUnit, dy: f32) -> f32 {
     match unit {
         MouseScrollUnit::Line => dy,
-        MouseScrollUnit::Pixel => dy / MouseScrollUnit::SCROLL_UNIT_CONVERSION_FACTOR,
+        MouseScrollUnit::Pixel => dy / 100.0 /* Bevy 0.19 MouseScrollUnit::SCROLL_UNIT_CONVERSION_FACTOR */,
     }
 }
 

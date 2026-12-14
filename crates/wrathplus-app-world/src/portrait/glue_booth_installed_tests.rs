@@ -7,7 +7,7 @@ use super::*;
 /// one directional with ambient `(183, 212, 237)/255 × 1.3` and no diffuse. 12340 sums the
 /// directionals' ambient into the light state (`0x834f60`, `+0x54`) and commits it unclamped next
 /// to a diffuse clamped to 1 (`0x873ca0`); the clamped primary colour is ≈ `(0.93, 1, 1)`, the
-/// rig lane's `clamp` in `wow_model.wgsl`. The washed-out frame was the glow: the login ModelFFX
+/// rig lane's `clamp` in `wow_model.wesl`. The washed-out frame was the glow: the login ModelFFX
 /// states `glow="0.08"`, not the 1.12 OnShow pin 0.30.
 #[test]
 fn installed_login_backdrop_matches_the_stock_glue() {

@@ -1,7 +1,7 @@
 //! Active C2 Plus shadow/depth-only support for `WowModelExt` (Bevy 0.18.1).
 //!
 //! Registered as a child of `materials` to read private `WowModelKey` fields. The material
-//! embeds `shaders/wow_shadow.wgsl`, selects it through the prepass vertex/fragment hooks, and
+//! embeds `shaders/wow_shadow.wesl`, selects it through the prepass vertex/fragment hooks, and
 //! dispatches `PREPASS_PIPELINE` here before forward blend/depth mutations, returning immediately.
 //! The caller owns Plus view gating; Classic forward specialization is unchanged.
 //!
@@ -36,7 +36,7 @@ fn defined(defs: &[ShaderDefVal], name: &str) -> bool {
 
 fn define(defs: &mut Vec<ShaderDefVal>, name: &str) {
     if !defined(defs, name) {
-        defs.push(name.into());
+        defs.push(name.to_string().into());
     }
 }
 
@@ -128,6 +128,7 @@ pub(crate) fn specialize(
             shader_defs: descriptor.vertex.shader_defs.clone(),
             entry_point: Some("fragment".into()),
             targets: Vec::new(),
+            constants: Vec::new(),
         });
     }
     let fragment = descriptor

@@ -9,42 +9,40 @@
 // Not built: a specular term (the M2 per-material shininess is only inferred) and the WMO
 // per-group authored colour.
 
-#import bevy_pbr::{
-    pbr_fragment::pbr_input_from_standard_material,
-    pbr_functions::alpha_discard,
-    pbr_bindings,
-    forward_io::VertexOutput,
-    mesh_view_bindings::view,
-    mesh_bindings::mesh,
-    mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
-    mesh_functions,
-    pbr_types::{STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE},
-}
-
 // The camera-normal lane runs in the normal prepass, whose view group holds only `view`,
 // `globals` and the previous view: `lights` (binding 1) and the shadow maps would alias them.
-#ifndef WOW_CAMERA_NORMAL
-#import bevy_pbr::{
-    mesh_view_bindings::lights,
-    shadows::fetch_directional_shadow,
-    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
-}
-
-#import bevy_pbr::shadows::{get_cascade_index, world_to_directional_light_local}
-#import bevy_pbr::mesh_view_bindings::{directional_shadow_textures, directional_shadow_textures_comparison_sampler}
 
 // Round 4: soft shadows whose penumbra grows with the gap between the caster and the receiver (PCSS), using only the stock
 // comparison sampler (Bevy's own PCSS needs extra samplers, past Metal's 16 per stage on these materials). Eight depth loads
 // find the average blocker, its distance along the light gives the penumbra (a crisp edge at a character's feet, a soft one
 // at its head), then twelve rotated compare taps filter that radius. No blocker nearby: lit, one path.
-const SOFT_D3D: array<vec2<f32>, 8> = array(
+import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
+import bevy_pbr::render::pbr_functions::alpha_discard;
+import bevy_pbr::render::pbr_bindings;
+import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_bindings::mesh;
+import bevy_pbr::render::mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT;
+import bevy_pbr::render::mesh_functions;
+import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
+import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE;
+@if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::mesh_view_bindings::lights;
+@if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::shadows::fetch_directional_shadow;
+@if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT;
+@if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::shadows::get_cascade_index;
+@if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::shadows::world_to_directional_light_local;
+@if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::mesh_view_bindings::directional_shadow_textures;
+@if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::mesh_view_bindings::directional_shadow_textures_comparison_sampler;
+@if(SCREEN_SPACE_AMBIENT_OCCLUSION) import bevy_pbr::render::mesh_view_bindings::screen_space_ambient_occlusion_texture;
+
+@if(!WOW_CAMERA_NORMAL) const SOFT_D3D: array<vec2<f32>, 8> = array(
     vec2(0.125, -0.375), vec2(-0.125, 0.375), vec2(0.625, 0.125), vec2(-0.375, -0.625),
     vec2(-0.625, 0.625), vec2(-0.875, -0.125), vec2(0.375, 0.875), vec2(0.875, -0.875),
 );
-const SOFT_LIGHT: f32 = 0.085;   // penumbra yards per yard of blocker distance
-const SOFT_SEARCH_YD: f32 = 0.34; // blocker search radius, yards
+@if(!WOW_CAMERA_NORMAL) const SOFT_LIGHT: f32 = 0.085;   // penumbra yards per yard of blocker distance
+@if(!WOW_CAMERA_NORMAL) const SOFT_SEARCH_YD: f32 = 0.34; // blocker search radius, yards
 
-fn soft_cascade(light_id: u32, ci: u32, frag_position: vec4<f32>, n: vec3<f32>) -> f32 {
+@if(!WOW_CAMERA_NORMAL) fn soft_cascade(light_id: u32, ci: u32, frag_position: vec4<f32>, n: vec3<f32>) -> f32 {
     let light = &lights.directional_lights[light_id];
     let cascade = &(*light).cascades[ci];
     let normal_offset = (*light).shadow_normal_bias * (*cascade).texel_size * n;
@@ -88,7 +86,7 @@ fn soft_cascade(light_id: u32, ci: u32, frag_position: vec4<f32>, n: vec3<f32>) 
     return sum / 12.0;
 }
 
-fn soft_directional_shadow(light_id: u32, frag_position: vec4<f32>, n: vec3<f32>, view_z: f32) -> f32 {
+@if(!WOW_CAMERA_NORMAL) fn soft_directional_shadow(light_id: u32, frag_position: vec4<f32>, n: vec3<f32>, view_z: f32) -> f32 {
     let light = &lights.directional_lights[light_id];
     let ci = get_cascade_index(light_id, view_z);
     if ci >= (*light).num_cascades {
@@ -105,11 +103,6 @@ fn soft_directional_shadow(light_id: u32, frag_position: vec4<f32>, n: vec3<f32>
     }
     return shadow;
 }
-#endif
-
-#ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
-#import bevy_pbr::mesh_view_bindings::screen_space_ambient_occlusion_texture
-#endif
 
 // bevy_pbr 0.18.1's `forward_io::FragmentOutput`. No depth output: a fragment depth write costs
 // the pipeline early-Z, so the sky lane pins its depth in the vertex stage.
@@ -167,9 +160,9 @@ fn second_stage_uv(uv: vec2<f32>) -> vec2<f32> {
     let c = 1.0 + affine.x;
     return vec2<f32>(0.5 + d.x*c-d.y*affine.y,0.5+d.x*affine.y+d.y*c);
 }
-@group(#{MATERIAL_BIND_GROUP}) @binding(101) var second_texture: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(102) var second_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> m: ModelParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var second_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var second_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> m: ModelParams;
 
 // The shared light buffer (`lighting::global_light`, rows as packed there), updated once per
 // frame; terrain.wgsl mirrors the prefix, so a tree and the ground under it fog alike.
@@ -220,7 +213,7 @@ struct WowLight {
     water_clip: array<vec2<f32>, 2048>,
     palettes: array<vec4<f32>>,
 };
-@group(#{MATERIAL_BIND_GROUP}) @binding(90) var<storage, read> wow_light: WowLight;
+@group(constants::MATERIAL_BIND_GROUP) @binding(90) var<storage, read> wow_light: WowLight;
 
 // LAB_LIGHT2 (row 21 table slot 511 `.w` = 1, set by `build_light_data`; 0 = the stock flat ambient): sky-vs-ground hemispheric
 // ambient. A surface facing up takes the cool sky light, one facing down the warm ground bounce (the sunlit ground's colour),
@@ -274,28 +267,16 @@ struct WowVsOut {
     @builtin(position) position: vec4<f32>,
     @location(0) world_position: vec4<f32>,
     @location(1) world_normal: vec3<f32>,
-#ifdef VERTEX_UVS_A
-    @location(2) uv: vec2<f32>,
-#endif
-#ifdef VERTEX_UVS_B
-    @location(3) uv_b: vec2<f32>,
-#endif
-#ifdef VERTEX_COLORS
-    @location(5) color: vec4<f32>,
-#endif
-#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
-    @location(6) @interpolate(flat) instance_index: u32,
-#endif
+    @if(VERTEX_UVS_A) @location(2) uv: vec2<f32>,
+    @if(VERTEX_UVS_B) @location(3) uv_b: vec2<f32>,
+    @if(VERTEX_COLORS) @location(5) color: vec4<f32>,
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX) @location(6) @interpolate(flat) instance_index: u32,
     // The point-light sum `Σ att·sat(N·L)·colour`, per vertex like the reference FFP.
     @location(8) point_lit: vec3<f32>,
     @location(11) unified_light: vec3<f32>,
-#ifdef WOW_MERGED_FADE
     // A merged blob's per-placement fade alpha, constant over the placement.
-    @location(9) merged_fade: f32,
-#endif
-#ifdef WOW_MERGED_SLOT
-    @location(10) @interpolate(flat) merged_slot: u32,
-#endif
+    @if(WOW_MERGED_FADE) @location(9) merged_fade: f32,
+    @if(WOW_MERGED_SLOT) @location(10) @interpolate(flat) merged_slot: u32,
 }
 
 // Zero-safe normalize. M2s author `(0,0,0)` normals (`Creature\QuirajProphet`) and the reference
@@ -374,10 +355,9 @@ fn mcnk_cell_anchor(P: vec3<f32>) -> vec3<f32> {
     return vec3<f32>((ix + 0.5) * cell - half, P.y, (iz + 0.5) * cell - half);
 }
 
-#ifdef WOW_MERGED_FADE
 // The doodad fade curve (`0x683f80`, in sync with `model_fade::doodad_fade_alpha`): alpha =
 // 1 − (d − start)/range, d = horizontal distance − radius, over a size-bucketed band.
-fn merged_fade_alpha(radius: f32, horiz_dist: f32) -> f32 {
+@if(WOW_MERGED_FADE) fn merged_fade_alpha(radius: f32, horiz_dist: f32) -> f32 {
     if (radius > 7.0) {
         return 1.0;
     }
@@ -393,50 +373,32 @@ fn merged_fade_alpha(radius: f32, horiz_dist: f32) -> f32 {
     let d = horiz_dist - radius;
     return clamp(1.0 - (d - start) / range, 0.0, 1.0);
 }
-#endif
 
 // Bevy 0.18's `forward_io::Vertex` at Bevy's locations, plus the palette joints at 10/11 (appended
 // by `WowModelExt::specialize` for a mesh with `ATTRIBUTE_WOW_JOINT_INDEX`) and the merged-blob
 // attributes at 12/13.
 struct WowVertex {
     @builtin(instance_index) instance_index: u32,
-#ifdef VERTEX_POSITIONS
-    @location(0) position: vec3<f32>,
-#endif
-#ifdef VERTEX_NORMALS
-    @location(1) normal: vec3<f32>,
-#endif
-#ifdef VERTEX_UVS_A
-    @location(2) uv: vec2<f32>,
-#endif
-#ifdef VERTEX_UVS_B
-    @location(3) uv_b: vec2<f32>,
-#endif
-#ifdef VERTEX_COLORS
-    @location(5) color: vec4<f32>,
-#endif
-#ifdef WOW_RIG_SKIN
-    @location(10) joint_indices: vec4<u32>,
-    @location(11) joint_weights: vec4<f32>,
-#endif
-#ifdef WOW_MERGED_FADE
+    @if(VERTEX_POSITIONS) @location(0) position: vec3<f32>,
+    @if(VERTEX_NORMALS) @location(1) normal: vec3<f32>,
+    @if(VERTEX_UVS_A) @location(2) uv: vec2<f32>,
+    @if(VERTEX_UVS_B) @location(3) uv_b: vec2<f32>,
+    @if(VERTEX_COLORS) @location(5) color: vec4<f32>,
+    @if(WOW_RIG_SKIN) @location(10) joint_indices: vec4<u32>,
+    @if(WOW_RIG_SKIN) @location(11) joint_weights: vec4<f32>,
     // The placement fade sphere: xyz = world centre, w = fade radius.
-    @location(12) fade_sphere: vec4<f32>,
-#endif
-#ifdef WOW_MERGED_SLOT
+    @if(WOW_MERGED_FADE) @location(12) fade_sphere: vec4<f32>,
     // The interior-prop SH-probe slot, in place of the per-entity MeshTag payload.
-    @location(13) merged_slot: u32,
-#endif
+    @if(WOW_MERGED_SLOT) @location(13) merged_slot: u32,
 }
 
-#ifdef WOW_RIG_SKIN
-fn wow_rig_slot(instance_index: u32) -> u32 {
+@if(WOW_RIG_SKIN) fn wow_rig_slot(instance_index: u32) -> u32 {
     return (mesh_functions::get_tag(instance_index) >> 19u) & 0x7ffu;
 }
 
 // Blends the four weighted bones' palette rows into `rig_from_local`, which replaces the mesh's
 // world matrix like Bevy's `skin_model`; its translation is relative to `rig_origin[slot]`.
-fn wow_skin_model(instance_index: u32, indices: vec4<u32>, weights: vec4<f32>) -> mat4x4<f32> {
+@if(WOW_RIG_SKIN) fn wow_skin_model(instance_index: u32, indices: vec4<u32>, weights: vec4<f32>) -> mat4x4<f32> {
     let base = wow_light.rig_table[wow_rig_slot(instance_index)];
     let b0 = 3u * (base + indices.x);
     let b1 = 3u * (base + indices.y);
@@ -464,7 +426,7 @@ fn wow_skin_model(instance_index: u32, indices: vec4<u32>, weights: vec4<f32>) -
 }
 
 // bevy_pbr::skinning's inverse-transpose via the adjugate, verbatim.
-fn inverse_transpose_3x3m(in: mat3x3<f32>) -> mat3x3<f32> {
+@if(WOW_RIG_SKIN) fn inverse_transpose_3x3m(in: mat3x3<f32>) -> mat3x3<f32> {
     let x = cross(in[1], in[2]);
     let y = cross(in[2], in[0]);
     let z = cross(in[0], in[1]);
@@ -472,7 +434,7 @@ fn inverse_transpose_3x3m(in: mat3x3<f32>) -> mat3x3<f32> {
     return mat3x3<f32>(x / det, y / det, z / det);
 }
 
-fn wow_skin_normals(frame_from_local: mat4x4<f32>, normal: vec3<f32>) -> vec3<f32> {
+@if(WOW_RIG_SKIN) fn wow_skin_normals(frame_from_local: mat4x4<f32>, normal: vec3<f32>) -> vec3<f32> {
     return wow_normalize(
         inverse_transpose_3x3m(mat3x3<f32>(
             frame_from_local[0].xyz,
@@ -481,7 +443,6 @@ fn wow_skin_normals(frame_from_local: mat4x4<f32>, normal: vec3<f32>) -> vec3<f3
         )) * normal
     );
 }
-#endif
 
 // Bevy 0.18's `mesh.wgsl` vertex stage plus our skinning and point lights. A `MaterialExtension`
 // replaces the whole stage, so this must track Bevy's on upgrades.
@@ -492,88 +453,63 @@ fn vertex(vertex: WowVertex) -> WowVsOut {
     let mesh_world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
     // Precision: `frame_from_local` holds the orientation and a small translation, `frame_origin`
     // the ~9 k yd world position, so no f32 product mixes the two (an f32 ULP at 9 k is ~1 mm).
-#ifdef WOW_RIG_SKIN
-    var frame_from_local = wow_skin_model(
+    @if(WOW_RIG_SKIN) var frame_from_local = wow_skin_model(
         vertex.instance_index,
         vertex.joint_indices,
         vertex.joint_weights
     );
-    let frame_origin = wow_light.rig_origin[wow_rig_slot(vertex.instance_index)].xyz;
-#else
-    var frame_from_local = mesh_world_from_local;
-    let frame_origin = mesh_world_from_local[3].xyz;
-    frame_from_local[3] = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-#endif
+    @if(WOW_RIG_SKIN) let frame_origin = wow_light.rig_origin[wow_rig_slot(vertex.instance_index)].xyz;
+    @if(!WOW_RIG_SKIN) var frame_from_local = mesh_world_from_local;
+    @if(!WOW_RIG_SKIN) let frame_origin = mesh_world_from_local[3].xyz;
+    @if(!WOW_RIG_SKIN) frame_from_local[3] = vec4<f32>(0.0, 0.0, 0.0, 1.0);
 
-#ifdef VERTEX_NORMALS
-#ifdef WOW_RIG_SKIN
-    out.world_normal = wow_skin_normals(frame_from_local, vertex.normal);
-#else
-    out.world_normal = mesh_functions::mesh_normal_local_to_world(
+    @if(VERTEX_NORMALS && WOW_RIG_SKIN) out.world_normal = wow_skin_normals(frame_from_local, vertex.normal);
+    @if(VERTEX_NORMALS && !WOW_RIG_SKIN) out.world_normal = mesh_functions::mesh_normal_local_to_world(
         vertex.normal,
         vertex.instance_index
     );
-#endif
-#endif
 
-#ifdef VERTEX_POSITIONS
     // Precision: camera-relative to clip space; `clip_from_world × p_world` cancels
     // catastrophically with camera and geometry near 9 k yd. `world_position` is absolute again:
     // lighting and fog need no such precision.
-    let p_cam = (frame_from_local * vec4<f32>(vertex.position, 1.0)).xyz
+    @if(VERTEX_POSITIONS) let p_cam = (frame_from_local * vec4<f32>(vertex.position, 1.0)).xyz
         + (frame_origin - view.world_position);
-    out.world_position = vec4<f32>(p_cam + view.world_position, 1.0);
-    let view_rot = mat3x3<f32>(
+    @if(VERTEX_POSITIONS) out.world_position = vec4<f32>(p_cam + view.world_position, 1.0);
+    @if(VERTEX_POSITIONS) let view_rot = mat3x3<f32>(
         view.view_from_world[0].xyz,
         view.view_from_world[1].xyz,
         view.view_from_world[2].xyz,
     );
-    out.position = view.clip_from_view * vec4<f32>(view_rot * p_cam, 1.0);
+    @if(VERTEX_POSITIONS) out.position = view.clip_from_view * vec4<f32>(view_rot * p_cam, 1.0);
     // WMO batch order (`sun_scale.y`, 0 off WMO): the reference layers coplanar batches by MOBA
     // draw order under depth-write + LEQUAL; Bevy reorders draws, so a later batch must win the
     // reverse-Z GreaterEqual test. Scaling clip z by (1 + n·2⁻²³) raises z/w by n ULPs. Uniform
     // data, not a `DepthBiasState`, which would make every batch index its own pipeline.
-    out.position.z *= 1.0 + m.sun_scale.y * 1.1920929e-7;
-#ifdef WOW_SKY_DEPTH
+    @if(VERTEX_POSITIONS) out.position.z *= 1.0 + m.sun_scale.y * 1.1920929e-7;
     // The WMO-skybox lane (`clutter_fade.z` bit 13): clip z = 0 is reverse-Z infinitely far, so
     // the world always draws over the sky shell (`wrathplus_world::sky_order`).
-    out.position.z = 0.0;
-#endif
-#ifdef WOW_MERGED_FADE
+    @if(VERTEX_POSITIONS && WOW_SKY_DEPTH) out.position.z = 0.0;
     // A fully faded placement leaves the clip volume, so its triangles never rasterize.
-    let fade_d = distance(view.world_position.xz, vertex.fade_sphere.xz);
-    out.merged_fade = merged_fade_alpha(vertex.fade_sphere.w, fade_d);
-    if (out.merged_fade <= 0.0) {
+    @if(VERTEX_POSITIONS && WOW_MERGED_FADE) let fade_d = distance(view.world_position.xz, vertex.fade_sphere.xz);
+    @if(VERTEX_POSITIONS && WOW_MERGED_FADE) out.merged_fade = merged_fade_alpha(vertex.fade_sphere.w, fade_d);
+    @if(VERTEX_POSITIONS && WOW_MERGED_FADE) if (out.merged_fade <= 0.0) {
         out.position = vec4<f32>(0.0, 0.0, 2.0, 1.0);
     }
-#ifdef WOW_MERGED_SLOT
-    out.merged_slot = vertex.merged_slot;
-#endif
-#endif
-#endif
+    @if(VERTEX_POSITIONS && WOW_MERGED_FADE && WOW_MERGED_SLOT) out.merged_slot = vertex.merged_slot;
 
-#ifdef VERTEX_UVS_A
-    out.uv = vertex.uv;
+    @if(VERTEX_UVS_A) out.uv = vertex.uv;
     // Env-mapped batches (`clutter_fade.z` bit 12; `texture_unit_lookup[texCoordSet] > 2` at
     // `0x70b8bd`) generate their texcoord per vertex as `Model2.bls` does: in view space
     // R = normalize(P − 2(P·N)N), uv = R.xy·0.5 + 0.5 (`0x70b8d0`). The reference view basis
     // (`0x5c3e70`) and Bevy's −Z-forward one differ only in z, so R.xy needs no fixup.
-#ifdef VERTEX_POSITIONS
-#ifdef VERTEX_NORMALS
-    if ((u32(m.clutter_fade.z) & 4096u) != 0u) {
+    @if(VERTEX_UVS_A && VERTEX_POSITIONS && VERTEX_NORMALS) if ((u32(m.clutter_fade.z) & 4096u) != 0u) {
         let p_view = view_rot * p_cam;
         let n_view = normalize(view_rot * out.world_normal);
         let refl = normalize(p_view - 2.0 * dot(p_view, n_view) * n_view);
         out.uv = refl.xy * 0.5 + vec2<f32>(0.5, 0.5);
     }
-#endif
-#endif
-#endif
-#ifdef VERTEX_UVS_B
-    out.uv_b = vertex.uv_b;
-#ifdef VERTEX_POSITIONS
-#ifdef VERTEX_NORMALS
-    if (m.stage2.x > 0.5 && m.stage2.z > 2.0) {
+    @if(VERTEX_UVS_B) out.uv_b = vertex.uv_b;
+    @if(VERTEX_UVS_B && VERTEX_POSITIONS && VERTEX_NORMALS) if (m.stage2.x > 0.5 && m.stage2.z > 2.0) {
         let p_view = view_rot * p_cam;
         let n_view = normalize(view_rot * out.world_normal);
         // Wrath Diffuse_T1_Env / Env_T2 / Env_Env: GL sphere map in the
@@ -582,17 +518,10 @@ fn vertex(vertex: WowVertex) -> WowVsOut {
         let refl = reflect(normalize(p_view), n_view);
         out.uv_b = vec2<f32>(0.5) + 0.5 * refl.xy / length(refl + vec3<f32>(0.0, 0.0, 1.0));
     }
-#endif
-#endif
-#endif
 
-#ifdef VERTEX_COLORS
-    out.color = vertex.color;
-#endif
+    @if(VERTEX_COLORS) out.color = vertex.color;
 
-#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
-    out.instance_index = vertex.instance_index;
-#endif
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX) out.instance_index = vertex.instance_index;
 
     // Point lights: none on WMO surfaces, none here on interior M2 props (their group's MOLR lights
     // are in the SH probe). The receiver is the model's world sphere (`0x834900` copies the
@@ -618,9 +547,7 @@ fn vertex(vertex: WowVertex) -> WowVsOut {
     out.unified_light = vec3<f32>(0.0);
     if (m.wmo_unified.w > 0.5) {
         var residual = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-#ifdef VERTEX_COLORS
-        residual = out.color;
-#endif
+        @if(VERTEX_COLORS) residual = out.color;
         out.unified_light = wmo_unified_light(wow_light.light_ambient.rgb, wow_light.light_diffuse.rgb,
             m.wmo_unified.rgb, residual, dot(normalize(out.world_normal), -normalize(wow_light.light_sun.xyz)),
             m.model_flags.z > 0.5, m.model_flags.w > 0.5, m.sidn.w > 0.5, out.point_lit, floor(m.sidn.rgb * 255.0 * 0.5) / 255.0);
@@ -669,19 +596,17 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
             discard;
         }
     }
-#ifdef WOW_WATER_CLIP
     // The straddle split: a translucent model crossing its water plane draws on each side of the
     // water pass (the far copy has `clutter_fade.z` bit 11) and each copy keeps its half, the
     // reference's `M2UseClipPlanes` plane at the waterline. In sync with `straddle::keeps`.
-    let water_clip = wow_light.water_clip[(mesh_functions::get_tag(in.instance_index) >> 19u) & 0x7ffu];
-    if (water_clip.y != 0.0) {
+    @if(WOW_WATER_CLIP) let water_clip = wow_light.water_clip[(mesh_functions::get_tag(in.instance_index) >> 19u) & 0x7ffu];
+    @if(WOW_WATER_CLIP) if (water_clip.y != 0.0) {
         let far_copy = (u32(m.clutter_fade.z) & 2048u) != 0u;
         let keep_side = select(water_clip.y, -water_clip.y, far_copy);
         if (keep_side * (in.world_position.y - water_clip.x) < 0.0) {
             discard;
         }
     }
-#endif
     // Rebuild Bevy's `VertexOutput` with the M2 texture transform (in sync with
     // `tex_anim::uv_transform`): uv' = R((uv + t − p) ⊙ s) + p, p = (½, ½), t = `sun_scale.zw`
     // plus its mat-anim delta, R and s from the affine row `[cos − 1, sin, sx − 1, sy − 1]`.
@@ -689,10 +614,9 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     vo.position = in.position;
     vo.world_position = in.world_position;
     vo.world_normal = in.world_normal;
-#ifdef VERTEX_UVS_A
     // An env-mapped coordinate takes no UV animation: the reference excludes an env stage from
     // `textureTransform`.
-    if ((u32(m.clutter_fade.z) & 4096u) != 0u) {
+    @if(VERTEX_UVS_A) if ((u32(m.clutter_fade.z) & 4096u) != 0u) {
         vo.uv = in.uv;
     } else {
         let uv_t = in.uv + m.sun_scale.zw + wow_light.matanim[u32(m.anim_slots.x)].xy;
@@ -701,31 +625,19 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         let c = 1.0 + affine.x;
         vo.uv = vec2<f32>(0.5 + d.x * c - d.y * affine.y, 0.5 + d.x * affine.y + d.y * c);
     }
-#endif
-#ifdef VERTEX_UVS_B
-    vo.uv_b = in.uv_b;
-#endif
-#ifdef VERTEX_COLORS
-    vo.color = select(in.color, vec4<f32>(1.0), m.wmo_unified.w > 0.5);
-#endif
-#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
-    vo.instance_index = in.instance_index;
-#endif
+    @if(VERTEX_UVS_B) vo.uv_b = in.uv_b;
+    @if(VERTEX_COLORS) vo.color = select(in.color, vec4<f32>(1.0), m.wmo_unified.w > 0.5);
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX) vo.instance_index = in.instance_index;
     var pbr_input = pbr_input_from_standard_material(vo, is_front);
     var base_color = pbr_input.material.base_color;
     var stage_add = vec3<f32>(0.0);
-#ifdef VERTEX_UVS_B
-    if (m.stage2.x > 0.5) {
+    @if(VERTEX_UVS_B) if (m.stage2.x > 0.5) {
         let t = textureSampleBias(second_texture, second_sampler, second_stage_uv(in.uv_b), view.mip_bias);
         let op = u32(m.stage2.y);
         // Opaque stage zero contributes no texture alpha. Vertex/material opacity still applies.
         if (m.stage2.w > 0.5) {
-#ifdef VERTEX_UVS_A
-            base_color.a = pbr_bindings::material.base_color.a;
-#ifdef VERTEX_COLORS
-            base_color.a *= in.color.a;
-#endif
-#endif
+            @if(VERTEX_UVS_A) base_color.a = pbr_bindings::material.base_color.a;
+            @if(VERTEX_UVS_A && VERTEX_COLORS) base_color.a *= in.color.a;
         }
         if (op == 3u || op == 7u) {
             // Combiners_*_Add and *_AddNA (Shaders\Pixel\arbfp1, patch-3.MPQ): `t0·primary + t1`,
@@ -738,34 +650,27 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         } else if (op == 8u) {
             // Combiners_Add_Mod: `t1·(primary + t0)`, alpha `t1.a·(primary.a + t0.a)`. The lit
             // term keeps the folded tint and vertex colour under t1; t0·t1 adds outside it.
-#ifdef VERTEX_UVS_A
-            let t0 = textureSampleBias(
+            @if(VERTEX_UVS_A) let t0 = textureSampleBias(
                 pbr_bindings::base_color_texture,
                 pbr_bindings::base_color_sampler,
                 vo.uv,
                 view.mip_bias,
             );
-            var p = pbr_bindings::material.base_color;
-#ifdef VERTEX_COLORS
-            p *= in.color;
-#endif
-            stage_add = t0.rgb * t.rgb;
-            base_color = vec4<f32>(p.rgb * t.rgb, t.a * (p.a + t0.a));
-#endif
+            @if(VERTEX_UVS_A) var p = pbr_bindings::material.base_color;
+            @if(VERTEX_UVS_A && VERTEX_COLORS) p *= in.color;
+            @if(VERTEX_UVS_A) stage_add = t0.rgb * t.rgb;
+            @if(VERTEX_UVS_A) base_color = vec4<f32>(p.rgb * t.rgb, t.a * (p.a + t0.a));
         } else {
             let scale = select(1.0, 2.0, op == 4u || op == 6u);
             base_color = vec4<f32>(base_color.rgb * t.rgb * scale, base_color.a);
             if (op != 0u && op != 6u) { base_color.a *= t.a * scale; }
         }
     }
-#endif
     // WMO MOCV alpha is lighting data (the TRANS lerp, the INT glow mask), and the reference's WMO
     // output alpha is tex.a alone. Bevy folds the vertex alpha into base_color, so re-sample the
     // texel alpha: dividing the fold back out loses everything where MOCV.a ≈ 0.
-#ifdef VERTEX_COLORS
-    if (m.model_flags.x > 0.5) {
-#ifdef VERTEX_UVS_A
-        base_color.a = textureSampleBias(
+    @if(VERTEX_COLORS) if (m.model_flags.x > 0.5) {
+        @if(VERTEX_UVS_A) base_color.a = textureSampleBias(
             pbr_bindings::base_color_texture,
             pbr_bindings::base_color_sampler,
             vo.uv,
@@ -773,29 +678,22 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
             // coverage from another mip erodes out of step with the art.
             view.mip_bias,
         ).a;
-#else
-        base_color.a = 1.0;
-#endif
+        @if(!VERTEX_UVS_A) base_color.a = 1.0;
     }
-#endif
     // The detail-doodad LOD bias (`0x6813f4`): on the atlases whose alpha pyramid is binary below
     // mip 0 it keeps every fragment below full alpha, so the fade erodes per pixel, not per leaf.
     // wgpu has no sampler LOD bias and the sampler is shared with unbiased batches, so it goes on
     // this sample. Clutter's tint is white and its vertex colour the MCSH grey, so `* vo.color`
     // reproduces Bevy's fold.
     if (m.clutter_fade.w > 0.5) {
-#ifdef VERTEX_UVS_A
-        var biased = textureSampleBias(
+        @if(VERTEX_UVS_A) var biased = textureSampleBias(
             pbr_bindings::base_color_texture,
             pbr_bindings::base_color_sampler,
             vo.uv,
             view.mip_bias + DETAIL_DOODAD_LOD_BIAS,
         );
-#ifdef VERTEX_COLORS
-        biased = biased * vo.color;
-#endif
-        base_color = biased;
-#endif
+        @if(VERTEX_UVS_A && VERTEX_COLORS) biased = biased * vo.color;
+        @if(VERTEX_UVS_A) base_color = biased;
     }
     // The clutter distance fade, the reference's stage-1 ramp: u = (z_eye − 52.5)/17.5 by a
     // camera-space texgen (`0x6b2b80`), so the boundary is a view plane, not a sphere; the ramp is
@@ -837,10 +735,8 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     let fade_tag = raw_tag & 0x3fffffffu;
     let alpha6 = f32(fade_tag & 0x3fu) / 63.0;
     var obj_fade = select(alpha6, 1.0, fade_tag == 0u);
-#ifdef WOW_MERGED_FADE
     // A merged blob's per-vertex fade composes where the tag fade does, so it feathers the same.
-    obj_fade = obj_fade * in.merged_fade;
-#endif
+    @if(WOW_MERGED_FADE) obj_fade = obj_fade * in.merged_fade;
     // The body tint (an aura colouring the whole model), by rig slot, 0 = identity: the material
     // ambient+diffuse colour (gx SetState(1), GL_COLOR_MATERIAL), so it multiplies the light sum
     // inside the clamp, never the emission.
@@ -864,11 +760,9 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     // depth. No early return: naga's MSL backend miscompiles the dead tail ("redefinition of
     // '_tmp'").
     // A Mod2x stage can reach alpha 2; saturated as 3.3.5a's 8-bit framebuffer saturates it.
-#ifdef VERTEX_COLORS
-    if (m.wmo_unified.w > 0.5) { base_color.a *= in.color.a; }
-#endif
+    @if(VERTEX_COLORS) if (m.wmo_unified.w > 0.5) { base_color.a *= in.color.a; }
     let faded_alpha = clamp(base_color.a * obj_fade, 0.0, 1.0);
-    let base = alpha_discard(pbr_input.material, base_color);
+    let base = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, base_color);
 
     // --- Lighting --------------------------------------------------------------------------------
     let is_clutter = m.clutter_fade.w > 0.5;
@@ -887,14 +781,12 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     // World buffer only. Booth buffers keep this spare lane zero; interior probes remain intact.
     if (wow_light.sh_c16.w > 0.5 && m.model_flags.z < 0.5 &&
         (mesh[in.instance_index].flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u) {
-#ifndef WOW_CAMERA_NORMAL
-        let view_z = (view.view_from_world * in.world_position).z;
-        for (var i = 0u; i < lights.n_directional_lights; i += 1u) {
+        @if(!WOW_CAMERA_NORMAL) let view_z = (view.view_from_world * in.world_position).z;
+        @if(!WOW_CAMERA_NORMAL) for (var i = 0u; i < lights.n_directional_lights; i += 1u) {
             if ((lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
                 sun_visibility *= soft_directional_shadow(i, in.world_position, n_lit, view_z);
             }
         }
-#endif
         // Round 4: rain light is soft and shadowless (the wet lever is row 20.z = 1 + wet).
         sun_visibility = mix(sun_visibility, 1.0, clamp(wow_light.point_count.z - 1.0, 0.0, 1.0) * 0.9);
         // A character's own hair, collar and hood throw hard-edged, shadow-map-sized blocks across its face and neck
@@ -905,18 +797,14 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         }
     }
     var ao = 1.0;
-#ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
     // Indoor lighting is authored/MOCV or a probe mixing ambient and direct lobes.
     // Do not darken it until those terms can be separated without ABI changes.
-    if (m.model_flags.z < 0.5 && m.model_flags.x < 0.5) {
+    @if(SCREEN_SPACE_AMBIENT_OCCLUSION) if (m.model_flags.z < 0.5 && m.model_flags.x < 0.5) {
         ao = textureLoad(screen_space_ambient_occlusion_texture, vec2<i32>(in.position.xy), 0).r;
     }
-#endif
     let amb_h = l2_hemi(wow_light.light_ambient.rgb, n_lit);
     var ambient_nl = amb_h;
-#ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
-    ambient_nl *= ao;
-#endif
+    @if(SCREEN_SPACE_AMBIENT_OCCLUSION) ambient_nl *= ao;
     var lit_nl = clamp(ambient_nl + wow_light.light_diffuse.rgb * ndotl, vec3<f32>(0.0), vec3<f32>(1.0));
     if (wow_light.sh_c16.w > 0.5 && m.model_flags.z < 0.5) {
         lit_nl = clamp(ambient_nl + wow_light.light_diffuse.rgb * ndotl * sun_visibility, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -962,9 +850,7 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         sun_lobe = ambient + (sun_lobe - ambient) * sun_visibility;
     }
     sun_lobe += amb_h - wow_light.light_ambient.rgb;
-#ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
-    sun_lobe -= vec3<f32>(wow_light.sh_c10_r.w, wow_light.sh_c10_g.w, wow_light.sh_c10_b.w) * (1.0 - ao);
-#endif
+    @if(SCREEN_SPACE_AMBIENT_OCCLUSION) sun_lobe -= vec3<f32>(wow_light.sh_c10_r.w, wow_light.sh_c10_g.w, wow_light.sh_c10_b.w) * (1.0 - ao);
     // Clamp the sum, never a term: the lobe's own ringing dips to −0.037·C near μ ≈ −0.53, and a
     // per-term clamp would erase it.
     let lit_doodad = clamp(sun_lobe, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -1004,9 +890,7 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     // as one lerp; EXT (0) is `lit_nl`. A WINDOW batch (MOMT 0x20) on the interior drawer lights
     // with ambient = diffuse = the Direct/Ambient midpoint, ambient +16/255 (`0x6d37e0`).
     var trans_a = 1.0;
-#ifdef VERTEX_COLORS
-    trans_a = in.color.a;
-#endif
+    @if(VERTEX_COLORS) trans_a = in.color.a;
     let window_mid = 0.5 * (wow_light.light_ambient.rgb + wow_light.light_diffuse.rgb);
     let lit_window = clamp(
         window_mid + vec3<f32>(16.0 / 255.0) + window_mid * ndotl,
@@ -1024,12 +908,9 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     // fixed-axis diffuse lobe plus its group's MOLR lights as an order-2 SH probe, folded at spawn
     // by `lighting::prop_probe_coeffs` and evaluated here per fragment (the reference: per vertex).
     // Its soft wrap (≈ 0.088·C side-on) is the reference's response, not a max(N·L, 0).
-#ifdef WOW_MERGED_SLOT
     // A merged blob bakes the slot per vertex; its tag carries only fog and alpha.
-    let probe = 7u * in.merged_slot;
-#else
-    let probe = 7u * ((fade_tag >> 6u) & 0x1fffu);
-#endif
+    @if(WOW_MERGED_SLOT) let probe = 7u * in.merged_slot;
+    @if(!WOW_MERGED_SLOT) let probe = 7u * ((fade_tag >> 6u) & 0x1fffu);
     let lit_m2_interior = clamp(
         vec3<f32>(
             dot(wow_light.prop_probes[probe + 0u], n1)
@@ -1086,8 +967,7 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     // WMO, the body tint on M2). The WMO branch divides Bevy's MOCV fold back out, guarded; a dim
     // channel's product is ~0 either way.
     var lit_rgb: vec3<f32>;
-#ifdef VERTEX_COLORS
-    if (is_wmo) {
+    @if(VERTEX_COLORS) if (is_wmo) {
         let vc = in.color.rgb;
         let primary = clamp(
             vc * (lit + point_diffuse) + sidn_e + highlight,
@@ -1115,28 +995,23 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         );
         lit_rgb = albedo * primary;
     }
-#else
     // A WMO batch without MOCV lands here too; its tint slot is the identity slot 0.
-    let primary = clamp(
+    @if(!VERTEX_COLORS) let primary = clamp(
         inst_tint * (lit + point_diffuse) + sidn_e + highlight,
         vec3<f32>(0.0),
         vec3<f32>(1.0),
     );
-    lit_rgb = albedo * primary;
-#endif
+    @if(!VERTEX_COLORS) lit_rgb = albedo * primary;
     // The unlit path: an M2's unlit program outputs `c28 + c29` (`0x70c663`-`0x70c693` fold the
     // tint·M2Color term into `c29` beside the highlight), so the texel modulates
     // `clamp(C·tint + highlight)`, C the M2Color. A WMO keeps the plain modulate.
     var unlit_rgb = albedo * inst_tint;
     if (!is_wmo) {
-#ifdef VERTEX_COLORS
         // The constant M2Color rides the vertex colour, which Bevy folded into `base`.
-        let unlit_c = in.color.rgb * anim_tint;
-        let unlit_tex = base.rgb / max(in.color.rgb, vec3<f32>(1.0 / 255.0));
-#else
-        let unlit_c = anim_tint;
-        let unlit_tex = base.rgb;
-#endif
+        @if(VERTEX_COLORS) let unlit_c = in.color.rgb * anim_tint;
+        @if(VERTEX_COLORS) let unlit_tex = base.rgb / max(in.color.rgb, vec3<f32>(1.0 / 255.0));
+        @if(!VERTEX_COLORS) let unlit_c = anim_tint;
+        @if(!VERTEX_COLORS) let unlit_tex = base.rgb;
         let unlit_sum = unlit_c * inst_tint + highlight;
         unlit_rgb = unlit_tex * clamp(unlit_sum, vec3<f32>(0.0), vec3<f32>(1.0));
     }
@@ -1291,10 +1166,7 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         rgb = mix(fog_rgb, rgb, factor);
     }
 
-
-#ifdef WOW_CAMERA_EXCLUDE
-    discard;
-#endif
+    @if(WOW_CAMERA_EXCLUDE) discard;
     var out: WowFragOut;
     // Output alpha is tex × fade. Opaque intent (`clutter_fade.z` bit 3) pins it to 1: a no-op
     // under correct pipeline state, and a guard for macOS/Metal with an extra camera, where an
@@ -1325,10 +1197,7 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
     }
     // Raw gamma out: blending happens in gamma like the reference's byte framebuffer; the frame
     // decodes once, in the FFXGlow combine.
-#ifdef WOW_CAMERA_NORMAL
-    out.color = vec4<f32>(wow_normalize(in.world_normal) * 0.5 + vec3<f32>(0.5), 1.0);
-#else
-    out.color = vec4<f32>(out_rgb, select(faded_alpha, 1.0, opaque_intent));
-#endif
+    @if(WOW_CAMERA_NORMAL) out.color = vec4<f32>(wow_normalize(in.world_normal) * 0.5 + vec3<f32>(0.5), 1.0);
+    @if(!WOW_CAMERA_NORMAL) out.color = vec4<f32>(out_rgb, select(faded_alpha, 1.0, opaque_intent));
     return out;
 }

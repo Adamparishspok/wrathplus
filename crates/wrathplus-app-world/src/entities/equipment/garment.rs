@@ -272,7 +272,7 @@ pub(in crate::entities) fn wear_garments(
                         material: part.material.clone(),
                     },
                     wrathplus_world::interact::PickMesh(part.geometry.clone()),
-                    MeshTag(wrathplus_world::mesh_tag::spawn_tag(skin.slot, tag_alpha)),
+                    MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(skin.slot, tag_alpha)),
                     wrathplus_world::rig_palette::RigPart(entity),
                     // Culled with the body: the root's election owns the view cull.
                     NoFrustumCulling,

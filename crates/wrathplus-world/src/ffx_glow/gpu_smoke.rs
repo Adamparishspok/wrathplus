@@ -77,7 +77,7 @@ fn ffx_plus_gpu_smoke() {
     let cache = app.world().resource::<PipelineCache>();
     let fullscreen = assets
         .iter()
-        .find(|(_, shader)| shader.path.ends_with("fullscreen.wgsl"))
+        .find(|(_, shader)| shader.path.ends_with("fullscreen.wesl"))
         .expect("embedded production fullscreen shader")
         .1
         .clone();
@@ -85,14 +85,14 @@ fn ffx_plus_gpu_smoke() {
     for (handle, source) in [
         (
             &pipes.combine.plus_shader,
-            include_str!("../shaders/ffx_plus.wgsl"),
+            include_str!("../shaders/ffx_plus.wesl"),
         ),
         (
             &pipes.combine.shader,
-            include_str!("../shaders/ffx_glow.wgsl"),
+            include_str!("../shaders/ffx_glow.wesl"),
         ),
     ] {
-        shaders.set_shader(handle.id(), Shader::from_wgsl(source, "ffx_smoke"));
+        shaders.set_shader(handle.id(), Shader::from_wesl(source, "ffx_smoke"));
     }
     let texture = |label, usage| {
         device.create_texture(&TextureDescriptor {
@@ -105,7 +105,7 @@ fn ffx_plus_gpu_smoke() {
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
-            format: ViewTarget::TEXTURE_FORMAT_HDR,
+            format: bevy::render::render_resource::TextureFormat::Rgba16Float,
             usage,
             view_formats: &[],
         })
@@ -136,7 +136,7 @@ fn ffx_plus_gpu_smoke() {
             for gamma_out in [false, true] {
                 descriptors.push((
                     pipes.combine.specialize(FfxCombineKey {
-                        format: ViewTarget::TEXTURE_FORMAT_HDR,
+                        format: bevy::render::render_resource::TextureFormat::Rgba16Float,
                         gamma_out,
                         inside_2d: None,
                         wave,

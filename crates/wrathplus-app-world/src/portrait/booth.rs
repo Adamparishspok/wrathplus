@@ -434,7 +434,7 @@ pub(super) fn spawn_booth_model(
                 let mat_anim =
                     wrathplus_world::doodad_anim::MatAnim::driving_tag(anim.clone(), 0.0, None);
                 child.insert((
-                    bevy::mesh::MeshTag(wrathplus_world::mesh_tag::spawn_tag(
+                    bevy::mesh::MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(
                         0,
                         mat_anim.current * instance.alpha,
                     )),
@@ -442,7 +442,7 @@ pub(super) fn spawn_booth_model(
                     BoothMatAlpha,
                 ));
             } else if instance.feathering() {
-                child.insert(bevy::mesh::MeshTag(wrathplus_world::mesh_tag::spawn_tag(
+                child.insert(bevy::mesh::MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(
                     0,
                     instance.alpha,
                 )));
@@ -531,7 +531,7 @@ pub(super) fn spawn_booth_model(
             let mat_anim =
                 wrathplus_world::doodad_anim::MatAnim::driving_tag(anim.clone(), 0.0, None);
             child.insert((
-                bevy::mesh::MeshTag(wrathplus_world::mesh_tag::spawn_tag(
+                bevy::mesh::MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(
                     tag_slot,
                     mat_anim.current * instance.alpha,
                 )),
@@ -539,7 +539,7 @@ pub(super) fn spawn_booth_model(
                 BoothMatAlpha,
             ));
         } else if use_rig || instance.feathering() {
-            child.insert(bevy::mesh::MeshTag(wrathplus_world::mesh_tag::spawn_tag(
+            child.insert(bevy::mesh::MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(
                 tag_slot,
                 instance.alpha,
             )));
@@ -576,7 +576,7 @@ pub(super) fn spawn_booth_model(
         // An attached model composes onto its parent's colour and alpha (`0x714000`). Untagged
         // means opaque and slot 0, so the tag goes up only for a translucent instance or a slot.
         if instance.feathering() || rig_slot != 0 {
-            child.insert(bevy::mesh::MeshTag(wrathplus_world::mesh_tag::spawn_tag(
+            child.insert(bevy::mesh::MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(
                 rig_slot,
                 instance.alpha,
             )));
@@ -600,7 +600,7 @@ pub(super) fn spawn_booth_model(
             BoothBillboard { kind: bb.kind },
         ));
         if instance.feathering() || rig_slot != 0 {
-            card.insert(bevy::mesh::MeshTag(wrathplus_world::mesh_tag::spawn_tag(
+            card.insert(bevy::mesh::MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(
                 rig_slot,
                 instance.alpha,
             )));
@@ -906,9 +906,9 @@ pub(super) fn push_booth_mat_alpha(
         if *vis != want {
             *vis = want;
         }
-        let bits = wrathplus_world::mesh_tag::with_alpha(tag.0, anim.current);
-        if tag.0 != bits {
-            tag.0 = bits;
+        let bits = wrathplus_world::mesh_tag::with_alpha(tag.value, anim.current);
+        if tag.value != bits {
+            tag.value = bits;
         }
     }
 }
@@ -945,7 +945,7 @@ mod tests {
         let part = app
             .world_mut()
             .spawn((
-                bevy::mesh::MeshTag(wrathplus_world::mesh_tag::spawn_tag(rig_slot, 1.0)),
+                bevy::mesh::MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(rig_slot, 1.0)),
                 anim,
                 BoothMatAlpha,
                 // A real booth part's `Mesh3d` requires `Visibility`, which the writer takes.
@@ -979,7 +979,7 @@ mod tests {
         let spawn = |app: &mut App, v: f32| {
             app.world_mut()
                 .spawn((
-                    bevy::mesh::MeshTag(wrathplus_world::mesh_tag::spawn_tag(0, 1.0)),
+                    bevy::mesh::MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(0, 1.0)),
                     MatAnim::driving_tag(constant_alpha(v), 0.0, None),
                     BoothMatAlpha,
                     Visibility::Inherited,
@@ -1315,7 +1315,7 @@ mod tests {
         let part = app
             .world_mut()
             .spawn((
-                bevy::mesh::MeshTag(wrathplus_world::mesh_tag::spawn_tag(0, 1.0)),
+                bevy::mesh::MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(0, 1.0)),
                 MatAnim::driving_tag(constant_alpha(0.1), 0.0, None),
             ))
             .id();

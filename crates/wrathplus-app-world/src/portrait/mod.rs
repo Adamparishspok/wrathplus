@@ -164,7 +164,7 @@ const _: () = assert!(
     PAPERDOLL_LAYER > PORTRAIT_LAYER_BASE + SLOTS.len() - 1,
     "booth layers must not overlap the per-slot portrait layers"
 );
-/// The round portraits' bake size, square (the reference bakes 64²); `ui_quad.wgsl`'s `circular`
+/// The round portraits' bake size, square (the reference bakes 64²); `ui_quad.wesl`'s `circular`
 /// cuts the circle at draw time.
 const PORTRAIT_SIZE: u32 = 256;
 /// The body panes' bake size: covers the ~233×224-point pane at 2× hidpi.
@@ -873,6 +873,8 @@ pub fn new_target_image_sized(width: u32, height: u32) -> Image {
 pub fn booth_view_shape() -> impl Bundle {
     (
         Camera3d::default(),
+        // Bevy 0.20 made this opt-in; the liquid shader reads `view_transmission_texture`.
+        bevy::pbr::ScreenSpaceTransmission::default(),
         bevy::camera::Hdr,
         Tonemapping::None,
         Msaa::Off,

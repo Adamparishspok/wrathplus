@@ -1,7 +1,7 @@
 //! Ground cover that reacts to the world (`WOW_COVER_FX=0` restores the old static, single-density cover exactly).
 //!
 //! * Merged cover meshes (`scatter::merge_cover`) get their tufts' root and height in UV_1 and the [`CoverMaterial`]:
-//!   the standard material plus `cover_fx.wgsl`'s vertex stage, which sways tips with the wind and bends tufts away from
+//!   the standard material plus `cover_fx.wesl`'s vertex stage, which sways tips with the wind and bends tufts away from
 //!   units within [`PUSH_RADIUS`] yd, scaled by height so roots stay planted. A unit that moved on leaves "ghost" slots
 //!   behind it that spring back with a short damped wobble.
 //! * The push state is one 16-slot uniform shared by every cover material ([`update_push`]).
@@ -89,10 +89,10 @@ pub(crate) struct CoverExt {
 
 impl MaterialExtension for CoverExt {
     fn vertex_shader() -> ShaderRef {
-        "embedded://wrathplus_app_world/cover_fx.wgsl".into()
+        "embedded://wrathplus_app_world/cover_fx.wesl".into()
     }
     fn fragment_shader() -> ShaderRef {
-        "embedded://wrathplus_app_world/cover_fx.wgsl".into() // the stock fragment plus the tuft-base contact shade
+        "embedded://wrathplus_app_world/cover_fx.wesl".into() // the stock fragment plus the tuft-base contact shade
     }
     fn enable_prepass() -> bool {
         false

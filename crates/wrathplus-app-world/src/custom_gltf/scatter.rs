@@ -398,7 +398,7 @@ fn merge_mesh(src: &Mesh, inst: &[Transform], local: Transform, fx: bool) -> Opt
         return None;
     }
     if fx {
-        // UV_1: each tuft's root (x, z) packed, and the vertex's height above the root (cover_fx.wgsl)
+        // UV_1: each tuft's root (x, z) packed, and the vertex's height above the root (cover_fx.wesl)
         if let Some(V::Float32x3(pos)) = src.attribute(Mesh::ATTRIBUTE_POSITION) {
             let mut o = Vec::with_capacity(pos.len() * inst.len());
             for t in inst {

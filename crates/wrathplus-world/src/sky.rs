@@ -29,7 +29,7 @@ use wrathplus_assets::AssetSet;
 /// The unlit gradient sky; the `StandardMaterial` shell only supplies `unlit` and no culling.
 pub type SkyMaterial = ExtendedMaterial<StandardMaterial, SkyExt>;
 
-/// The five sky stops, zenith to horizon, and the fog colour on one binding (100); `sky.wgsl`'s
+/// The five sky stops, zenith to horizon, and the fog colour on one binding (100); `sky.wesl`'s
 /// struct must match this field order.
 #[derive(Asset, AsBindGroup, Clone, TypePath)]
 pub struct SkyExt {
@@ -91,7 +91,7 @@ pub struct PaintedSky {
     pub aurora: f32,
     /// A fixed moon phase in [0, 1) (0 new, 0.5 full); `None` follows the game day count.
     pub moon_phase: Option<f32>,
-    /// Clouds marched through a slab with sun attenuation (cloud.wgsl's volumetric lane), not the flat deck.
+    /// Clouds marched through a slab with sun attenuation (cloud.wesl's volumetric lane), not the flat deck.
     pub volume: bool,
     /// With `volume`: march the slab at half resolution in its own pass ([`crate::cloud_march`]),
     /// a new step offset each frame blended over about eight frames, and let the dome sample the
@@ -135,7 +135,7 @@ impl MaterialExtension for SkyExt {
     }
 
     fn fragment_shader() -> ShaderRef {
-        "embedded://wrathplus_world/shaders/sky.wgsl".into()
+        "embedded://wrathplus_world/shaders/sky.wesl".into()
     }
 
     /// No depth write, as every sky element inherits from `CSky::Render` (`0x6d4940`); the depth
@@ -273,7 +273,7 @@ fn setup_sky(
 }
 
 /// Pin the dome to the camera, world-aligned, just inside the far plane; the radius only keeps it
-/// unclipped, since occlusion is `sky_vertex.wgsl`'s far-depth pin.
+/// unclipped, since occlusion is `sky_vertex.wesl`'s far-depth pin.
 #[allow(clippy::type_complexity)]
 fn follow_camera(
     cam: Query<(&GlobalTransform, &Projection), With<WorldCamera>>,

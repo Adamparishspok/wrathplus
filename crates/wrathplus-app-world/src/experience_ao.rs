@@ -163,7 +163,7 @@ mod tests {
 fn ao_settings() -> ScreenSpaceAmbientOcclusion {
     use bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel as Q;
     match std::env::var("WOW_AO_THICK").ok().and_then(|v| v.parse::<f32>().ok()) {
-        Some(t) => ScreenSpaceAmbientOcclusion { quality_level: Q::Ultra, constant_object_thickness: t.clamp(0.05, 4.0) },
+        Some(t) => ScreenSpaceAmbientOcclusion { quality_level: Q::Ultra, constant_object_thickness: t.clamp(0.05, 4.0), ..default() },
         None => ScreenSpaceAmbientOcclusion::default(),
     }
 }

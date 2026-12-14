@@ -595,7 +595,7 @@ fn spawn_blob(
         MeshMaterial3d(mat.clone()),
         Transform::from_translation(center),
         ModelPart { kind, blend },
-        MeshTag(tag),
+        MeshTag::new(tag),
         Aabb::from_min_max(mn, mx),
         NoAutoAabb,
         // The draw's own identity; the members answer the pick.

@@ -56,7 +56,7 @@ fn plus_bloom_soft_knee_is_continuous_monotonic_and_bounded() {
         assert!(output - previous < 0.001);
         previous = output;
     }
-    let src = include_str!("../shaders/ffx_plus.wgsl");
+    let src = include_str!("../shaders/ffx_plus.wesl");
     assert!(src.contains("let knee = clamp(brightness - 0.68 + 0.22, 0.0, 0.44);"));
     assert!(src.contains("colour += blur * contribution"));
 }

@@ -1,7 +1,7 @@
 //! Rock props drawn with the terrain's own rock and moss tiles, so they blend with the ground they sit on.
 //!
 //! A layout prop with `terrain_rock: true` ([`TerrainRock`] on its root) has every mesh's material swapped, once its scene is
-//! ready, for the one shared [`TerrainRockMaterial`]: the standard PBR material plus `terrain_rock.wgsl`'s fragment stage, which
+//! ready, for the one shared [`TerrainRockMaterial`]: the standard PBR material plus `terrain_rock.wesl`'s fragment stage, which
 //! samples the cliff rock tile triplanar in world space (the grain never stretches on a steep face and runs on across touching
 //! rocks) and lays the moss tile over the up-facing parts. Sun, ambient, shadows and fog are the stock ones.
 //!
@@ -57,7 +57,7 @@ pub(super) fn params_of(t: &TerrainRockTuning) -> Vec4 {
 
 impl MaterialExtension for TerrainRockExt {
     fn fragment_shader() -> ShaderRef {
-        "embedded://wrathplus_app_world/terrain_rock.wgsl".into()
+        "embedded://wrathplus_app_world/terrain_rock.wesl".into()
     }
 }
 

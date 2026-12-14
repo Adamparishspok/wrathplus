@@ -80,7 +80,7 @@ impl Plugin for CharCreatePlugin {
                     .chain()
                     .in_set(crate::glue::GlueScreens::Create)
                     .before(crate::glue::GlueVisuals)
-                    .run_if(in_state(ClientState::CharCreate).and(native_create))
+                    .run_if(in_state(ClientState::CharCreate).and_then(native_create))
                     .after(wrathplus_world::schedule::WorldStage::Net),
             );
     }

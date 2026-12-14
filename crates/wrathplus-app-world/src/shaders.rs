@@ -11,20 +11,20 @@ macro_rules! served {
         concat!("embedded://", env!("CARGO_CRATE_NAME"), "/shaders/", $file)
     };
 }
-pub(crate) const UI_QUAD: &str = served!("ui_quad.wgsl");
-pub const UI_ADD: &str = served!("ui_add.wgsl");
-pub const UI_GAMMA: &str = served!("ui_gamma.wgsl");
-pub const UI_NODE_GAMMA: &str = served!("ui_node_gamma.wgsl");
-pub const UI_SLICE_GAMMA: &str = served!("ui_slice_gamma.wgsl");
+pub(crate) const UI_QUAD: &str = served!("ui_quad.wesl");
+pub const UI_ADD: &str = served!("ui_add.wesl");
+pub const UI_GAMMA: &str = served!("ui_gamma.wesl");
+pub const UI_NODE_GAMMA: &str = served!("ui_node_gamma.wesl");
+pub const UI_SLICE_GAMMA: &str = served!("ui_slice_gamma.wesl");
 
 /// Register the five shaders at their served paths; added after `DefaultPlugins` creates the
 /// registry it fills.
 pub fn plugin(app: &mut App) {
-    bevy::asset::embedded_asset!(app, "shaders/ui_quad.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/ui_add.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/ui_gamma.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/ui_node_gamma.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/ui_slice_gamma.wgsl");
+    bevy::asset::embedded_asset!(app, "shaders/ui_quad.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/ui_add.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/ui_gamma.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/ui_node_gamma.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/ui_slice_gamma.wesl");
 }
 
 #[cfg(test)]
@@ -45,7 +45,7 @@ mod tests {
         let mut found = 0;
         for entry in std::fs::read_dir(dir).unwrap() {
             let name = entry.unwrap().file_name().to_string_lossy().into_owned();
-            if !name.ends_with(".wgsl") {
+            if !name.ends_with(".wesl") {
                 continue;
             }
             found += 1;

@@ -457,7 +457,7 @@ fn spawn_slot(
             // Lit as its wearer, whose light collector an equipped item aliases
             // (`[item+0x3b8] = [wearer+0x3b8]`, `0x718960`). Every part gets a tag, interior
             // variant or not, so the tint and the ground shade reach it.
-            child.insert(MeshTag(wrathplus_world::mesh_tag::spawn_tag(
+            child.insert(MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(
                 rig_slot, tag_alpha,
             )));
             // The build-time bound, as the render mesh is `RENDER_WORLD`-only; none when skinned.
@@ -525,7 +525,7 @@ fn spawn_slot(
             card.insert(aabb);
         }
         // Tagged and lit as its mesh siblings, anchored at the wearer.
-        card.insert(MeshTag(wrathplus_world::mesh_tag::spawn_tag(
+        card.insert(MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(
             rig_slot, tag_alpha,
         )));
         if let Some(lit) = part_interior_lit(

@@ -6,6 +6,7 @@
 //! what logging in needs.
 
 use bevy::prelude::*;
+use crate::legacy_button::Button;
 use bevy::window::PrimaryWindow;
 
 use crate::glue::art::{GlueArt, BACKDROP, GOLD};
@@ -306,7 +307,7 @@ fn spawn_screen(
                                 slot,
                                 art,
                                 &edit_font,
-                                (action, Button),
+                                (action, Button::default()),
                                 AccountText,
                                 (160.0, 37.0),
                                 (BOX_BORDER, BOX_FILL),
@@ -318,7 +319,7 @@ fn spawn_screen(
                                 slot,
                                 art,
                                 &edit_font,
-                                (action, Button),
+                                (action, Button::default()),
                                 PasswordText,
                                 (160.0, 37.0),
                                 (BOX_BORDER, BOX_FILL),
@@ -413,7 +414,7 @@ fn spawn_screen(
                 top: px(631.0),
                 ..default()
             },
-            (LoginAction::Realmlist, Button),
+            (LoginAction::Realmlist, Button::default()),
             RealmlistReadout,
             GlueText {
                 text: realmlist.address(),
@@ -439,7 +440,7 @@ fn spawn_screen(
             .with_children(|row| {
                 let mut b = row.spawn((
                     LoginAction::ToggleSave,
-                    Button,
+                    Button::default(),
                     Node {
                         width: px(20.0),
                         height: px(20.0),

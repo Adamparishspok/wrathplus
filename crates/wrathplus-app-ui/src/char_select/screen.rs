@@ -2,6 +2,7 @@
 //! 1024×768 virtual screen, so every authored offset and size is scaled by `height / 768`.
 
 use bevy::prelude::*;
+use crate::legacy_button::Button;
 use bevy::ui_render::ui_material::MaterialNode;
 use bevy::window::PrimaryWindow;
 
@@ -165,7 +166,7 @@ fn spawn_screen(
             // window, not the canvas: a pillarbox's bars are the booth camera's own clear.
             let mut pane = ui.spawn((
                 SelectAction::Scene,
-                Button,
+                Button::default(),
                 Node {
                     position_type: PositionType::Absolute,
                     left: Val::Px(0.0),
@@ -427,7 +428,7 @@ fn paid_button(frame: &mut ChildSpawnerCommands, art: &GlueArt, row: usize, s: f
     frame
         .spawn((
             SelectAction::PaidService(row),
-            Button,
+            Button::default(),
             Visibility::Hidden,
             Node {
                 position_type: PositionType::Absolute,
@@ -470,7 +471,7 @@ fn row_button(
     frame
         .spawn((
             SelectAction::Row(row),
-            Button,
+            Button::default(),
             LockHighlight::default(),
             Visibility::Hidden,
             Node {
@@ -570,7 +571,7 @@ fn rotate_cluster(ui: &mut ChildSpawnerCommands, art: &GlueArt, font: &Handle<Fo
             ] {
                 let mut b = rot.spawn((
                     action,
-                    Button,
+                    Button::default(),
                     Node {
                         width: px(50.0),
                         height: px(50.0),

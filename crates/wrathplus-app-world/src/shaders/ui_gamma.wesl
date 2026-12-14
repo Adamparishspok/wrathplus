@@ -2,7 +2,7 @@
 // reference's RAMDAC would read, and `srgb_to_linear` re-encodes it to the exact swapchain byte.
 // Alpha is coverage and passes through.
 
-#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
+import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
 @group(0) @binding(0) var screen_texture: texture_2d<f32>;
 @group(0) @binding(1) var screen_sampler: sampler;

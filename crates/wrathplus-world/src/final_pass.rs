@@ -21,7 +21,7 @@ use bevy::render::view::ViewTarget;
 /// final pass writes the window directly. This adds the attachment back for `Skip` targets, as
 /// Bevy 0.18 did, between `prepare_view_attachments` and `prepare_view_targets`.
 pub fn attach_skip_outputs(
-    windows: bevy::prelude::Res<bevy::render::view::ExtractedWindows>,
+    windows: bevy::prelude::Query<(bevy::render::sync_world::MainEntity, &bevy::render::view::ExtractedWindow)>,
     images: bevy::prelude::Res<bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>>,
     manual: bevy::prelude::Res<bevy::render::texture::ManualTextureViews>,
     cameras: bevy::prelude::Query<&ExtractedCamera>,

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use anyhow::Context;
+use anyhow::Context as ContextExt; // shadows bevy prelude ContextExt (same method names)
 use wrathplus_formats::{
     equip_blits, load_item_display_catalog, read_texture_mip_chain, Chain, CharCreateCatalog,
     CharSections,

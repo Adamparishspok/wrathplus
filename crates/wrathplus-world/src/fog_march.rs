@@ -15,7 +15,7 @@
 //! Off unless the world camera carries [`FogMarch`]; the app decides where (`mmo-bevy-lab` turns
 //! it on for its own map). The pass reads the main pass's depth texture, so the camera's depth
 //! texture gains `TEXTURE_BINDING` while the component is present. With no shadow-casting sun in
-//! the view the fog is marched unshadowed. Shader: `shaders/fog_march.wgsl`.
+//! the view the fog is marched unshadowed. Shader: `shaders/fog_march.wesl`.
 
 use bevy::core_pipeline::{Core3d, Core3dSystems};
 use bevy::core_pipeline::FullscreenShader;
@@ -36,13 +36,14 @@ use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::texture::{CachedTexture, TextureCache};
 use bevy::render::view::{
-    ExtractedView, Msaa, ViewDepthTexture, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms,
+    ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms,
 };
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::ShaderDefVal;
 
 /// The fog volume on a camera. Colours are raw gamma values, as the Classic world shaders output.
 #[derive(Component, Clone, Copy, Debug, PartialEq, ExtractComponent)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct FogMarch {
     /// The fog body's colour where no sun reaches it.
     pub color: [f32; 3],
@@ -407,6 +408,7 @@ impl SpecializedRenderPipeline for FogMarchPipelines {
                     blend,
                     write_mask: ColorWrites::ALL,
                 })],
+            constants: Vec::new(),
             }),
             ..default()
         }
@@ -462,7 +464,7 @@ fn init_pipelines(
     });
     commands.insert_resource(FogMarchPipelines {
         history_sampler,
-        shader: asset_server.load("embedded://wrathplus_world/shaders/fog_march.wgsl"),
+        shader: asset_server.load("embedded://wrathplus_world/shaders/fog_march.wesl"),
         fullscreen: fullscreen.clone(),
         noise_view: noise.create_view(&TextureViewDescriptor::default()),
         noise_sampler,
@@ -578,7 +580,7 @@ struct FogMarchNode;
 impl ViewPass for FogMarchNode {
     type ViewQuery = (
         &'static ViewTarget,
-        &'static ViewDepthTexture,
+        &'static ViewDepthStencilTexture,
         &'static ViewUniformOffset,
         &'static ViewLightsUniformOffset,
         &'static ViewShadowBindings,
@@ -607,11 +609,11 @@ impl ViewPass for FogMarchNode {
             return Ok(());
         };
         // The depth texture gains TEXTURE_BINDING a frame after the component arrives.
-        if !depth.texture.usage().contains(TextureUsages::TEXTURE_BINDING) {
+        if !depth.texture().usage().contains(TextureUsages::TEXTURE_BINDING) {
             return Ok(());
         }
         let samplers = world.resource::<ShadowSamplers>();
-        let depth_view = depth.texture.create_view(&TextureViewDescriptor {
+        let depth_view = depth.texture().create_view(&TextureViewDescriptor {
             aspect: TextureAspect::DepthOnly,
             ..default()
         });

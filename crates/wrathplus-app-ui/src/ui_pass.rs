@@ -41,7 +41,7 @@ pub struct UiQuadBatch;
 #[derive(Resource)]
 struct UiWhiteTexture(Handle<Image>);
 
-/// A run's one colour for the batch entity's [`MeshTag`], unpacked by `ui_quad.wgsl`'s vertex
+/// A run's one colour for the batch entity's [`MeshTag`], unpacked by `ui_quad.wesl`'s vertex
 /// stage, so a colour pulse is a component write, never a mesh or material write. One byte per
 /// channel, `×255 + 0.5`, as the reference packs a vertex colour (`CImVector`; `SetVertexColor`
 /// at `0x79abd0`, the frame-alpha fold at `0x77fac0`). Complemented, so an entity with no tag
@@ -720,7 +720,7 @@ fn rebuild_ui_mesh(
             if pools.tags[used] != Some(tag) {
                 pools.tags[used] = Some(tag);
                 if let Some(&entity) = pools.entities.get(used) {
-                    commands.entity(entity).insert(MeshTag(tag));
+                    commands.entity(entity).insert(MeshTag::new(tag));
                 }
             }
             if pools.offsets[used] != d {
@@ -804,7 +804,7 @@ fn rebuild_ui_mesh(
                 commands.entity(entity).insert((
                     Mesh2d(mesh_handle),
                     MeshMaterial2d(material_handle),
-                    MeshTag(tag),
+                    MeshTag::new(tag),
                     Transform::from_xyz(0.0, 0.0, z),
                 ));
             }
@@ -814,7 +814,7 @@ fn rebuild_ui_mesh(
                         UiQuadBatch,
                         Mesh2d(mesh_handle),
                         MeshMaterial2d(material_handle),
-                        MeshTag(tag),
+                        MeshTag::new(tag),
                         Transform::from_xyz(0.0, 0.0, z),
                         ui_render_layers(),
                     ))

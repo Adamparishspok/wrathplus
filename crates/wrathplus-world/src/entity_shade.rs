@@ -36,7 +36,7 @@ const AMBIENT_RAMP_PER_SEC: f32 = 2.0;
 const DAYNIGHT_T: f32 = 0.75;
 
 /// Deviation: the lit outdoor target is intensity 1.0, not the reference's 2.5, because
-/// `wow_model.wgsl` caps the intensity at 1.0 (`min(I, 1)`) and a chase through the capped span
+/// `wow_model.wesl` caps the intensity at 1.0 (`min(I, 1)`) and a chase through the capped span
 /// would stall unseen. Back to 0.0 together with lifting that cap.
 const LIT_T: f32 = 0.75;
 
@@ -363,9 +363,9 @@ pub(crate) fn update_ground_shade(
             else {
                 continue;
             };
-            let want = crate::mesh_tag::with_character(with_shade(tag.0, byte, ext), is_char, ext);
-            if tag.0 != want {
-                tag.0 = want;
+            let want = crate::mesh_tag::with_character(with_shade(tag.value, byte, ext), is_char, ext);
+            if tag.value != want {
+                tag.value = want;
             }
         }
     }
@@ -382,8 +382,8 @@ pub(crate) fn update_ground_shade(
         let Some(byte) = card_root_shade(&root_shade, &child_of, card.follows()) else {
             continue; // a fixed terrain doodad's card: its shade rides the material selector
         };
-        if shade_of(tag.0, ext) != byte {
-            tag.0 = with_shade(tag.0, byte, ext);
+        if shade_of(tag.value, ext) != byte {
+            tag.value = with_shade(tag.value, byte, ext);
         }
     }
 }
@@ -436,9 +436,9 @@ mod tests {
         app.init_resource::<ShadeDirtyRoots>()
             .add_systems(Update, detect_shade_reclaims);
         let root = app.world_mut().spawn(GroundShade::default()).id();
-        let part = app.world_mut().spawn((MeshTag(7), ChildOf(root))).id();
+        let part = app.world_mut().spawn((MeshTag::new(7), ChildOf(root))).id();
         let other = app.world_mut().spawn(GroundShade::default()).id();
-        app.world_mut().spawn((MeshTag(9), ChildOf(other)));
+        app.world_mut().spawn((MeshTag::new(9), ChildOf(other)));
 
         app.update(); // both parts are Added ⇒ both roots flagged
         let dirty = |app: &App| {

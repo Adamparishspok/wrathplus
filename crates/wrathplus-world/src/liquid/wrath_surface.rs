@@ -4,7 +4,7 @@
 //!
 //! The shipped `psLiquidWater` combiner is `rgb = primary·tex0 + tex1.rgb + tex1.a·(secondary +
 //! 0.25)`, `alpha = primary.a·tex0.a` (stage 0 the depth swatch, stage 1 the animated sheet),
-//! the same equation as the legacy `ocean0_s` arm `liquid.wgsl` already runs for MCLQ.
+//! the same equation as the legacy `ocean0_s` arm `liquid.wesl` already runs for MCLQ.
 //! `psLiquidMagma` is `rgb = primary·tex0`, `alpha = 1`, the fullbright arm. Native setup
 //! `0x8a2e20` builds `proceduralRiverDepthTex` (`0x8a2bf0` pair 1) and `proceduralOceanDepthTex`
 //! (pair 0, last row darkened) as 2×64 swatches with the legacy fill, and LiquidType string

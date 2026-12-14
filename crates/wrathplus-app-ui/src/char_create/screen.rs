@@ -3,6 +3,7 @@
 //! reference's number times `height / 768`.
 
 use bevy::prelude::*;
+use crate::legacy_button::Button;
 use bevy::ui_render::ui_material::MaterialNode;
 use bevy::window::PrimaryWindow;
 
@@ -141,7 +142,7 @@ fn spawn_screen(
             // A pillarbox's bars are the booth camera's own clear inside this target.
             let mut pane = ui.spawn((
                 CreateAction::Model,
-                Button,
+                Button::default(),
                 Node {
                     position_type: PositionType::Absolute,
                     left: Val::Px(0.0),
@@ -583,7 +584,7 @@ fn rotate_cluster(ui: &mut ChildSpawnerCommands, art: &GlueArt, font: &Handle<Fo
             ] {
                 let mut b = rot.spawn((
                     action,
-                    Button,
+                    Button::default(),
                     Node {
                         width: px(50.0),
                         height: px(50.0),

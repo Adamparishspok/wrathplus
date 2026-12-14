@@ -3,14 +3,18 @@
 // wind and is pushed away from nearby units (and springs back with a damped wobble once they leave), scaled by that height
 // so the roots stay put. The fragment stage is the stock one (alpha mask, fog, lighting) plus a contact darkening at the
 // tuft base from the same height (Classic has no shadow map, so this is the tuft's only self-shade).
-#import bevy_pbr::{
-    mesh_functions,
-    forward_io::{Vertex, VertexOutput, FragmentOutput},
-    pbr_fragment::pbr_input_from_standard_material,
-    pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
-    view_transformations::position_world_to_clip,
-    mesh_view_bindings::{globals, view},
-}
+
+import bevy_pbr::render::mesh_functions;
+import bevy_pbr::render::forward_io::Vertex;
+import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::forward_io::FragmentOutput;
+import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
+import bevy_pbr::render::pbr_functions::alpha_discard;
+import bevy_pbr::render::pbr_functions::apply_pbr_lighting;
+import bevy_pbr::render::pbr_functions::main_pass_post_lighting_processing;
+import bevy_pbr::render::view_transformations::position_world_to_clip;
+import bevy_pbr::render::mesh_view_bindings::globals;
+import bevy_pbr::render::mesh_view_bindings::view;
 
 struct CoverPush {
     // xyz = unit position (world), w = age in seconds since it left (negative = still there)
@@ -18,7 +22,7 @@ struct CoverPush {
     // x = effects on (0/1), y = sway amplitude (yd), z = push radius (yd), w = live slot count
     params: vec4<f32>,
 }
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> cover: CoverPush;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> cover: CoverPush;
 
 @vertex
 fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
@@ -26,8 +30,7 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
     let world_from_local = mesh_functions::get_world_from_local(vertex_no_morph.instance_index);
     var wp = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex_no_morph.position, 1.0));
 
-#ifdef VERTEX_UVS_B
-    if cover.params.x > 0.5 {
+    @if(VERTEX_UVS_B) if cover.params.x > 0.5 {
         let packed = vertex_no_morph.uv_b.x;
         let h = vertex_no_morph.uv_b.y;
         let qx = floor(packed / 4096.0);
@@ -74,31 +77,16 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         }
         wp = vec4<f32>(wp.xyz + off, wp.w);
     }
-#endif
 
-#ifdef VERTEX_NORMALS
-    out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex_no_morph.normal, vertex_no_morph.instance_index);
-#endif
+    @if(VERTEX_NORMALS) out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex_no_morph.normal, vertex_no_morph.instance_index);
     out.world_position = wp;
     out.position = position_world_to_clip(wp.xyz);
-#ifdef VERTEX_UVS_A
-    out.uv = vertex_no_morph.uv;
-#endif
-#ifdef VERTEX_UVS_B
-    out.uv_b = vertex_no_morph.uv_b;
-#endif
-#ifdef VERTEX_TANGENTS
-    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex_no_morph.tangent, vertex_no_morph.instance_index);
-#endif
-#ifdef VERTEX_COLORS
-    out.color = vertex_no_morph.color;
-#endif
-#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
-    out.instance_index = vertex_no_morph.instance_index;
-#endif
-#ifdef VISIBILITY_RANGE_DITHER
-    out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(vertex_no_morph.instance_index, world_from_local[3]);
-#endif
+    @if(VERTEX_UVS_A) out.uv = vertex_no_morph.uv;
+    @if(VERTEX_UVS_B) out.uv_b = vertex_no_morph.uv_b;
+    @if(VERTEX_TANGENTS) out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex_no_morph.tangent, vertex_no_morph.instance_index);
+    @if(VERTEX_COLORS) out.color = vertex_no_morph.color;
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX) out.instance_index = vertex_no_morph.instance_index;
+    @if(VISIBILITY_RANGE_DITHER) out.visibility_range_dither = mesh_functions::get_visibility_range_dither_level(vertex_no_morph.instance_index, world_from_local[3]);
     return out;
 }
 
@@ -119,32 +107,30 @@ fn tp_noise(x: vec2<f32>) -> f32 {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
-#ifdef VERTEX_UVS_B
-    let ao = mix(0.5, 1.0, smoothstep(0.0, 0.45, in.uv_b.y));
+    pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
+    @if(VERTEX_UVS_B) let ao = mix(0.5, 1.0, smoothstep(0.0, 0.45, in.uv_b.y));
     // Per-clump variation (the packed tuft root is the clump's identity): grass and flowers lose about a third of their
     // saturation (the lime read as neon beside everything else), and each clump leans a little warmer or cooler and
     // lighter or darker, so a field is not one repeated green.
-    let id = fract(sin(in.uv_b.x * 12.9898) * 43758.5453);
-    let id2 = fract(sin(in.uv_b.x * 78.233 + 1.7) * 24634.6345);
-    var rgb = pbr_input.material.base_color.rgb;
-    let lum = dot(rgb, vec3<f32>(0.299, 0.587, 0.114));
-    rgb = mix(vec3<f32>(lum), rgb, 0.68);
-    rgb = rgb * vec3<f32>(1.0 + 0.10 * (id - 0.5), 1.0, 1.0 - 0.16 * (id - 0.5)) * (0.86 + 0.24 * id2);
+    @if(VERTEX_UVS_B) let id = fract(sin(in.uv_b.x * 12.9898) * 43758.5453);
+    @if(VERTEX_UVS_B) let id2 = fract(sin(in.uv_b.x * 78.233 + 1.7) * 24634.6345);
+    @if(VERTEX_UVS_B) var rgb = pbr_input.material.base_color.rgb;
+    @if(VERTEX_UVS_B) let lum = dot(rgb, vec3<f32>(0.299, 0.587, 0.114));
+    @if(VERTEX_UVS_B) rgb = mix(vec3<f32>(lum), rgb, 0.68);
+    @if(VERTEX_UVS_B) rgb = rgb * vec3<f32>(1.0 + 0.10 * (id - 0.5), 1.0, 1.0 - 0.16 * (id - 0.5)) * (0.86 + 0.24 * id2);
     // Ground tie: the terrain's own macro banks and drift at this spot (full strength from 70 yd, a share of it close up),
     // and the ground's own dryness (the lower the bank, the more the tuft yellows and dulls like the soil under it).
-    let wp = in.world_position.xyz;
-    let cam_d = length(wp - view.world_position.xyz);
-    let far_k = mix(0.45, 1.0, smoothstep(70.0, 240.0, cam_d));
-    let m1 = tp_noise(wp.xz / 150.0 + vec2<f32>(17.3, 5.1));
-    let m2 = tp_noise(wp.xz / 45.0 + vec2<f32>(3.7, 41.9));
-    let bank = (m1 * 0.65 + m2 * 0.35) - 0.5;
-    let drift = tp_noise(wp.xz / 210.0 + vec2<f32>(91.0, 13.0)) - 0.5;
-    rgb = rgb * vec3<f32>(1.0 + 0.10 * drift, 1.0, 1.0 - 0.12 * drift) * (1.0 + 0.30 * bank * far_k);
-    let dry = clamp(-bank * 2.0, 0.0, 1.0) * far_k;
-    rgb = mix(rgb, vec3<f32>(dot(rgb, vec3<f32>(0.299, 0.587, 0.114))) * vec3<f32>(1.10, 1.0, 0.72), 0.25 * dry);
-    pbr_input.material.base_color = vec4<f32>(rgb * ao, pbr_input.material.base_color.a);
-#endif
+    @if(VERTEX_UVS_B) let wp = in.world_position.xyz;
+    @if(VERTEX_UVS_B) let cam_d = length(wp - view.world_position.xyz);
+    @if(VERTEX_UVS_B) let far_k = mix(0.45, 1.0, smoothstep(70.0, 240.0, cam_d));
+    @if(VERTEX_UVS_B) let m1 = tp_noise(wp.xz / 150.0 + vec2<f32>(17.3, 5.1));
+    @if(VERTEX_UVS_B) let m2 = tp_noise(wp.xz / 45.0 + vec2<f32>(3.7, 41.9));
+    @if(VERTEX_UVS_B) let bank = (m1 * 0.65 + m2 * 0.35) - 0.5;
+    @if(VERTEX_UVS_B) let drift = tp_noise(wp.xz / 210.0 + vec2<f32>(91.0, 13.0)) - 0.5;
+    @if(VERTEX_UVS_B) rgb = rgb * vec3<f32>(1.0 + 0.10 * drift, 1.0, 1.0 - 0.12 * drift) * (1.0 + 0.30 * bank * far_k);
+    @if(VERTEX_UVS_B) let dry = clamp(-bank * 2.0, 0.0, 1.0) * far_k;
+    @if(VERTEX_UVS_B) rgb = mix(rgb, vec3<f32>(dot(rgb, vec3<f32>(0.299, 0.587, 0.114))) * vec3<f32>(1.10, 1.0, 0.72), 0.25 * dry);
+    @if(VERTEX_UVS_B) pbr_input.material.base_color = vec4<f32>(rgb * ao, pbr_input.material.base_color.a);
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);

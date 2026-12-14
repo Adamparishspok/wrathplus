@@ -298,7 +298,7 @@ pub fn spawn_actor(
             Transform::IDENTITY,
             ChildOf(root),
             RigPart(root),
-            bevy::mesh::MeshTag(wrathplus_world::mesh_tag::spawn_tag(slot, 1.0)),
+            bevy::mesh::MeshTag::new(wrathplus_world::mesh_tag::spawn_tag(slot, 1.0)),
             // Bind-pose bounds cannot safely cull an animated Stand (same rule as the booth).
             bevy::camera::visibility::NoFrustumCulling,
         ));

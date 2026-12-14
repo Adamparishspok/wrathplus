@@ -5,6 +5,8 @@ use bevy::prelude::*;
 use bevy::render::extract_resource::ExtractResource;
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, ExtractResource)]
+
+#[extract_app(bevy::render::RenderApp)]
 pub struct ModernLighting {
     pub shadows: bool,
     pub fog: bool,
@@ -20,6 +22,7 @@ pub struct ModernLighting {
 /// Classic valley haze: height fog on top of the WoW linear fog. `strength` 0 is off (byte-identical rows), up to 0.5;
 /// density is `strength * 0.04` per yd at `base_y` and falls by e per `1 / falloff` yd above it.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct ClassicHaze {
     pub strength: f32,
     pub base_y: f32,
@@ -201,11 +204,11 @@ mod tests {
             .parent()
             .unwrap();
         let shaders = [
-            "wrathplus-assets/src/shaders/terrain.wgsl",
-            "wrathplus-assets/src/shaders/wow_model.wgsl",
-            "wrathplus-assets/src/shaders/liquid.wgsl",
-            "wrathplus-world/src/shaders/static_gx.wgsl",
-            "wrathplus-world/src/shaders/wow_effect.wgsl",
+            "wrathplus-assets/src/shaders/terrain.wesl",
+            "wrathplus-assets/src/shaders/wow_model.wesl",
+            "wrathplus-assets/src/shaders/liquid.wesl",
+            "wrathplus-world/src/shaders/static_gx.wesl",
+            "wrathplus-world/src/shaders/wow_effect.wesl",
         ];
         for rel in shaders {
             let src = std::fs::read_to_string(root.join(rel))
@@ -229,7 +232,7 @@ mod tests {
         }
         // Effect shader keeps per-blend fog colours and separate forced rain fog intact.
         let effect =
-            std::fs::read_to_string(root.join("wrathplus-world/src/shaders/wow_effect.wgsl"))
+            std::fs::read_to_string(root.join("wrathplus-world/src/shaders/wow_effect.wesl"))
                 .unwrap();
         assert!(effect.contains("if (wow_params.fog.y > 0.5)"));
         assert!(effect.contains("RAIN_FOG_GREY"));

@@ -11,7 +11,6 @@ use bevy::asset::{AssetEvent, AssetId};
 use bevy::core_pipeline::core_3d::{Transparent3d, TransparentSortingInfo3d, CORE_3D_DEPTH_FORMAT};
 use bevy::ecs::system::lifetimeless::{Read, SRes};
 use bevy::ecs::system::SystemParamItem;
-use bevy::image::BevyDefault as _;
 use bevy::mesh::VertexBufferLayout;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -210,7 +209,7 @@ pub fn init_effect_pipeline(mut commands: Commands, asset_server: Res<AssetServe
     commands.insert_resource(EffectPipeline {
         view_layout,
         image_layout,
-        shader: asset_server.load("embedded://wrathplus_world/shaders/wow_effect.wgsl"),
+        shader: asset_server.load("embedded://wrathplus_world/shaders/wow_effect.wesl"),
     });
 }
 

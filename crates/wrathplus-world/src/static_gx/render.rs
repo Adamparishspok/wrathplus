@@ -23,7 +23,7 @@ use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
 use bevy::render::view::{
-    ExtractedView, Msaa, ViewDepthTexture, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms,
+    ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms,
 };
 use bevy::render::{Render, RenderSystems};
 use bevy::shader::ShaderDefVal;
@@ -74,6 +74,7 @@ pub(crate) struct GxCellDraw {
 /// Marks the world camera, the one view the pass draws into, so no portrait-booth view gets
 /// world cells.
 #[derive(Component, Clone, Copy, Default, ExtractComponent)]
+#[extract_app(bevy::render::RenderApp)]
 pub(crate) struct StaticGxView;
 
 /// Mark the world camera, again whenever it respawns.
@@ -107,6 +108,7 @@ pub(crate) struct GxSel {
 /// The published half the render world clones each frame. Regions sit behind `Arc`, so the clones
 /// are refcount bumps and the kill scan, the one writer, copies a region on write.
 #[derive(Clone, Default, Resource, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub(crate) struct GxWorld {
     pub cells: HashMap<(i32, i32), std::sync::Arc<GxCellDraw>>,
     /// This frame's doodad-phase draw list, near-first across cells and prop regions.
@@ -124,7 +126,7 @@ mod ao;
 #[cfg(test)]
 mod gpu_smoke;
 
-/// Record column w, bit 14: the item's interior fog lane, read by `static_gx.wgsl`. Bit 0 is the
+/// Record column w, bit 14: the item's interior fog lane, read by `static_gx.wesl`. Bit 0 is the
 /// kill bit and bits 1..=13 the probe slot.
 const RECORD_FOG_BIT: u32 = 1 << 14;
 
@@ -270,7 +272,7 @@ type GxViewKey = (
 
 /// The bake's interleaved vertex layout, in the attribute-id order Bevy interleaves by: position,
 /// normal, uv, colour, then the word and anchor (988_101, 988_102). Keep in sync with `bake_cell`
-/// and `static_gx.wgsl`.
+/// and `static_gx.wesl`.
 fn vertex_layout() -> VertexBufferLayout {
     VertexBufferLayout {
         array_stride: 64,
@@ -331,7 +333,7 @@ fn prepare_static_gx(
     let key = (msaa.samples(), format);
     if pipes.specialized_for != Some(key) {
         let shader: Handle<Shader> =
-            asset_server.load("embedded://wrathplus_world/shaders/static_gx.wgsl");
+            asset_server.load("embedded://wrathplus_world/shaders/static_gx.wesl");
         pipes.pipelines.clear();
         pipes.ao_pipelines.clear();
         pipes.normal_pipelines.clear();
@@ -351,6 +353,7 @@ fn prepare_static_gx(
                         shader_defs: defs.clone(),
                         entry_point: Some("vertex".into()),
                         buffers: vec![vertex_layout()],
+                    constants: Vec::new(),
                     },
                     fragment: Some(FragmentState {
                         shader: shader.clone(),
@@ -361,6 +364,7 @@ fn prepare_static_gx(
                             blend: None,
                             write_mask: ColorWrites::ALL,
                         })],
+                    constants: Vec::new(),
                     }),
                     primitive: PrimitiveState {
                         cull_mode: (!two_sided).then_some(Face::Back),
@@ -745,7 +749,7 @@ struct StaticGxNode;
 impl ViewPass for StaticGxNode {
     type ViewQuery = (
         &'static ViewTarget,
-        &'static ViewDepthTexture,
+        &'static ViewDepthStencilTexture,
         &'static ViewUniformOffset,
         &'static StaticGxView,
         Option<&'static ao::GxAoBind>,

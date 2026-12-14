@@ -1,7 +1,7 @@
 //! The engine's WGSL, embedded in the binary; the game's shaders are embedded by `wrathplus-app`.
 //! These calls must stay in a file directly under `src/`: `embedded_asset!` derives the served
 //! path from `file!()` without normalizing it, so a call from a submodule would serve the shader
-//! under that module's directory instead of `embedded://wrathplus_world/shaders/<name>.wgsl`.
+//! under that module's directory instead of `embedded://wrathplus_world/shaders/<name>.wesl`.
 
 use bevy::prelude::*;
 
@@ -9,19 +9,19 @@ use bevy::prelude::*;
 /// [`crate::world_plugins::WorldPlugins`]; it needs `DefaultPlugins`, which creates the asset
 /// registry, added first.
 pub(crate) fn plugin(app: &mut App) {
-    bevy::asset::embedded_asset!(app, "shaders/sky_vertex.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/sky.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/star.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/cloud.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/cloud_march.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/celestial.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/ffx_glow.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/ffx_plus.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/fog_march.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/wow_effect.wgsl");
-    bevy::asset::embedded_asset!(app, "shaders/static_gx.wgsl");
+    bevy::asset::embedded_asset!(app, "shaders/sky_vertex.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/sky.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/star.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/cloud.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/cloud_march.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/celestial.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/ffx_glow.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/ffx_plus.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/fog_march.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/wow_effect.wesl");
+    bevy::asset::embedded_asset!(app, "shaders/static_gx.wesl");
     if std::env::var("WOW_SHADER_WATCH").is_ok_and(|v| v != "0" && !v.is_empty()) {
-        info!("shader watch on: edits to the engine's .wgsl files on disk replace the embedded shaders live");
+        info!("shader watch on: edits to the engine's .wesl files on disk replace the embedded shaders live");
         app.add_systems(Update, watch_sources);
     }
 }
@@ -32,7 +32,7 @@ const WATCHED: [(&str, &str); 2] = [
     (concat!(env!("CARGO_MANIFEST_DIR"), "/../wrathplus-assets/src/shaders"), "embedded://wrathplus_assets/shaders"),
 ];
 
-/// Dev only (`WOW_SHADER_WATCH=1`): twice a second, any `.wgsl` in [`WATCHED`] whose modified time moved is read
+/// Dev only (`WOW_SHADER_WATCH=1`): twice a second, any `.wesl` in [`WATCHED`] whose modified time moved is read
 /// again and put in place of the embedded shader of the same name, so the pipelines using it recompile and the
 /// next frame draws with the edit. No build. A shader that fails to compile is reported by the renderer and
 /// keeps failing until the file is fixed. Shaders nothing has loaded yet are skipped.
@@ -55,7 +55,7 @@ fn watch_sources(
         let Ok(entries) = std::fs::read_dir(dir) else { continue };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().is_none_or(|ext| ext != "wgsl") {
+            if path.extension().is_none_or(|ext| ext != "wesl") {
                 continue;
             }
             let Ok(stamp) = entry.metadata().and_then(|m| m.modified()) else { continue };
@@ -69,7 +69,7 @@ fn watch_sources(
                 continue;
             };
             let Ok(text) = std::fs::read_to_string(&path) else { continue };
-            match shaders.insert(handle.id(), bevy::shader::Shader::from_wgsl(text, asset_path)) {
+            match shaders.insert(handle.id(), bevy::shader::Shader::from_wesl(text, asset_path)) {
                 Ok(()) => info!("shader watch: {name} reloaded from disk"),
                 Err(e) => warn!("shader watch: {name} not replaced ({e})"),
             }
@@ -96,7 +96,7 @@ pub(crate) mod tests {
         let mut found = 0;
         for entry in std::fs::read_dir(dir).unwrap() {
             let name = entry.unwrap().file_name().to_string_lossy().into_owned();
-            if !name.ends_with(".wgsl") {
+            if !name.ends_with(".wesl") {
                 continue;
             }
             found += 1;
@@ -193,7 +193,7 @@ pub(crate) mod tests {
                         directories.push(path);
                         continue;
                     }
-                    if path.extension().is_none_or(|ext| ext != "wgsl") {
+                    if path.extension().is_none_or(|ext| ext != "wesl") {
                         continue;
                     }
                     let mut bytes = Vec::new();
@@ -205,7 +205,7 @@ pub(crate) mod tests {
                         .read_to_end(&mut bytes)
                         .await
                         .unwrap();
-                    let mut shader = Shader::from_wgsl(
+                    let mut shader = Shader::from_wesl(
                         String::from_utf8(bytes).unwrap(),
                         format!("embedded://{}", path.display()),
                     );
@@ -213,7 +213,7 @@ pub(crate) mod tests {
                     // Reading the embedded bytes directly bypasses those loader settings.
                     if path
                         .file_name()
-                        .is_some_and(|name| name == "mesh_view_types.wgsl")
+                        .is_some_and(|name| name == "mesh_view_types.wesl")
                     {
                         shader.shader_defs = vec![
                             bevy::shader::ShaderDefVal::UInt(
@@ -241,7 +241,7 @@ pub(crate) mod tests {
 
     #[test]
     fn retained_gx_camera_coverage_is_separate_and_ao_only() {
-        let gx = include_str!("shaders/static_gx.wgsl");
+        let gx = include_str!("shaders/static_gx.wesl");
         assert!(gx.contains("fn camera_base("));
         assert_eq!(gx.matches("let base = camera_base(in);").count(), 2);
         assert!(gx.contains("wow_normalize(in.world_normal) * 0.5"));
@@ -264,7 +264,7 @@ pub(crate) mod tests {
         use bevy::shader::ShaderDefVal;
         let (mut cache, mut assets) = validation_cache();
         let mut check = |name: &str, source: &'static str, defs: Vec<ShaderDefVal>| {
-            let shader = Shader::from_wgsl(source, name);
+            let shader = Shader::from_wesl(source, name);
             let id = assets.add(shader.clone()).id();
             cache.set_shader(id, shader);
             cache
@@ -300,33 +300,33 @@ pub(crate) mod tests {
             defs
         };
         check(
-            "terrain.wgsl",
-            include_str!("../../wrathplus-assets/src/shaders/terrain.wgsl"),
+            "terrain.wesl",
+            include_str!("../../wrathplus-assets/src/shaders/terrain.wesl"),
             mesh_defs(),
         );
         // An 8-layer mesh (layers 4 to 7 in TANGENT): the variant Bevy compiles when a cell has such a chunk.
         let mut hi_defs = mesh_defs();
         hi_defs.push("VERTEX_TANGENTS".into());
         check(
-            "terrain_8layer.wgsl",
-            include_str!("../../wrathplus-assets/src/shaders/terrain.wgsl"),
+            "terrain_8layer.wesl",
+            include_str!("../../wrathplus-assets/src/shaders/terrain.wesl"),
             hi_defs,
         );
         let mut ao_defs = mesh_defs();
         ao_defs.push("SCREEN_SPACE_AMBIENT_OCCLUSION".into());
         check(
-            "terrain_ao.wgsl",
-            include_str!("../../wrathplus-assets/src/shaders/terrain.wgsl"),
+            "terrain_ao.wesl",
+            include_str!("../../wrathplus-assets/src/shaders/terrain.wesl"),
             ao_defs,
         );
         check(
-            "liquid.wgsl",
-            include_str!("../../wrathplus-assets/src/shaders/liquid.wgsl"),
+            "liquid.wesl",
+            include_str!("../../wrathplus-assets/src/shaders/liquid.wesl"),
             mesh_defs(),
         );
         check(
-            "wdl.wgsl",
-            include_str!("../../wrathplus-assets/src/shaders/wdl.wgsl"),
+            "wdl.wesl",
+            include_str!("../../wrathplus-assets/src/shaders/wdl.wesl"),
             mesh_defs(),
         );
         for specialization in [
@@ -345,8 +345,8 @@ pub(crate) mod tests {
             let mut defs = mesh_defs();
             defs.extend(specialization.iter().map(|name| ShaderDefVal::from(*name)));
             check(
-                "wow_model.wgsl",
-                include_str!("../../wrathplus-assets/src/shaders/wow_model.wgsl"),
+                "wow_model.wesl",
+                include_str!("../../wrathplus-assets/src/shaders/wow_model.wesl"),
                 defs,
             );
         }
@@ -354,15 +354,15 @@ pub(crate) mod tests {
         // pbr_fragment requires UV0 when VERTEX_UVS is defined. Stage2.z is a
         // runtime selector, so compilation validates its branch without a GPU.
         check(
-            "wow_model_wrath_env_stage2.wgsl",
-            include_str!("../../wrathplus-assets/src/shaders/wow_model.wgsl"),
+            "wow_model_wrath_env_stage2.wesl",
+            include_str!("../../wrathplus-assets/src/shaders/wow_model.wesl"),
             mesh_defs(),
         );
         let mut uv0_only = mesh_defs();
         uv0_only.retain(|def| !matches!(def,ShaderDefVal::Bool(name,_) if name == "VERTEX_UVS_B"));
         check(
-            "wow_model_uv0_only.wgsl",
-            include_str!("../../wrathplus-assets/src/shaders/wow_model.wgsl"),
+            "wow_model_uv0_only.wesl",
+            include_str!("../../wrathplus-assets/src/shaders/wow_model.wesl"),
             uv0_only,
         );
         // Shadow-only production IO, including the emulated unclipped-depth backend.
@@ -392,8 +392,8 @@ pub(crate) mod tests {
                         defs.push("WOW_SHADOW_EXCLUDE".into());
                     }
                     check(
-                        "wow_shadow.wgsl",
-                        include_str!("../../wrathplus-assets/src/shaders/wow_shadow.wgsl"),
+                        "wow_shadow.wesl",
+                        include_str!("../../wrathplus-assets/src/shaders/wow_shadow.wesl"),
                         defs,
                     );
                 }
@@ -401,8 +401,8 @@ pub(crate) mod tests {
         }
         for cutout in [false, true] {
             check(
-                "static_gx.wgsl",
-                include_str!("shaders/static_gx.wgsl"),
+                "static_gx.wesl",
+                include_str!("shaders/static_gx.wesl"),
                 if cutout {
                     vec!["GX_CUTOUT".into()]
                 } else {
@@ -415,8 +415,8 @@ pub(crate) mod tests {
             vec!["GX_AO".into(), "GX_CUTOUT".into()],
         ] {
             check(
-                "static_gx_ao.wgsl",
-                include_str!("shaders/static_gx.wgsl"),
+                "static_gx_ao.wesl",
+                include_str!("shaders/static_gx.wesl"),
                 defs,
             );
         }
@@ -439,8 +439,8 @@ pub(crate) mod tests {
                     }
                 }
                 check(
-                    "wow_effect.wgsl",
-                    include_str!("shaders/wow_effect.wgsl"),
+                    "wow_effect.wesl",
+                    include_str!("shaders/wow_effect.wesl"),
                     defs,
                 );
             }
@@ -461,7 +461,7 @@ pub(crate) mod tests {
                         defs.push(name.into());
                     }
                 }
-                check("ffx_plus.wgsl", include_str!("shaders/ffx_plus.wgsl"), defs);
+                check("ffx_plus.wesl", include_str!("shaders/ffx_plus.wesl"), defs);
             }
         }
     }

@@ -66,7 +66,7 @@ pub struct ModelSubmesh {
     pub window: bool,
     /// Blends additively (M2 glow cards and coronae).
     pub additive: bool,
-    /// Sphere-mapped: `wow_model.wgsl` derives the UV from the view-space reflection.
+    /// Sphere-mapped: `wow_model.wesl` derives the UV from the view-space reflection.
     pub env_map: bool,
     /// M2 render flag 0x10; unset, a transparent batch writes depth, as in the reference.
     pub no_depth_write: bool,
@@ -165,7 +165,7 @@ pub const ATTRIBUTE_WOW_JOINT_WEIGHT: bevy::mesh::MeshVertexAttribute =
     );
 
 /// A merged blob's per-vertex fade sphere (world centre, fade radius), the same on every vertex
-/// of one placement, from which `wow_model.wgsl` fades each placement. Shader location 12.
+/// of one placement, from which `wow_model.wesl` fades each placement. Shader location 12.
 pub const ATTRIBUTE_WOW_FADE_SPHERE: bevy::mesh::MeshVertexAttribute =
     bevy::mesh::MeshVertexAttribute::new(
         "Wow_FadeSphere",

@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use anyhow::Context;
+use anyhow::Context as ContextExt; // shadows bevy prelude ContextExt (same method names)
 use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
 use wrathplus_assets::{repeat_texture_authored, LockRecover, SpatialCache};

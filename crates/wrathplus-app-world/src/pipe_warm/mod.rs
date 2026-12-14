@@ -167,7 +167,7 @@ fn describe(desc: &PipelineDescriptor) -> String {
         let mut v: Vec<String> = d
             .iter()
             .map(|d| match d {
-                bevy::shader::ShaderDefVal::Bool(k, true) => k.clone(),
+                bevy::shader::ShaderDefVal::Bool(k, true) => k.to_string(),
                 bevy::shader::ShaderDefVal::Bool(k, false) => format!("!{k}"),
                 bevy::shader::ShaderDefVal::Int(k, i) => format!("{k}={i}"),
                 bevy::shader::ShaderDefVal::UInt(k, u) => format!("{k}={u}"),
@@ -236,6 +236,9 @@ fn describe(desc: &PipelineDescriptor) -> String {
                 .path()
                 .map_or_else(|| format!("{:?}", d.shader.id()), |p| p.to_string());
             format!("label={label} compute={cs} defs=[{}]", defs(&d.shader_defs))
+        }
+        PipelineDescriptor::MeshPipelineDescriptor(d) => {
+            format!("label={} mesh-shader pipeline", d.label.as_deref().unwrap_or("?"))
         }
     }
 }

@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Context as ContextExt, Result};
 use bevy::prelude::*;
 use kira::sound::PlaybackState;
 

@@ -2,8 +2,8 @@
 // from `bevy_ui_render` 0.18.1 `src/ui_texture_slice.wgsl`, verbatim except `linear_to_srgb` and
 // the final colour; re-diff on every Bevy upgrade.
 
-#import bevy_render::view::View;
-#import bevy_render::globals::Globals;
+import bevy_render::view::View;
+import bevy_render::globals::Globals;
 
 @group(0) @binding(0)
 var<uniform> view: View;

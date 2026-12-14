@@ -100,7 +100,7 @@ pub(super) struct GxNormalLabel;
 pub(super) struct GxNormalNode;
 impl ViewPass for GxNormalNode {
     type ViewQuery = (
-        &'static ViewDepthTexture,
+        &'static ViewDepthStencilTexture,
         &'static ViewPrepassTextures,
         &'static ViewUniformOffset,
         &'static StaticGxView,
@@ -179,7 +179,7 @@ impl ViewPass for GxNormalNode {
         drop(pass);
         // Bevy copied this before our pass; refresh the SSAO input after the GX draws.
         render_context.command_encoder().copy_texture_to_texture(
-            depth.texture.as_image_copy(),
+            depth.texture().as_image_copy(),
             prepass_depth.texture.texture.as_image_copy(),
             prepass.size,
         );

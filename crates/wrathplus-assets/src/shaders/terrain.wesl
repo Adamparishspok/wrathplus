@@ -1,6 +1,3 @@
-#ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
-#import bevy_pbr::mesh_view_bindings::screen_space_ambient_occlusion_texture
-#endif
 
 // Terrain splat shader: a custom vertex and fragment stage on Bevy's StandardMaterial. Blends up to
 // four tiled layers by a per-chunk alpha map (eight on our own chunks: see "Layers 4 to 7" below and
@@ -14,25 +11,26 @@
 // Bevy's `VertexOutput` has no slot for the interpolated specular, so the vertex transform and IO
 // struct are our own and `main_pass_post_lighting_processing` is dropped; fog is in-shader.
 
-#import bevy_pbr::{
-    mesh_functions,
-    forward_io::Vertex,
-    view_transformations::position_world_to_clip,
-    mesh_view_bindings::{view, lights, globals},
-    shadows::fetch_directional_shadow,
-    mesh_bindings::mesh,
-    mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
-    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
-}
-
-
-#import bevy_pbr::shadows::{get_cascade_index, world_to_directional_light_local}
-#import bevy_pbr::mesh_view_bindings::{directional_shadow_textures, directional_shadow_textures_comparison_sampler}
-
 // Round 4: soft shadows whose penumbra grows with the gap between the caster and the receiver (PCSS), using only the stock
 // comparison sampler (Bevy's own PCSS needs extra samplers, past Metal's 16 per stage on these materials). Eight depth loads
 // find the average blocker, its distance along the light gives the penumbra (a crisp edge at a character's feet, a soft one
 // at its head), then twelve rotated compare taps filter that radius. No blocker nearby: lit, one path.
+@if(SCREEN_SPACE_AMBIENT_OCCLUSION) import bevy_pbr::render::mesh_view_bindings::screen_space_ambient_occlusion_texture;
+import bevy_pbr::render::mesh_functions;
+import bevy_pbr::render::forward_io::Vertex;
+import bevy_pbr::render::view_transformations::position_world_to_clip;
+import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_view_bindings::lights;
+import bevy_pbr::render::mesh_view_bindings::globals;
+import bevy_pbr::render::shadows::fetch_directional_shadow;
+import bevy_pbr::render::mesh_bindings::mesh;
+import bevy_pbr::render::mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT;
+import bevy_pbr::render::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT;
+import bevy_pbr::render::shadows::get_cascade_index;
+import bevy_pbr::render::shadows::world_to_directional_light_local;
+import bevy_pbr::render::mesh_view_bindings::directional_shadow_textures;
+import bevy_pbr::render::mesh_view_bindings::directional_shadow_textures_comparison_sampler;
+
 const SOFT_D3D: array<vec2<f32>, 8> = array(
     vec2(0.125, -0.375), vec2(-0.125, 0.375), vec2(0.625, 0.125), vec2(-0.375, -0.625),
     vec2(-0.625, 0.625), vec2(-0.875, -0.125), vec2(0.375, 0.875), vec2(0.875, -0.875),
@@ -102,13 +100,13 @@ fn soft_directional_shadow(light_id: u32, frag_position: vec4<f32>, n: vec3<f32>
     return shadow;
 }
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var layer_array: texture_2d_array<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(104) var alpha_array: texture_2d_array<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(105) var splat_samp: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(110) var shadow_array: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var layer_array: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var alpha_array: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var splat_samp: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(110) var shadow_array: texture_2d_array<f32>;
 // Ground PBR maps (`ground_pbr.rs`), two slices per ground layer i: 2i = (normal.xy, height, 1),
 // 2i+1 = (occlusion, roughness, has-maps flag, 1). Read only when `t.params.y > 0.5`.
-@group(#{MATERIAL_BIND_GROUP}) @binding(111) var pbr_array: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(111) var pbr_array: texture_2d_array<f32>;
 
 // Per-tile Vec4 uniforms, packed into one buffer (binding 106); the field order must match the Rust
 // `TerrainExtension`. params.x = layer tiling factor; params.y = 1 when `pbr_array` is real; z the cliff rock's
@@ -121,7 +119,7 @@ struct TerrainParams {
     // 56.6); w how early the top-down sample drops out inside that band (0 = stock, 1 = almost at once).
     tune2: vec4<f32>,
 };
-@group(#{MATERIAL_BIND_GROUP}) @binding(106) var<uniform> t: TerrainParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> t: TerrainParams;
 
 // The shared global light (`lighting::global_light`), updated in place once a frame; this mirrors
 // its row layout, which must match.
@@ -143,7 +141,7 @@ struct WowLight {
     point_count: vec4<f32>,
     points: array<vec4<f32>, 512>,
 };
-@group(#{MATERIAL_BIND_GROUP}) @binding(90) var<storage, read> wow_light: WowLight;
+@group(constants::MATERIAL_BIND_GROUP) @binding(90) var<storage, read> wow_light: WowLight;
 
 // LAB_LIGHT2 (row 21 table slot 511 `.w` = 1, set by `build_light_data`; 0 = the stock flat ambient): sky-vs-ground hemispheric
 // ambient. A surface facing up takes the cool sky light, one facing down the warm ground bounce (the sunlit ground's colour),
@@ -199,12 +197,10 @@ struct TerrainVsOut {
     @location(10) @interpolate(flat) instance_index: u32,
     // Vertex tint (ADT MCCV), 1.0 = neutral.
     @location(11) tint: vec3<f32>,
-#ifdef VERTEX_TANGENTS
     // Layers 4 to 7 of an 8-layer chunk as layer-array index + 1 (0 = none), carried in the mesh's TANGENT
     // slot (terrain has no tangent use). Only a mesh holding such a chunk has the attribute, so every other
     // terrain mesh compiles without this and draws exactly as before.
-    @location(12) @interpolate(flat) hi_layers: vec4<f32>,
-#endif
+    @if(VERTEX_TANGENTS) @location(12) @interpolate(flat) hi_layers: vec4<f32>,
 }
 
 // Terrain's point-light candidacy half-width (yd): `w + 10`, `w` being the chunk's bounding-sphere
@@ -295,9 +291,7 @@ fn vertex(in: Vertex) -> TerrainVsOut {
     let packed = floor(in.color.xyz / 1024.0);
     out.color = vec4<f32>(in.color.xyz - packed * 1024.0, in.color.w);
     out.tint = select((packed - vec3<f32>(1.0)) / 127.0, vec3<f32>(1.0), packed < vec3<f32>(0.5));
-#ifdef VERTEX_TANGENTS
-    out.hi_layers = in.tangent;
-#endif
+    @if(VERTEX_TANGENTS) out.hi_layers = in.tangent;
 
     // Sun specular per vertex: white material, row-9 colour, shininess `light_spec.w` (20), local
     // viewer; clamped here, then Gouraud-interpolated.
@@ -411,27 +405,25 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     color = mix(color, s2.rgb, a.g);
     color = mix(color, s3.rgb, a.b);
 
-#ifdef VERTEX_TANGENTS
     // Layers 4 to 7: the chunk's second alpha slice (right after its first) holds their opacity, R to A, each
     // over everything under it, the same rule as layers 1 to 3. A layer that is 0 at this pixel is never
     // sampled, so a pixel pays only for the layers showing at it (explicit-gradient samples: non-uniform flow).
-    let hid = vec4<i32>(round(in.hi_layers)) - vec4<i32>(1);
-    let hbias = exp2(view.mip_bias);
-    let hgx = dpdx(tiled) * hbias;
-    let hgy = dpdy(tiled) * hbias;
-    var ha = vec4<f32>(0.0);
-    var hs = array<vec4<f32>, 4>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
-    if (hid.x >= 0) {
+    @if(VERTEX_TANGENTS) let hid = vec4<i32>(round(in.hi_layers)) - vec4<i32>(1);
+    @if(VERTEX_TANGENTS) let hbias = exp2(view.mip_bias);
+    @if(VERTEX_TANGENTS) let hgx = dpdx(tiled) * hbias;
+    @if(VERTEX_TANGENTS) let hgy = dpdy(tiled) * hbias;
+    @if(VERTEX_TANGENTS) var ha = vec4<f32>(0.0);
+    @if(VERTEX_TANGENTS) var hs = array<vec4<f32>, 4>(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    @if(VERTEX_TANGENTS) if (hid.x >= 0) {
         ha = textureSampleLevel(alpha_array, splat_samp, auv, ai + 1, 0.0);
         ha = select(vec4<f32>(0.0), ha, hid >= vec4<i32>(0));
     }
-    for (var k = 0; k < 4; k++) {
+    @if(VERTEX_TANGENTS) for (var k = 0; k < 4; k++) {
         if (ha[k] > 0.0) {
             hs[k] = textureSampleGrad(layer_array, splat_samp, tiled, hid[k], hgx, hgy);
             color = mix(color, hs[k].rgb, ha[k]);
         }
     }
-#endif
 
     // Steep faces: the chunk's planar UVs stretch a texel down a cliff, so past ~45 degrees the
     // same splat is re-sampled projected sideways (two axes, blended by the normal) at the layer's
@@ -506,22 +498,20 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         var ss = array<vec3<f32>, 8>(s0.rgb, s1.rgb, s2.rgb, s3.rgb, vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
         var lis = array<i32, 8>(li.x, li.y, li.z, li.w, 0, 0, 0, 0);
         var nl = 4;
-#ifdef VERTEX_TANGENTS
         // Layers 4 to 7 cover what is under them: the first four keep what those leave.
-        let keep_lo = (1.0 - ha.x) * (1.0 - ha.y) * (1.0 - ha.z) * (1.0 - ha.w);
-        for (var k = 0; k < 4; k++) {
+        @if(VERTEX_TANGENTS) let keep_lo = (1.0 - ha.x) * (1.0 - ha.y) * (1.0 - ha.z) * (1.0 - ha.w);
+        @if(VERTEX_TANGENTS) for (var k = 0; k < 4; k++) {
             ws[k] = ws[k] * keep_lo;
         }
-        ws[4] = ha.x * (1.0 - ha.y) * (1.0 - ha.z) * (1.0 - ha.w);
-        ws[5] = ha.y * (1.0 - ha.z) * (1.0 - ha.w);
-        ws[6] = ha.z * (1.0 - ha.w);
-        ws[7] = ha.w;
-        for (var k = 0; k < 4; k++) {
+        @if(VERTEX_TANGENTS) ws[4] = ha.x * (1.0 - ha.y) * (1.0 - ha.z) * (1.0 - ha.w);
+        @if(VERTEX_TANGENTS) ws[5] = ha.y * (1.0 - ha.z) * (1.0 - ha.w);
+        @if(VERTEX_TANGENTS) ws[6] = ha.z * (1.0 - ha.w);
+        @if(VERTEX_TANGENTS) ws[7] = ha.w;
+        @if(VERTEX_TANGENTS) for (var k = 0; k < 4; k++) {
             ss[4 + k] = hs[k].rgb;
             lis[4 + k] = max(hid[k], 0);
         }
-        nl = 8;
-#endif
+        @if(VERTEX_TANGENTS) nl = 8;
         // Anti-repeat: a larger, rotated second sample fades in with distance (matched layers only).
         let far_f = smoothstep(PBR_FAR_NEAR, PBR_FAR_FULL, dist) * t.tune.z;
         let rot = mat2x2<f32>(vec2<f32>(0.8, 0.6), vec2<f32>(-0.6, 0.8));
@@ -630,13 +620,12 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     cz = mix(cz, textureSampleBias(layer_array, splat_samp, uz, li.y, view.mip_bias).rgb, a.r);
     cz = mix(cz, textureSampleBias(layer_array, splat_samp, uz, li.z, view.mip_bias).rgb, a.g);
     cz = mix(cz, textureSampleBias(layer_array, splat_samp, uz, li.w, view.mip_bias).rgb, a.b);
-#ifdef VERTEX_TANGENTS
     // Layers 4 to 7 on the side projections too, only where they show and only on a slope that uses them.
-    let uxgx = dpdx(ux) * hbias;
-    let uxgy = dpdy(ux) * hbias;
-    let uzgx = dpdx(uz) * hbias;
-    let uzgy = dpdy(uz) * hbias;
-    if (steep_col > 0.0) {
+    @if(VERTEX_TANGENTS) let uxgx = dpdx(ux) * hbias;
+    @if(VERTEX_TANGENTS) let uxgy = dpdy(ux) * hbias;
+    @if(VERTEX_TANGENTS) let uzgx = dpdx(uz) * hbias;
+    @if(VERTEX_TANGENTS) let uzgy = dpdy(uz) * hbias;
+    @if(VERTEX_TANGENTS) if (steep_col > 0.0) {
         for (var k = 0; k < 4; k++) {
             if (ha[k] > 0.0) {
                 cx = mix(cx, textureSampleGrad(layer_array, splat_samp, ux, hid[k], uxgx, uxgy).rgb, ha[k]);
@@ -644,7 +633,6 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
             }
         }
     }
-#endif
     let side_w = abs(wn.x) / max(abs(wn.x) + abs(wn.z), 1e-4);
     // Slow light/dark banks across the face break the remaining repeat.
     let macro_v = 0.80 + 0.40 * tp_noise(vec2<f32>(wp.x + wp.z, wp.y * 1.7) / 38.0);
@@ -686,13 +674,11 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     specmask = mix(specmask, s1.a, a.r);
     specmask = mix(specmask, s2.a, a.g);
     specmask = mix(specmask, s3.a, a.b);
-#ifdef VERTEX_TANGENTS
-    for (var k = 0; k < 4; k++) {
+    @if(VERTEX_TANGENTS) for (var k = 0; k < 4; k++) {
         if (ha[k] > 0.0) {
             specmask = mix(specmask, hs[k].a, ha[k]);
         }
     }
-#endif
 
     color *= in.tint;
     var primary = in.primary;
@@ -711,12 +697,10 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         primary = clamp(in.non_sun + in.sun * sun_visibility, vec3<f32>(0.0), vec3<f32>(1.0));
     }
 
-#ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
     // Rebuild before the clamp; point lights and sunlight remain unoccluded.
-    let ao = textureLoad(screen_space_ambient_occlusion_texture, vec2<i32>(in.clip_position.xy), 0).r;
-    primary = clamp(in.non_sun + in.sun * sun_visibility - wow_light.light_ambient.rgb * (1.0 - ao),
+    @if(SCREEN_SPACE_AMBIENT_OCCLUSION) let ao = textureLoad(screen_space_ambient_occlusion_texture, vec2<i32>(in.clip_position.xy), 0).r;
+    @if(SCREEN_SPACE_AMBIENT_OCCLUSION) primary = clamp(in.non_sun + in.sun * sun_visibility - wow_light.light_ambient.rgb * (1.0 - ao),
         vec3<f32>(0.0), vec3<f32>(1.0));
-#endif
 
     // Ground PBR relief: the detail normal's sun N.L change scales the whole lit term, so it still shows
     // where the per-vertex sum is already clamped at white (bright daylight). Both factors are 1 elsewhere.
@@ -936,12 +920,10 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         tuned = vec3<f32>(dbg_fog);
     } else if (dbg > 2.5) {
         var dc = vec3<f32>(dot(tuned, vec3<f32>(0.3, 0.55, 0.15))) * 0.6;
-#ifdef VERTEX_TANGENTS
-        dc = mix(dc, vec3<f32>(1.0, 0.1, 0.1), ha.x);
-        dc = mix(dc, vec3<f32>(0.1, 1.0, 0.1), ha.y);
-        dc = mix(dc, vec3<f32>(0.15, 0.3, 1.0), ha.z);
-        dc = mix(dc, vec3<f32>(1.0, 0.9, 0.1), ha.w);
-#endif
+        @if(VERTEX_TANGENTS) dc = mix(dc, vec3<f32>(1.0, 0.1, 0.1), ha.x);
+        @if(VERTEX_TANGENTS) dc = mix(dc, vec3<f32>(0.1, 1.0, 0.1), ha.y);
+        @if(VERTEX_TANGENTS) dc = mix(dc, vec3<f32>(0.15, 0.3, 1.0), ha.z);
+        @if(VERTEX_TANGENTS) dc = mix(dc, vec3<f32>(1.0, 0.9, 0.1), ha.w);
         tuned = dc;
     }
 

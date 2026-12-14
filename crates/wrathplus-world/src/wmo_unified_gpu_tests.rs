@@ -5,8 +5,8 @@ use bevy::render::renderer::{initialize_renderer, RenderDevice, RenderQueue};
 use bevy::render::settings::{Backends, WgpuSettings};
 use std::{borrow::Cow, time::Duration};
 
-const MODEL: &str = include_str!("../../wrathplus-assets/src/shaders/wow_model.wgsl");
-const RETAINED: &str = include_str!("shaders/static_gx.wgsl");
+const MODEL: &str = include_str!("../../wrathplus-assets/src/shaders/wow_model.wesl");
+const RETAINED: &str = include_str!("shaders/static_gx.wesl");
 const FUNCTION: &str = "wmo_unified_light";
 
 struct Case {

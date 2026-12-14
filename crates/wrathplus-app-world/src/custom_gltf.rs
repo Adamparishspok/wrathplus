@@ -221,19 +221,19 @@ impl Plugin for CustomGltfPlugin {
             app.init_resource::<wrathplus_world::weather::ForcedIndoors>();
             app.init_resource::<GrassSettings>();
             if cover_fx::enabled() {
-                bevy::asset::embedded_asset!(app, "cover_fx.wgsl");
+                bevy::asset::embedded_asset!(app, "cover_fx.wesl");
                 app.add_plugins(MaterialPlugin::<cover_fx::CoverMaterial>::default());
                 if cover_fx::push_on() {
                     app.add_systems(Update, cover_fx::update_push);
                 }
             }
             app.add_plugins(contact::ContactPlugin);
-            bevy::asset::embedded_asset!(app, "terrain_rock.wgsl");
+            bevy::asset::embedded_asset!(app, "terrain_rock.wesl");
             app.add_plugins(MaterialPlugin::<terrain_rock::TerrainRockMaterial>::default())
                 .init_resource::<terrain_rock::TerrainRockKit>()
                 .add_systems(Update, (terrain_rock::retune, terrain_rock::retune_terrain));
             if tree_lod::enabled() {
-                bevy::asset::embedded_asset!(app, "tree_card.wgsl");
+                bevy::asset::embedded_asset!(app, "tree_card.wesl");
                 app.add_plugins(MaterialPlugin::<tree_lod::TreeCardMaterial>::default());
                 app.add_systems(Update, (place_props, tree_lod::stream_lod, scatter::stream_scatter, cull_far_props, indoors).chain());
             } else {

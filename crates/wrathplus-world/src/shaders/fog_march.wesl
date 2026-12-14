@@ -10,9 +10,10 @@
 //                 frame as `scene * a + rgb` by the pipeline's blend state (One, SrcAlpha).
 // Colours are raw gamma values, like every Classic world shader's output.
 
-#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
-#import bevy_render::view::View
-#import bevy_pbr::mesh_view_types::{Lights, DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT}
+import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
+import bevy_render::view::View;
+import bevy_pbr::render::mesh_view_types::Lights;
+import bevy_pbr::render::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT;
 
 struct FogMarchParams {
     // rgb fog body colour, a overall density (per yard at the base height)
@@ -58,22 +59,15 @@ struct FogMarchParams {
 @group(0) @binding(1) var<uniform> lights: Lights;
 @group(0) @binding(2) var shadow_maps: texture_depth_2d_array;
 @group(0) @binding(3) var shadow_sampler: sampler_comparison;
-#ifdef MULTISAMPLED
-@group(0) @binding(4) var scene_depth: texture_depth_multisampled_2d;
-#else
-@group(0) @binding(4) var scene_depth: texture_depth_2d;
-#endif
+@if(MULTISAMPLED) @group(0) @binding(4) var scene_depth: texture_depth_multisampled_2d;
+@if(!MULTISAMPLED) @group(0) @binding(4) var scene_depth: texture_depth_2d;
 @group(0) @binding(5) var<uniform> params: FogMarchParams;
 @group(0) @binding(6) var noise_tex: texture_3d<f32>;
 @group(0) @binding(7) var noise_sampler: sampler;
-#ifdef COMPOSITE
-@group(0) @binding(8) var fog_tex: texture_2d<f32>;
-#endif
-#ifdef RESOLVE
-@group(0) @binding(8) var raw_tex: texture_2d<f32>;
-@group(0) @binding(9) var history_tex: texture_2d<f32>;
-@group(0) @binding(10) var history_sampler: sampler;
-#endif
+@if(COMPOSITE) @group(0) @binding(8) var fog_tex: texture_2d<f32>;
+@if(RESOLVE) @group(0) @binding(8) var raw_tex: texture_2d<f32>;
+@if(RESOLVE) @group(0) @binding(9) var history_tex: texture_2d<f32>;
+@if(RESOLVE) @group(0) @binding(10) var history_sampler: sampler;
 
 fn load_depth(pixel: vec2<i32>) -> f32 {
     let size = vec2<i32>(textureDimensions(scene_depth));
@@ -369,13 +363,11 @@ fn march(pixel: vec2<f32>, depth: f32) -> Marched {
     return acc;
 }
 
-
-#ifdef COMPOSITE
 // Screen-space ambient occlusion from the scene depth (round 4, contact grounding): the Classic lighting path has no ambient
 // term of its own to occlude, so the occlusion is multiplied over the finished frame in the composite. Twelve taps on a spiral
 // of about 1.4 yd world radius, a normal from the depth gradient, each tap counted by how far it rises above the surface
 // plane and faded by its distance (so a far wall does not darken a near floor); per-pixel rotation, no blur.
-fn ao_at(pixel: vec2<i32>, depth: f32) -> f32 {
+@if(COMPOSITE) fn ao_at(pixel: vec2<i32>, depth: f32) -> f32 {
     if depth <= 0.0 || params.mist_color.a <= 0.0 {
         return 0.0;
     }
@@ -425,12 +417,9 @@ fn ao_at(pixel: vec2<i32>, depth: f32) -> f32 {
     }
     return clamp(occ / f32(TAPS) * params.ao_shape.y, 0.0, 1.0) * fade * params.mist_color.a;
 }
-#endif
 
-
-#ifdef COMPOSITE
 // The surface normal from the depth gradient, facing the eye (the same construction as `ao_at`).
-fn surf_normal(pixel: vec2<i32>, depth: f32) -> vec3<f32> {
+@if(COMPOSITE) fn surf_normal(pixel: vec2<i32>, depth: f32) -> vec3<f32> {
     let centre = vec2<f32>(pixel) + vec2<f32>(0.5);
     let p = world_at(centre, depth);
     let dx0 = load_depth(pixel + vec2<i32>(-1, 0));
@@ -452,14 +441,14 @@ fn surf_normal(pixel: vec2<i32>, depth: f32) -> vec3<f32> {
 // at 12, 38 and 110 yd. A layer shows only where the scene is behind its plane, so the near drops pass over the far hills
 // and not over the wall in front of the camera; the farther the layer, the finer and paler its streaks, which add up to a
 // grey curtain over the distance. `time` comes from the fog's wind drift (0.0129 per second).
-fn rain_hash(p: vec2<i32>) -> f32 {
+@if(COMPOSITE) fn rain_hash(p: vec2<i32>) -> f32 {
     var h = u32(p.x) * 374761393u + u32(p.y) * 668265263u;
     h = (h ^ (h >> 13u)) * 1274126177u;
     h = h ^ (h >> 16u);
     return f32(h) * (1.0 / 4294967295.0);
 }
 
-fn rain_sheets(pixel: vec2<i32>, dist: f32) -> f32 {
+@if(COMPOSITE) fn rain_sheets(pixel: vec2<i32>, dist: f32) -> f32 {
     let rain = params.spray_info.w;
     if rain <= 0.0 {
         return 0.0;
@@ -496,10 +485,8 @@ fn rain_sheets(pixel: vec2<i32>, dist: f32) -> f32 {
     }
     return sum * rain;
 }
-#endif
 
-#ifdef MARCH
-@fragment
+@if(MARCH) @fragment
 fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // This target is 1/scale of the scene's size: its pixel (x, y) stands on scene pixel (x, y) * scale.
     let pixel = floor(in.position.xy) * target_scale();
@@ -511,10 +498,8 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     return vec4<f32>(m.light, m.left);
 }
-#endif
 
-#ifdef COMPOSITE
-@fragment
+@if(COMPOSITE) @fragment
 fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(floor(in.position.xy));
     let depth = load_depth(pixel);
@@ -610,10 +595,8 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     return fog;
 }
-#endif
 
-#ifdef RESOLVE
-@fragment
+@if(RESOLVE) @fragment
 fn fs_resolve(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let at = vec2<i32>(floor(in.position.xy));
     let size = vec2<i32>(textureDimensions(raw_tex));
@@ -651,4 +634,3 @@ fn fs_resolve(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let history = clamp(textureSampleLevel(history_tex, history_sampler, uv, 0.0), lo, hi);
     return mix(history, raw, params.misc.w);
 }
-#endif

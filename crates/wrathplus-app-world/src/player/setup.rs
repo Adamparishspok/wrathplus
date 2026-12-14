@@ -37,6 +37,8 @@ fn spawn_fallback_camera(
 ) {
     let mut camera = commands.spawn((
         Camera3d::default(),
+        // Bevy 0.20 made this opt-in; the liquid shader reads `view_transmission_texture`.
+        bevy::pbr::ScreenSpaceTransmission::default(),
         WorldCamera,
         // The player's level: `Camera` requires `Msaa`, which would default to `Sample4`.
         msaa,
@@ -99,6 +101,8 @@ pub(super) fn setup_player(
     let cam_far = CAM_FAR;
     let mut world_cam = commands.spawn((
         Camera3d::default(),
+        // Bevy 0.20 made this opt-in; the liquid shader reads `view_transmission_texture`.
+        bevy::pbr::ScreenSpaceTransmission::default(),
         // The portrait booths are `Camera3d`s too: viewer queries filter on this marker.
         WorldCamera,
         // `gxMultisample` is read once: the reference latches it, pending until the next launch,

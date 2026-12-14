@@ -1,5 +1,6 @@
 // Plus world-only postprocess. Stock FFX shader remains untouched.
-#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
+
+import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
 @group(0) @binding(0) var in_tex: texture_2d<f32>;
 @group(0) @binding(1) var in_samp: sampler;
@@ -20,17 +21,12 @@ struct FfxCombine {
 @group(0) @binding(4) var wave_tex: texture_2d<f32>;
 @group(0) @binding(5) var wave_samp: sampler;
 
-
-
 // Plus filters operate in linear light, never on UI or booth targets.
 fn decode_sample(uv: vec2<f32>) -> vec4<f32> {
     let c = textureSample(in_tex, in_samp, uv);
-#ifdef LINEAR_IN
     // A linear HDR world frame (`ModernLighting::linear_hdr`): already linear light.
-    return vec4<f32>(max(c.rgb, vec3<f32>(0.0)), c.a);
-#else
-    return vec4<f32>(srgb_to_linear(max(c.rgb, vec3<f32>(0.0))), c.a);
-#endif
+    @if(LINEAR_IN) return vec4<f32>(max(c.rgb, vec3<f32>(0.0)), c.a);
+    @if(!LINEAR_IN) return vec4<f32>(srgb_to_linear(max(c.rgb, vec3<f32>(0.0))), c.a);
 }
 
 @fragment
@@ -85,12 +81,9 @@ fn combine_out(outg: vec3<f32>, alpha: f32, frag_coord: vec2<f32>) -> vec4<f32> 
         vec3<f32>(0.0),
         vec3<f32>(1.0),
     );
-#ifdef GAMMA_OUT
     // The UI camera's ground pass stores premultiplied bytes like `ui_quad.wgsl`; the lane decodes.
-    return vec4<f32>(dithered * alpha, alpha);
-#else
-    return vec4<f32>(srgb_to_linear(dithered), alpha);
-#endif
+    @if(GAMMA_OUT) return vec4<f32>(dithered * alpha, alpha);
+    @if(!GAMMA_OUT) return vec4<f32>(srgb_to_linear(dithered), alpha);
 }
 
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
@@ -119,44 +112,35 @@ fn filmic(c: vec3<f32>) -> vec3<f32> {
 
 fn combine_body(uv: vec2<f32>, frag_coord: vec2<f32>) -> vec4<f32> {
     let scene = textureSample(in_tex, in_samp, uv);
-#ifdef LINEAR_IN
     // Already linear, and already through the camera's Bevy tonemapper when it has one.
-    let source = max(scene.rgb, vec3<f32>(0.0));
-#else
-    let source = srgb_to_linear(max(scene.rgb, vec3<f32>(0.0)));
-#endif
+    @if(LINEAR_IN) let source = max(scene.rgb, vec3<f32>(0.0));
+    @if(!LINEAR_IN) let source = srgb_to_linear(max(scene.rgb, vec3<f32>(0.0)));
     let blur = max(textureSample(blur_tex, in_samp, uv).rgb, vec3<f32>(0.0));
     var colour = mix(source, blur, ffx.lane.z);
-#ifdef PLUS_BLOOM
     // Selective highlight bloom: leaves normal daylight terrain/characters sharp while giving
     // bright emissives, lanterns, spells, crystals, and sunlit sky a soft hue-preserving halo.
-    let brightness = max(blur.r, max(blur.g, blur.b));
-    let knee = clamp(brightness - 0.68 + 0.22, 0.0, 0.44);
-    let soft = knee * knee / 0.88;
-    let contribution = max(brightness - 0.68, soft) / max(brightness, 0.0001);
-    colour += blur * contribution * (0.18 + 0.14 * clamp(ffx.lane.x, 0.0, 1.0));
-#endif
-#ifdef PLUS_TONE_MAPPING
-    colour = filmic(colour);
-#endif
-#ifdef PLUS_COLOUR_GRADING
+    @if(PLUS_BLOOM) let brightness = max(blur.r, max(blur.g, blur.b));
+    @if(PLUS_BLOOM) let knee = clamp(brightness - 0.68 + 0.22, 0.0, 0.44);
+    @if(PLUS_BLOOM) let soft = knee * knee / 0.88;
+    @if(PLUS_BLOOM) let contribution = max(brightness - 0.68, soft) / max(brightness, 0.0001);
+    @if(PLUS_BLOOM) colour += blur * contribution * (0.18 + 0.14 * clamp(ffx.lane.x, 0.0, 1.0));
+    @if(PLUS_TONE_MAPPING) colour = filmic(colour);
     // Painterly fantasy grade: gentle selective vibrance, subtle cool shadow / warm sun split-tone,
     // and light micro-contrast with neutral overall brightness (no dimming).
-    let luma = dot(colour, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let max_c = max(colour.r, max(colour.g, colour.b));
-    let min_c = min(colour.r, min(colour.g, colour.b));
-    let sat = (max_c - min_c) / max(max_c, 0.001);
-    let vibrance = 1.0 + 0.10 * (1.0 - clamp(sat, 0.0, 1.0));
-    colour = max(mix(vec3<f32>(luma), colour, vibrance), vec3<f32>(0.0));
-    let split = mix(
+    @if(PLUS_COLOUR_GRADING) let luma = dot(colour, vec3<f32>(0.2126, 0.7152, 0.0722));
+    @if(PLUS_COLOUR_GRADING) let max_c = max(colour.r, max(colour.g, colour.b));
+    @if(PLUS_COLOUR_GRADING) let min_c = min(colour.r, min(colour.g, colour.b));
+    @if(PLUS_COLOUR_GRADING) let sat = (max_c - min_c) / max(max_c, 0.001);
+    @if(PLUS_COLOUR_GRADING) let vibrance = 1.0 + 0.10 * (1.0 - clamp(sat, 0.0, 1.0));
+    @if(PLUS_COLOUR_GRADING) colour = max(mix(vec3<f32>(luma), colour, vibrance), vec3<f32>(0.0));
+    @if(PLUS_COLOUR_GRADING) let split = mix(
         vec3<f32>(0.97, 0.99, 1.03),
         vec3<f32>(1.03, 1.01, 0.97),
         smoothstep(0.05, 0.75, clamp(luma, 0.0, 1.0)),
     );
-    colour *= split;
-    let c01 = clamp(colour, vec3<f32>(0.0), vec3<f32>(1.0));
-    colour = mix(colour, c01 * c01 * (3.0 - 2.0 * c01), 0.08);
-#endif
+    @if(PLUS_COLOUR_GRADING) colour *= split;
+    @if(PLUS_COLOUR_GRADING) let c01 = clamp(colour, vec3<f32>(0.0), vec3<f32>(1.0));
+    @if(PLUS_COLOUR_GRADING) colour = mix(colour, c01 * c01 * (3.0 - 2.0 * c01), 0.08);
     var gamma = linear_to_srgb(max(colour, vec3<f32>(0.0)));
     if (ffx.lane.y > 0.0) {
         // Preserve the player's death-state identity after the world-only Plus look.

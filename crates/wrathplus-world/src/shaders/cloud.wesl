@@ -4,11 +4,13 @@
 // 6-octave fbm with a soft threshold (billowy edges), a self-shadow tap toward the sun (lit tops,
 // shaded bellies, bright rims) and a slow drift. Depth is the far pin in `sky_vertex.wgsl`.
 
-#import bevy_pbr::forward_io::VertexOutput
-#import bevy_pbr::mesh_view_bindings::{globals, lights, view}
+import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::mesh_view_bindings::globals;
+import bevy_pbr::render::mesh_view_bindings::lights;
+import bevy_pbr::render::mesh_view_bindings::view;
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var cloud_tex: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(101) var cloud_samp: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var cloud_tex: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var cloud_samp: sampler;
 // The painted lane (`PaintedSky`), all zero when off: weather x on, y cover, z flash, w storm;
 // light rgb the sun or moon colour, w 1 by day.
 struct CloudWeather {
@@ -17,11 +19,11 @@ struct CloudWeather {
     deck: vec4<f32>, // the overcast deck: rgb the fog colour, w 1 on
     l2: vec4<f32>,   // LAB_LIGHT2: x 1 on (cloud volume lane), else the stock look
 };
-@group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> cw: CloudWeather;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var<uniform> cw: CloudWeather;
 // The half-resolution volumetric lane (`cloud_march.wgsl`), read when `weather.x` is 3:
 // r opacity, g lit share, b thickness, a cirrus.
-@group(#{MATERIAL_BIND_GROUP}) @binding(103) var march_tex: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(104) var march_samp: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var march_tex: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var march_samp: sampler;
 
 // Hue-preserving highlight shoulder on the brightest channel (the day sky and cloud tops clipped to 255: no cloud
 // detail, cyan horizon). Dark values pass through, so night and dusk are untouched.
@@ -126,9 +128,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let ray = normalize(in.world_position.xyz - view.world_position.xyz);
     let dir = select(normalize(in.world_normal), ray, painted);
     var a_rim = 1.0;
-#ifdef VERTEX_COLORS
-    a_rim = in.color.a; // the dome's rim fade (ring alphas)
-#endif
+    @if(VERTEX_COLORS) a_rim = in.color.a; // the dome's rim fade (ring alphas)
     // Clouds rebuild (`l2.y`, on unless LAB_CLOUDS_OLD=1): the march (cloud_march.wgsl `march_v2`) carries premultiplied
     // linear radiance and alpha from a real ray march; here it is only decoded to the frame's space and composited.
     // No rim, edge or slope terms: a cloud's edge is wherever its density thins.

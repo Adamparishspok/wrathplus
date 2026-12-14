@@ -1,28 +1,30 @@
 // Rock props in the terrain's own look (custom_gltf/terrain_rock.rs): the cliff rock tile triplanar in world space, the moss tile
 // over the up-facing parts, both normal maps blended with the whiteout method, then the stock lighting, shadows and fog.
-#import bevy_pbr::{
-    forward_io::{VertexOutput, FragmentOutput},
-    pbr_fragment::pbr_input_from_standard_material,
-    pbr_functions::main_pass_post_lighting_processing,
-}
-#import bevy_pbr::mesh_view_bindings::{lights, view}
-#import bevy_pbr::{shadows, mesh_view_types}
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var rock_albedo_t: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(101) var rock_albedo_s: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(102) var rock_normal_t: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(103) var rock_normal_s: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(104) var moss_albedo_t: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(105) var moss_albedo_s: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(106) var moss_normal_t: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(107) var moss_normal_s: sampler;
+import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::forward_io::FragmentOutput;
+import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
+import bevy_pbr::render::pbr_functions::main_pass_post_lighting_processing;
+import bevy_pbr::render::mesh_view_bindings::lights;
+import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::shadows;
+import bevy_pbr::render::mesh_view_types;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var rock_albedo_t: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var rock_albedo_s: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var rock_normal_t: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var rock_normal_s: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var moss_albedo_t: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var moss_albedo_s: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var moss_normal_t: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var moss_normal_s: sampler;
 // x = tile size (world units per repeat), y = moss start, z = moss full (up-normal), w = moss strength
-@group(#{MATERIAL_BIND_GROUP}) @binding(108) var<uniform> params: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var<uniform> params: vec4<f32>;
 // The world's own light, as the terrain takes it: ambient and sun colour (gamma-space units, sum clamps at 1) and the
 // direction the sunlight travels.
-@group(#{MATERIAL_BIND_GROUP}) @binding(109) var<uniform> ambient: vec4<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(110) var<uniform> diffuse: vec4<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(111) var<uniform> sun_travel: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(109) var<uniform> ambient: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(110) var<uniform> diffuse: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(111) var<uniform> sun_travel: vec4<f32>;
 
 fn unpack_normal(t: vec4<f32>) -> vec3<f32> {
     return vec3<f32>(t.xy * 2.0 - 1.0, t.z * 2.0 - 1.0);

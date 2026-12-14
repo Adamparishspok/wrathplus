@@ -34,7 +34,7 @@ fn lazy_host(app: &mut App, visible: bool) -> (Entity, Entity) {
         .world_mut()
         .spawn((
             Mesh3d(stat.clone()),
-            MeshTag(crate::mesh_tag::alpha_bits(1.0)),
+            MeshTag::new(crate::mesh_tag::alpha_bits(1.0)),
             SkinnedTwin {
                 skinned,
                 stat: stat.clone(),
@@ -108,7 +108,7 @@ fn moving_parent_bounds_promote_park_and_resume_without_double_placement() {
         far: 5000.0,
         ..default()
     });
-    let frustum = bevy::camera::primitives::Frustum(bevy::math::primitives::ViewFrustum::from_clip_from_world(
+    let frustum = bevy::camera::primitives::Frustum(bevy::shape::ViewFrustum::from_clip_from_world(
         &(projection.get_clip_from_view() * GlobalTransform::from(seat).affine().inverse()),
     ));
     app.world_mut().spawn((

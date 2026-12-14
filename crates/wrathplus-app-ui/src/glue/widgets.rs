@@ -3,6 +3,7 @@
 //! action component; each falls back to a plain face with text without client art.
 
 use bevy::prelude::*;
+use crate::legacy_button::Button;
 use bevy::text::LineHeight;
 use bevy::ui_render::ui_material::MaterialNode;
 use wrathplus_ui::markup::{tokens, TokenKind};
@@ -304,7 +305,7 @@ pub(crate) fn icon_button<A: Component, I: Bundle, L: Bundle>(
     let px = |v: f32| Val::Px(v * s);
     let mut b = parent.spawn((
         action,
-        Button,
+        Button::default(),
         LockHighlight::default(),
         Node {
             width: px(38.0),
@@ -411,7 +412,7 @@ pub(crate) fn dial_arrow<A: Component>(
 ) {
     let mut b = row.spawn((
         action,
-        Button,
+        Button::default(),
         Node {
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
@@ -730,7 +731,7 @@ pub(crate) fn glue_button<A: Component>(
         action,
         GlueBtn,
         GlueDisabled(false),
-        Button,
+        Button::default(),
         Node {
             width: px(w),
             height: px(h),

@@ -33,10 +33,10 @@ const REBAKE_FRAMES: u32 = 120;
 /// A dirty cell this old (~10 s) bakes even if never quiet, so a trickle cannot starve it.
 const MAX_DIRTY_FRAMES: u32 = 600;
 
-/// Per-vertex word: the item index in bits 0..16, flag bits above, as `static_gx.wgsl` reads it.
+/// Per-vertex word: the item index in bits 0..16, flag bits above, as `static_gx.wesl` reads it.
 pub const ATTRIBUTE_GX_WORD: MeshVertexAttribute =
     MeshVertexAttribute::new("Gx_Word", 988_101, VertexFormat::Uint32);
-/// Per-vertex point-light anchor: the placement's world origin, as in `wow_model.wgsl`.
+/// Per-vertex point-light anchor: the placement's world origin, as in `wow_model.wesl`.
 pub const ATTRIBUTE_GX_ANCHOR: MeshVertexAttribute =
     MeshVertexAttribute::new("Gx_Anchor", 988_102, VertexFormat::Float32x3);
 

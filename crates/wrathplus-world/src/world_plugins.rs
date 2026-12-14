@@ -16,6 +16,9 @@ impl PluginGroup for WorldPlugins {
             // The engine's WGSL first: every material below specializes against it, and an
             // unregistered shader fails silently.
             .add(crate::shaders::plugin)
+            // wrathplus-assets' material WESL too: Bevy 0.20's `MaterialPlugin` starts loading its
+            // shaders as it is built, so they must be in the embedded registry before that.
+            .add(wrathplus_assets::materials::register_shaders)
             .add(MaterialPlugin::<TerrainMaterial>::default())
             .add(MaterialPlugin::<WowModelMaterial>::default())
             .add(crate::material_specialization::plugin)
@@ -41,12 +44,14 @@ impl PluginGroup for WorldPlugins {
             .disable::<CcdPlugin>()
             .disable::<IslandPlugin>()
             .disable::<IslandSleepingPlugin>()
-            .disable::<avian3d::dynamics::solver::joint_graph::JointGraphPlugin<FixedJoint>>()
-            .disable::<avian3d::dynamics::solver::joint_graph::JointGraphPlugin<RevoluteJoint>>()
-            .disable::<avian3d::dynamics::solver::joint_graph::JointGraphPlugin<PrismaticJoint>>()
-            .disable::<avian3d::dynamics::solver::joint_graph::JointGraphPlugin<DistanceJoint>>()
-            .disable::<avian3d::dynamics::solver::joint_graph::JointGraphPlugin<SphericalJoint>>()
+            .disable::<avian3d::dynamics::joints::joint_graph::JointGraphPlugin<FixedJoint>>()
+            .disable::<avian3d::dynamics::joints::joint_graph::JointGraphPlugin<RevoluteJoint>>()
+            .disable::<avian3d::dynamics::joints::joint_graph::JointGraphPlugin<PrismaticJoint>>()
+            .disable::<avian3d::dynamics::joints::joint_graph::JointGraphPlugin<DistanceJoint>>()
+            .disable::<avian3d::dynamics::joints::joint_graph::JointGraphPlugin<SphericalJoint>>()
             .add(WorldFoundation)
+            // Dev: `WOW_EMPTY_MESH_LOG=1` names entities given a zero-vertex mesh.
+            .add(crate::empty_mesh::plugin)
             // The per-frame transition order (Input → Stream → Present) by which the loading
             // screen covers a teleport the frame it happens.
             .add(crate::schedule::SchedulePlugin)
@@ -61,7 +66,7 @@ impl PluginGroup for WorldPlugins {
             .add(crate::occluded::OccludedFramesPlugin)
             // Exit takes the render world home first, so teardown has no frame to wait on.
             .add(crate::clean_exit::CleanExitPlugin)
-            // The skin palette: every rig's joint matrices, skinned in `wow_model.wgsl` in place of
+            // The skin palette: every rig's joint matrices, skinned in `wow_model.wesl` in place of
             // Bevy's `SkinnedMesh`.
             .add(crate::rig_palette::plugin)
             // The rig machinery the palette reads: pose evaluation, composition and the global

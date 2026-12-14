@@ -5,7 +5,7 @@
 // count source texels from texel-centre UVs, with no half-texel shift. The math runs on gamma
 // bytes, and every scene read clamps to 1.0 because the float target does not saturate.
 
-#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
+import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
 @group(0) @binding(0) var in_tex: texture_2d<f32>;
 @group(0) @binding(1) var in_samp: sampler;
@@ -29,8 +29,6 @@ struct FfxCombine {
 // The 128×128 wave LUT and its repeat sampler: bound on every combine, sampled only underwater.
 @group(0) @binding(4) var wave_tex: texture_2d<f32>;
 @group(0) @binding(5) var wave_samp: sampler;
-
-
 
 // Box4, full → ¼: four bilinear taps over a 4×4 footprint (`0xce89cc`), each clamped to 1.0 like
 // the reference's byte target; an unclamped super-white would square into a hard glow disc.
@@ -87,12 +85,9 @@ fn combine_out(outg: vec3<f32>, alpha: f32, frag_coord: vec2<f32>) -> vec4<f32> 
         vec3<f32>(0.0),
         vec3<f32>(1.0),
     );
-#ifdef GAMMA_OUT
     // The UI camera's ground pass stores premultiplied bytes like `ui_quad.wgsl`; the lane decodes.
-    return vec4<f32>(dithered * alpha, alpha);
-#else
-    return vec4<f32>(srgb_to_linear(dithered), alpha);
-#endif
+    @if(GAMMA_OUT) return vec4<f32>(dithered * alpha, alpha);
+    @if(!GAMMA_OUT) return vec4<f32>(srgb_to_linear(dithered), alpha);
 }
 
 // Both combines, at the plain or the warped UV; `frag_coord` stays unwarped for the dither.

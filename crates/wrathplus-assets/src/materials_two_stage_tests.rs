@@ -1,6 +1,6 @@
 //! The Wrath second texture stage: the sphere map, the shader ABI and the combiner programs.
 
-// CPU twin of the Wrath-only environment stage in wow_model.wgsl.
+// CPU twin of the Wrath-only environment stage in wow_model.wesl.
 fn sphere_uv(p: bevy::math::Vec3, n: bevy::math::Vec3) -> bevy::math::Vec2 {
     let i = p.normalize();
     let n = n.normalize();
@@ -30,7 +30,7 @@ fn wrath_stage_two_sphere_map_known_reflections() {
     assert!(grazing.is_finite());
     assert!(grazing.x > 0.99 && grazing.x <= 1.0);
     assert_eq!(grazing.y, 0.5);
-    let source = include_str!("shaders/wow_model.wgsl");
+    let source = include_str!("shaders/wow_model.wesl");
     assert!(source.contains("reflect(normalize(p_view), n_view)"));
     assert!(source.contains("length(refl + vec3<f32>(0.0, 0.0, 1.0))"));
     assert!(source.contains("if (m.stage2.x > 0.5 && m.stage2.z > 2.0)"));
@@ -43,13 +43,13 @@ fn wrath_stage_two_sphere_map_known_reflections() {
 /// is; Add sums the alphas, AddNA keeps the first stage's.
 #[test]
 fn stage_two_add_matches_the_installed_combiner_programs() {
-    let forward = include_str!("shaders/wow_model.wgsl");
+    let forward = include_str!("shaders/wow_model.wesl");
     assert!(forward.contains("stage_add = t.rgb;"));
     assert!(
         !forward.contains("stage_add *="),
         "the added texel takes no tint and no primary colour"
     );
-    let shadow = include_str!("shaders/wow_shadow.wgsl");
+    let shadow = include_str!("shaders/wow_shadow.wesl");
     assert!(shadow.contains("if (op == 3u) {\n            alpha += a1;"));
     // Combiners_Add_Mod (op 8): `t1·(primary + t0)`, the t0·t1 term outside the lit primary.
     assert!(forward.contains("stage_add = t0.rgb * t.rgb;"));
@@ -107,8 +107,8 @@ fn stage_two_add_matches_the_installed_combiner_programs() {
 
 #[test]
 fn both_shader_parameter_layouts_match_rust_stage_order() {
-    let forward = include_str!("shaders/wow_model.wgsl");
-    let shadow = include_str!("shaders/wow_shadow.wgsl");
+    let forward = include_str!("shaders/wow_model.wesl");
+    let shadow = include_str!("shaders/wow_shadow.wesl");
     let fields = [
         "clutter_fade",
         "model_flags",

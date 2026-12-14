@@ -8,6 +8,7 @@
 //! Labelled: `GlueFontCharacterCreate`'s `spacing="1.5"` line gap is not applied.
 
 use bevy::prelude::*;
+use crate::legacy_button::Button;
 use bevy::ui::FocusPolicy;
 use bevy::ui_render::ui_material::MaterialNode;
 
@@ -209,7 +210,7 @@ fn scrollbar(pane: &mut ChildSpawnerCommands, sc: &ScrollArt, scroll: Entity, s:
                 up,
                 step: bar_h * s / 2.0,
             },
-            Button,
+            Button::default(),
             // Disabled at the end of travel: `scroll_visuals` writes it and `glue_hilights`
             // reads it, so the sheen goes with the arrow.
             crate::glue::widgets::GlueDisabled(false),
@@ -240,7 +241,7 @@ fn scrollbar(pane: &mut ChildSpawnerCommands, sc: &ScrollArt, scroll: Entity, s:
                 scroll,
                 travel: (bar_h - 24.0) * s,
             },
-            Button,
+            Button::default(),
             ImageNode {
                 image: sc.knob.0.clone(),
                 rect: Some(tc_rect(sc.knob.1, [0.2, 0.8, 0.125, 0.875])),

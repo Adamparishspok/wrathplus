@@ -7,10 +7,10 @@
 //               frame's 3x3 neighbourhood, so the moving offset averages out instead of leaving streaks.
 // The clouds lie at infinity, so only the ray's direction matters: no depth, no camera position.
 
-#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
-#import bevy_render::view::View
-#import bevy_render::globals::Globals
-#import bevy_pbr::mesh_view_types::Lights
+import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
+import bevy_render::view::View;
+import bevy_render::globals::Globals;
+import bevy_pbr::render::mesh_view_types::Lights;
 
 struct CloudMarchParams {
     // x cloud cover (the dome's max of cover and storm), y frame offset 0..1,
@@ -39,26 +39,22 @@ struct CloudMarchParams {
 @group(0) @binding(1) var<uniform> lights: Lights;
 @group(0) @binding(2) var<uniform> globals: Globals;
 @group(0) @binding(3) var<uniform> params: CloudMarchParams;
-#ifdef MARCH
 // A tileable 64^3 volume built once on the CPU (`cloud_march.rs`): r Perlin-Worley (the mass), g b a inverted
 // Worley at 4, 8 and 16 cells (billows, cauliflower, wisps).
-@group(0) @binding(4) var noise3: texture_3d<f32>;
-@group(0) @binding(5) var noise_s: sampler;
+@if(MARCH) @group(0) @binding(4) var noise3: texture_3d<f32>;
+@if(MARCH) @group(0) @binding(5) var noise_s: sampler;
 // The 2D weather map (r cumulus coverage, g cumulus type, b altocumulus, a cirrus), tileable, same repeating sampler.
-@group(0) @binding(6) var weather_tex: texture_2d<f32>;
-@group(0) @binding(8) var detail_tex: texture_2d<f32>;
+@if(MARCH) @group(0) @binding(6) var weather_tex: texture_2d<f32>;
+@if(MARCH) @group(0) @binding(8) var detail_tex: texture_2d<f32>;
 // The sky director's cloud actors (`sky_actors.rs`): row 0 [count, billow-frame origin xyz]; per actor two rows
 // [centre xyz, bound] and [first puff row, puffs, base y, billow]; per puff [xyz, r]. All camera-relative, yards.
-struct SkyActors {
+@if(MARCH) struct SkyActors {
     rows: array<vec4<f32>, 989>,
 }
-@group(0) @binding(7) var<uniform> sky: SkyActors;
-#endif
-#ifdef RESOLVE
-@group(0) @binding(4) var raw_tex: texture_2d<f32>;
-@group(0) @binding(5) var history_tex: texture_2d<f32>;
-@group(0) @binding(6) var history_sampler: sampler;
-#endif
+@if(MARCH) @group(0) @binding(7) var<uniform> sky: SkyActors;
+@if(RESOLVE) @group(0) @binding(4) var raw_tex: texture_2d<f32>;
+@if(RESOLVE) @group(0) @binding(5) var history_tex: texture_2d<f32>;
+@if(RESOLVE) @group(0) @binding(6) var history_sampler: sampler;
 
 // --- copied from cloud.wgsl: keep in step ---
 
@@ -128,19 +124,18 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
     return normalize(mat3x3<f32>(w[0].xyz, w[1].xyz, w[2].xyz) * (v.xyz / v.w));
 }
 
-#ifdef MARCH
 // Cumulus: a low-frequency coverage map (Perlin-Worley) shaped by a height profile (flat base, cauliflower top that
 // rises where the coverage is deep), eroded by billow and wisp Worley from the volume, most at the top and at the
 // thin edges. `lod` is the mip for the pixel's footprint (the deck is squashed near the horizon).
-fn mass_freq() -> f32 { return params.tune2.x; } // round 4: 0.18 -> 0.40, masses 25 degrees wide like the references, not 60
-const SLAB_K: f32 = 2.2;      // slab heights per deck unit, for the sun taps and the vertical texture axis
+@if(MARCH) fn mass_freq() -> f32 { return params.tune2.x; } // round 4: 0.18 -> 0.40, masses 25 degrees wide like the references, not 60
+@if(MARCH) const SLAB_K: f32 = 2.2;      // slab heights per deck unit, for the sun taps and the vertical texture axis
 
-fn vol_sample(q: vec2<f32>, hn: f32, lod: f32) -> vec4<f32> {
+@if(MARCH) fn vol_sample(q: vec2<f32>, hn: f32, lod: f32) -> vec4<f32> {
     return textureSampleLevel(noise3, noise_s, vec3<f32>(q.x, hn * 0.45, q.y), lod);
 }
 
 // The mass: coverage ramp (wide, so edges feather) times the height profile. x density 0..1, y coverage, z billow.
-fn mass_dens(q: vec2<f32>, hn: f32, thr: f32, lod: f32) -> vec3<f32> {
+@if(MARCH) fn mass_dens(q: vec2<f32>, hn: f32, thr: f32, lod: f32) -> vec3<f32> {
     // Two scales of weather: the mass field, and a slow bank field over it that opens clear gaps and merges banks.
     let bank = vol_sample(q * mass_freq() * 0.30, 0.5, lod).r;
     let m = vol_sample(q * mass_freq(), 0.0, lod).r + 0.52 * (bank - 0.5);
@@ -155,7 +150,7 @@ fn mass_dens(q: vec2<f32>, hn: f32, thr: f32, lod: f32) -> vec3<f32> {
     return vec3<f32>(cov * bot * tf, cov, b);
 }
 
-fn cloud_dens(q: vec2<f32>, hn: f32, thr: f32, lod: f32, fine: bool) -> f32 {
+@if(MARCH) fn cloud_dens(q: vec2<f32>, hn: f32, thr: f32, lod: f32, fine: bool) -> f32 {
     if hn < 0.0 || hn > 1.0 {
         return 0.0;
     }
@@ -183,21 +178,21 @@ fn cloud_dens(q: vec2<f32>, hn: f32, thr: f32, lod: f32, fine: bool) -> f32 {
 // and ground bounce from below by height, and fades into the horizon haze by its distance. Output: premultiplied
 // linear radiance and alpha. Mid altocumulus and high cirrus are thin single-intersection layers behind it.
 
-const V2_PLANET: f32 = 60000.0;  // yd: curvature, so the deck meets a horizon about 12 km out
-const V2_BOT: f32 = 1100.0;      // cumulus base
-const V2_TOP: f32 = 3000.0;      // tallest tower top
-const V2_ALTO: f32 = 4300.0;
-const V2_CIRRUS: f32 = 8500.0;
-const V2_WEATHER_TILE: f32 = 42000.0; // yd per weather-map tile
-const V2_BASE_TILE: f32 = 5200.0;     // yd per 3D shape-noise tile (lumps of about 1300 yd)
-const V2_DETAIL_TILE: f32 = 1300.0;   // yd per billow-noise tile
+@if(MARCH) const V2_PLANET: f32 = 60000.0;  // yd: curvature, so the deck meets a horizon about 12 km out
+@if(MARCH) const V2_BOT: f32 = 1100.0;      // cumulus base
+@if(MARCH) const V2_TOP: f32 = 3000.0;      // tallest tower top
+@if(MARCH) const V2_ALTO: f32 = 4300.0;
+@if(MARCH) const V2_CIRRUS: f32 = 8500.0;
+@if(MARCH) const V2_WEATHER_TILE: f32 = 42000.0; // yd per weather-map tile
+@if(MARCH) const V2_BASE_TILE: f32 = 5200.0;     // yd per 3D shape-noise tile (lumps of about 1300 yd)
+@if(MARCH) const V2_DETAIL_TILE: f32 = 1300.0;   // yd per billow-noise tile
 
-fn remap(v: f32, lo: f32, hi: f32) -> f32 {
+@if(MARCH) fn remap(v: f32, lo: f32, hi: f32) -> f32 {
     return clamp((v - lo) / max(hi - lo, 1e-4), 0.0, 1.0);
 }
 
 // Distance along a unit ray from a point `h` above the surface (straight up = +y) to the sphere `r` above it.
-fn shell_t(dir: vec3<f32>, h0: f32, r: f32) -> f32 {
+@if(MARCH) fn shell_t(dir: vec3<f32>, h0: f32, r: f32) -> f32 {
     let o = vec3<f32>(0.0, V2_PLANET + h0, 0.0);
     let b = dot(o, dir);
     let c = dot(o, o) - (V2_PLANET + r) * (V2_PLANET + r);
@@ -205,17 +200,17 @@ fn shell_t(dir: vec3<f32>, h0: f32, r: f32) -> f32 {
     return -b + sqrt(max(disc, 0.0));
 }
 
-fn v2_wind() -> vec2<f32> {
+@if(MARCH) fn v2_wind() -> vec2<f32> {
     return vec2<f32>(7.0, 2.6) * globals.time;
 }
 
 // Cover fraction: the share of the weather map that carries cumulus. Fair weather about 0.40, closing with the weather.
-fn v2_cover() -> f32 {
+@if(MARCH) fn v2_cover() -> f32 {
     return clamp(0.20 + 0.06 * params.amb_bot.w + params.knob.y + 0.75 * params.misc.x, 0.05, 1.0);
 }
 
 // Cumulus density at world xz `p` and height `h` (yd above the camera's ground), 0..1. `detail` adds the billow erosion.
-fn cu_density(p: vec2<f32>, h: f32, lod: f32, detail: bool) -> f32 {
+@if(MARCH) fn cu_density(p: vec2<f32>, h: f32, lod: f32, detail: bool) -> f32 {
     let hf = (h - V2_BOT) / (V2_TOP - V2_BOT);
     if hf <= 0.0 || hf >= 1.0 {
         return 0.0;
@@ -248,19 +243,19 @@ fn cu_density(p: vec2<f32>, h: f32, lod: f32, detail: bool) -> f32 {
 }
 
 // Henyey-Greenstein, normalised so an isotropic scatter is 1.
-fn hg(cos_t: f32, g: f32) -> f32 {
+@if(MARCH) fn hg(cos_t: f32, g: f32) -> f32 {
     let g2 = g * g;
     return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * cos_t, 1e-4), 1.5);
 }
 
-fn phase2(cos_t: f32, k: f32) -> f32 {
+@if(MARCH) fn phase2(cos_t: f32, k: f32) -> f32 {
     // Forward lobe (silver lining) and a soft back lobe. `k` scales g for the multiple-scattering octaves.
     return mix(hg(cos_t, -0.15 * k), hg(cos_t, 0.60 * k), 0.45 * params.knob.w);
 }
 
 // The sun's light at a point with optical depth `tau` toward it: three octaves of multiple scattering (each deeper
 // octave dimmer, less absorbed, less directional), so the inside of a cloud is lit softly instead of going black.
-fn sun_scatter(tau: f32, cos_t: f32) -> f32 {
+@if(MARCH) fn sun_scatter(tau: f32, cos_t: f32) -> f32 {
     var s = 0.0;
     var a = 1.0;
     var b = 1.0;
@@ -275,7 +270,7 @@ fn sun_scatter(tau: f32, cos_t: f32) -> f32 {
 }
 
 // A thin single-intersection layer (altocumulus or cirrus) at height `h`: premultiplied linear radiance, alpha.
-fn thin_layer(dir: vec3<f32>, h: f32, cirrus: bool, ln: vec3<f32>, cos_t: f32) -> vec4<f32> {
+@if(MARCH) fn thin_layer(dir: vec3<f32>, h: f32, cirrus: bool, ln: vec3<f32>, cos_t: f32) -> vec4<f32> {
     let t = shell_t(dir, 0.0, h);
     let p = view.world_position.xz + dir.xz * t + v2_wind() * select(1.5, 2.6, cirrus);
     let uv = p / V2_WEATHER_TILE;
@@ -306,7 +301,7 @@ fn thin_layer(dir: vec3<f32>, h: f32, cirrus: bool, ln: vec3<f32>, cos_t: f32) -
     return vec4<f32>(mix(col, params.haze.rgb, f) * alpha, alpha);
 }
 
-fn march_v2(in: FullscreenVertexOutput, dir: vec3<f32>) -> vec4<f32> {
+@if(MARCH) fn march_v2(in: FullscreenVertexOutput, dir: vec3<f32>) -> vec4<f32> {
     let ln = normalize(params.ldir.xyz);
     let cos_t = dot(dir, ln);
     let t0 = shell_t(dir, 0.0, V2_BOT);
@@ -385,7 +380,7 @@ fn march_v2(in: FullscreenVertexOutput, dir: vec3<f32>) -> vec4<f32> {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Detail tile, triplanar on a cloud surface: height (0..1) and its gradient in world axes (per tile unit).
-fn detail_tri(q: vec3<f32>, n: vec3<f32>, lod: f32) -> vec4<f32> {
+@if(MARCH) fn detail_tri(q: vec3<f32>, n: vec3<f32>, lod: f32) -> vec4<f32> {
     var w = pow(abs(n), vec3<f32>(4.0));
     w /= max(w.x + w.y + w.z, 1e-4);
     let s = 1.0 / params.detail.y;
@@ -422,12 +417,12 @@ fn detail_tri(q: vec3<f32>, n: vec3<f32>, lod: f32) -> vec4<f32> {
 // lit/shade ramp on the normal toward the sun, a soft self-shadow ray through the actor, sky light by how far the
 // normal faces up, ground bounce on the underside, forward scatter at the silhouette toward the sun, and distance haze.
 
-fn smin(a: f32, b: f32, k: f32) -> f32 {
+@if(MARCH) fn smin(a: f32, b: f32, k: f32) -> f32 {
     let h = max(k - abs(a - b), 0.0) / k;
     return min(a, b) - h * h * k * 0.25;
 }
 
-fn actor_sdf(a: i32, p: vec3<f32>) -> f32 {
+@if(MARCH) fn actor_sdf(a: i32, p: vec3<f32>) -> f32 {
     let r1 = sky.rows[2 + a * 2];
     let i0 = i32(r1.x);
     let n = i32(r1.y);
@@ -446,7 +441,7 @@ fn actor_sdf(a: i32, p: vec3<f32>) -> f32 {
 }
 
 // Billows: inverted Worley (1 at a lump's middle) pushes the surface out into round lumps at two scales.
-fn billow(a: i32, p: vec3<f32>, lod: f32) -> f32 {
+@if(MARCH) fn billow(a: i32, p: vec3<f32>, lod: f32) -> f32 {
     let amp = sky.rows[2 + a * 2].w;
     let q = p + sky.rows[0].yzw;
     // Smoothstepped so a lump is a round dome, not a cone, and the creases between lumps stay shallow (no pitting).
@@ -457,7 +452,7 @@ fn billow(a: i32, p: vec3<f32>, lod: f32) -> f32 {
     return -amp * (0.85 * w1 + 0.35 * w2 - 0.55);
 }
 
-fn actor_full(a: i32, p: vec3<f32>, lod: f32) -> f32 {
+@if(MARCH) fn actor_full(a: i32, p: vec3<f32>, lod: f32) -> f32 {
     let d = actor_sdf(a, p);
     if d > sky.rows[2 + a * 2].w * 1.6 {
         return d;
@@ -465,7 +460,7 @@ fn actor_full(a: i32, p: vec3<f32>, lod: f32) -> f32 {
     return d + billow(a, p, lod);
 }
 
-fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f32> {
+@if(MARCH) fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f32> {
     let ln = normalize(params.ldir.xyz);
     let cos_t = dot(dir, ln);
     let count = i32(sky.rows[0].x);
@@ -629,7 +624,7 @@ fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f3
     return vec4<f32>(lum + tr * cir.rgb, 1.0 - tr * (1.0 - cir.a)) * fade;
 }
 
-@fragment
+@if(MARCH) @fragment
 fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let dir = view_ray(in.uv);
     // One march pixel's height in uv (any march resolution), taken while control flow is uniform.
@@ -728,10 +723,8 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let acc_out = smoothstep(0.03 + params.tune2.w, 0.62, acc);
     return vec4<f32>(acc_out, lit, thick, cirrus);
 }
-#endif
 
-#ifdef RESOLVE
-@fragment
+@if(RESOLVE) @fragment
 fn fs_resolve(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let at = vec2<i32>(floor(in.position.xy));
     let size = vec2<i32>(textureDimensions(raw_tex));
@@ -761,4 +754,3 @@ fn fs_resolve(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let history = clamp(textureSampleLevel(history_tex, history_sampler, uv, 0.0), lo, hi);
     return mix(history, raw, params.misc.z);
 }
-#endif

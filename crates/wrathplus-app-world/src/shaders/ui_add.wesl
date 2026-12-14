@@ -1,7 +1,8 @@
 // `alphaMode="ADD"` for the glue highlight overlays: samples the sub-rect `rect` (uv min/max) and
 // returns gamma bytes, so the `SrcAlpha, One` blend is the reference's byte add `dst + texel * a`
 // (EGxBlend 3, `glBlendFunc(GL_SRC_ALPHA, GL_ONE)`).
-#import bevy_ui::ui_vertex_output::UiVertexOutput
+
+import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
 @group(1) @binding(0) var texture: texture_2d<f32>;
 @group(1) @binding(1) var texture_sampler: sampler;

@@ -66,7 +66,7 @@ impl LiquidPath {
         matches!(self, Self::WmoInterior)
     }
 
-    /// The renderer selector `liquid.wgsl` branches on (`LiquidParams.path.x`).
+    /// The renderer selector `liquid.wesl` branches on (`LiquidParams.path.x`).
     fn shader_id(self) -> f32 {
         match self {
             Self::Adt => 0.0,
@@ -297,9 +297,9 @@ pub(crate) fn spawn_wmo_liquids<'a>(
                 MeshMaterial3d(material),
                 transform,
                 LiquidSurface,
-                // Bit 30 is the interior-fog lane (`liquid.wgsl`'s `room_fog`), written each frame
+                // Bit 30 is the interior-fog lane (`liquid.wesl`'s `room_fog`), written each frame
                 // by the `Visibility` authority off the pool's room; spawned clear.
-                bevy::mesh::MeshTag(0),
+                bevy::mesh::MeshTag::new(0),
                 // Every kind, the lava and slime hum too.
                 LiquidSoundSource {
                     nibble: lq.sound_nibble,
@@ -463,7 +463,7 @@ pub(super) fn is_stylized_texture(pattern: &str) -> bool {
         .is_some_and(|p| p.eq_ignore_ascii_case("xtextures\\"))
 }
 
-/// The painted lake look (`liquid.wgsl::painted_lake`) for the stylized arm: a screen-space
+/// The painted lake look (`liquid.wesl::painted_lake`) for the stylized arm: a screen-space
 /// mirror off Bevy's transmission copy, so stylized materials draw opaque in the transmissive
 /// phase and composite themselves (`wrath_surface`). Default OFF since 2026-12-02: the mirror bent
 /// the scene across the lake ("odd light bending"); the WoW-style blended arm is the standing look.
@@ -473,7 +473,7 @@ pub(super) fn painted_water() -> bool {
     *ON.get_or_init(|| std::env::var("WOW_WATER_PAINTED").map_or(false, |v| v == "1"))
 }
 
-/// The reflective lake (`liquid.wgsl` stylized arm, path.w 4): sky mirror off the dome's gradient and a
+/// The reflective lake (`liquid.wesl` stylized arm, path.w 4): sky mirror off the dome's gradient and a
 /// scene mirror off the transmission copy. Default ON; WOW_WATER_REFL=0 restores the previous stylized
 /// water exactly (non-transmissive, blended). The painted lake and WOW_WATER_V1 take precedence.
 pub(super) fn refl_water() -> bool {
@@ -505,8 +505,8 @@ pub(super) fn liquid_ext(
             if path.interior_fog() { 1.0 } else { 0.0 },
             WATER_SHININESS,
         ),
-        // Which of the reference's three liquid renderers `liquid.wgsl` runs.
-        // y = the stylized water arm (our own packs' water, `liquid.wgsl::stylized_water`); z = its
+        // Which of the reference's three liquid renderers `liquid.wesl` runs.
+        // y = the stylized water arm (our own packs' water, `liquid.wesl::stylized_water`); z = its
         // depth bytes per yard, the zone generator's `WATER_DEPTH_SCALE`.
         path: Vec4::new(
             path.shader_id(),

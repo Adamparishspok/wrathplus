@@ -11,13 +11,11 @@
 // tags and camera distance; zfill/far-side copies never cast. Environment-map and UI-clip
 // materials are deliberately excluded too: their coverage is camera-dependent.
 
-#import bevy_pbr::{
-    mesh_functions,
-    mesh_view_bindings::view,
-    prepass_io::VertexOutput,
-    pbr_bindings,
-    pbr_types,
-}
+import bevy_pbr::render::mesh_functions;
+import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::prepass::io::VertexOutput;
+import bevy_pbr::render::pbr_bindings;
+import bevy_pbr::render::pbr_types;
 
 struct ModelParams {
     clutter_fade: vec4<f32>,
@@ -47,9 +45,9 @@ fn second_stage_uv(uv: vec2<f32>) -> vec2<f32> {
     let c = 1.0 + affine.x;
     return vec2<f32>(0.5 + d.x*c-d.y*affine.y,0.5+d.x*affine.y+d.y*c);
 }
-@group(#{MATERIAL_BIND_GROUP}) @binding(101) var second_texture: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(102) var second_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> m: ModelParams;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var second_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var second_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> m: ModelParams;
 
 // The shared light buffer (`lighting::global_light`, rows as packed there), updated once per
 // frame; terrain.wgsl mirrors the prefix, so a tree and the ground under it fog alike.
@@ -100,20 +98,19 @@ struct WowLight {
     water_clip: array<vec2<f32>, 2048>,
     palettes: array<vec4<f32>>,
 };
-@group(#{MATERIAL_BIND_GROUP}) @binding(90) var<storage, read> wow_light: WowLight;
+@group(constants::MATERIAL_BIND_GROUP) @binding(90) var<storage, read> wow_light: WowLight;
 
 fn wow_normalize(v: vec3<f32>) -> vec3<f32> {
     return select(vec3<f32>(0.0), normalize(v), dot(v, v) > 1e-12);
 }
 
-#ifdef WOW_RIG_SKIN
-fn wow_rig_slot(instance_index: u32) -> u32 {
+@if(WOW_RIG_SKIN) fn wow_rig_slot(instance_index: u32) -> u32 {
     return (mesh_functions::get_tag(instance_index) >> 19u) & 0x7ffu;
 }
 
 // Blends the four weighted bones' palette rows into `rig_from_local`, which replaces the mesh's
 // world matrix like Bevy's `skin_model`; its translation is relative to `rig_origin[slot]`.
-fn wow_skin_model(instance_index: u32, indices: vec4<u32>, weights: vec4<f32>) -> mat4x4<f32> {
+@if(WOW_RIG_SKIN) fn wow_skin_model(instance_index: u32, indices: vec4<u32>, weights: vec4<f32>) -> mat4x4<f32> {
     let base = wow_light.rig_table[wow_rig_slot(instance_index)];
     let b0 = 3u * (base + indices.x);
     let b1 = 3u * (base + indices.y);
@@ -141,7 +138,7 @@ fn wow_skin_model(instance_index: u32, indices: vec4<u32>, weights: vec4<f32>) -
 }
 
 // bevy_pbr::skinning's inverse-transpose via the adjugate, verbatim.
-fn inverse_transpose_3x3m(in: mat3x3<f32>) -> mat3x3<f32> {
+@if(WOW_RIG_SKIN) fn inverse_transpose_3x3m(in: mat3x3<f32>) -> mat3x3<f32> {
     let x = cross(in[1], in[2]);
     let y = cross(in[2], in[0]);
     let z = cross(in[0], in[1]);
@@ -149,7 +146,7 @@ fn inverse_transpose_3x3m(in: mat3x3<f32>) -> mat3x3<f32> {
     return mat3x3<f32>(x / det, y / det, z / det);
 }
 
-fn wow_skin_normals(frame_from_local: mat4x4<f32>, normal: vec3<f32>) -> vec3<f32> {
+@if(WOW_RIG_SKIN) fn wow_skin_normals(frame_from_local: mat4x4<f32>, normal: vec3<f32>) -> vec3<f32> {
     return wow_normalize(
         inverse_transpose_3x3m(mat3x3<f32>(
             frame_from_local[0].xyz,
@@ -158,47 +155,29 @@ fn wow_skin_normals(frame_from_local: mat4x4<f32>, normal: vec3<f32>) -> vec3<f3
         )) * normal
     );
 }
-#endif
 
 // Bevy prepass input locations (NOT the forward layout). Merged attributes 12/13
 // are intentionally absent: extra fields in the mesh buffer are harmless when not requested.
 struct WowShadowVertex {
     @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
-#ifdef VERTEX_UVS_A
-    @location(1) uv: vec2<f32>,
-#endif
-#ifdef VERTEX_UVS_B
-    @location(2) uv_b: vec2<f32>,
-#endif
-#ifdef NORMAL_PREPASS_OR_DEFERRED_PREPASS
-#ifdef VERTEX_NORMALS
-    @location(3) normal: vec3<f32>,
-#endif
-#ifdef VERTEX_TANGENTS
-    @location(4) tangent: vec4<f32>,
-#endif
-#endif
-#ifdef VERTEX_COLORS
-    @location(7) color: vec4<f32>,
-#endif
-#ifdef WOW_RIG_SKIN
-    @location(10) joint_indices: vec4<u32>,
-    @location(11) joint_weights: vec4<f32>,
-#endif
+    @if(VERTEX_UVS_A) @location(1) uv: vec2<f32>,
+    @if(VERTEX_UVS_B) @location(2) uv_b: vec2<f32>,
+    @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_NORMALS) @location(3) normal: vec3<f32>,
+    @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_TANGENTS) @location(4) tangent: vec4<f32>,
+    @if(VERTEX_COLORS) @location(7) color: vec4<f32>,
+    @if(WOW_RIG_SKIN) @location(10) joint_indices: vec4<u32>,
+    @if(WOW_RIG_SKIN) @location(11) joint_weights: vec4<f32>,
 }
 
 @vertex
 fn vertex(v: WowShadowVertex) -> VertexOutput {
     var out: VertexOutput;
-#ifdef WOW_RIG_SKIN
-    let frame_from_local = wow_skin_model(v.instance_index, v.joint_indices, v.joint_weights);
-    let frame_origin = wow_light.rig_origin[wow_rig_slot(v.instance_index)].xyz;
-#else
-    var frame_from_local = mesh_functions::get_world_from_local(v.instance_index);
-    let frame_origin = frame_from_local[3].xyz;
-    frame_from_local[3] = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-#endif
+    @if(WOW_RIG_SKIN) let frame_from_local = wow_skin_model(v.instance_index, v.joint_indices, v.joint_weights);
+    @if(WOW_RIG_SKIN) let frame_origin = wow_light.rig_origin[wow_rig_slot(v.instance_index)].xyz;
+    @if(!WOW_RIG_SKIN) var frame_from_local = mesh_functions::get_world_from_local(v.instance_index);
+    @if(!WOW_RIG_SKIN) let frame_origin = frame_from_local[3].xyz;
+    @if(!WOW_RIG_SKIN) frame_from_local[3] = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     // Same origin-relative palette and precision strategy as the visible model pass.
     // This view is the light view, never the player camera used by the forward fade law.
     let p_cam = (frame_from_local * vec4<f32>(v.position, 1.0)).xyz
@@ -207,43 +186,20 @@ fn vertex(v: WowShadowVertex) -> VertexOutput {
     let view_rot = mat3x3<f32>(view.view_from_world[0].xyz,
         view.view_from_world[1].xyz, view.view_from_world[2].xyz);
     out.position = view.clip_from_view * vec4<f32>(view_rot * p_cam, 1.0);
-#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
-    out.unclipped_depth = out.position.z;
-    out.position.z = min(out.position.z, 1.0);
-#endif
-#ifdef VERTEX_UVS_A
-    out.uv = v.uv;
-#endif
-#ifdef VERTEX_UVS_B
-    out.uv_b = v.uv_b;
-#endif
-#ifdef VERTEX_COLORS
-    out.color = v.color;
-#endif
-#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
-    out.instance_index = v.instance_index;
-#endif
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) out.unclipped_depth = out.position.z;
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) out.position.z = min(out.position.z, 1.0);
+    @if(VERTEX_UVS_A) out.uv = v.uv;
+    @if(VERTEX_UVS_B) out.uv_b = v.uv_b;
+    @if(VERTEX_COLORS) out.color = v.color;
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX) out.instance_index = v.instance_index;
     // These fields keep the Bevy interface well formed, not a promise of camera-prepass
     // support. The future hook must restrict this shader to shadow/depth-only pipelines.
-#ifdef NORMAL_PREPASS_OR_DEFERRED_PREPASS
-#ifdef VERTEX_NORMALS
-#ifdef WOW_RIG_SKIN
-    out.world_normal = wow_skin_normals(frame_from_local, v.normal);
-#else
-    out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, v.instance_index);
-#endif
-#endif
-#ifdef VERTEX_TANGENTS
-    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(
+    @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_NORMALS && WOW_RIG_SKIN) out.world_normal = wow_skin_normals(frame_from_local, v.normal);
+    @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_NORMALS && !WOW_RIG_SKIN) out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, v.instance_index);
+    @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_TANGENTS) out.world_tangent = mesh_functions::mesh_tangent_local_to_world(
         frame_from_local, v.tangent, v.instance_index);
-#endif
-#endif
-#ifdef MOTION_VECTOR_PREPASS
-    out.previous_world_position = out.world_position;
-#endif
-#ifdef VISIBILITY_RANGE_DITHER
-    out.visibility_range_dither = 0;
-#endif
+    @if(MOTION_VECTOR_PREPASS) out.previous_world_position = out.world_position;
+    @if(VISIBILITY_RANGE_DITHER) out.visibility_range_dither = 0;
     return out;
 }
 
@@ -258,20 +214,13 @@ fn shadow_uv(uv: vec2<f32>) -> vec2<f32> {
 
 struct ShadowOutput {
     @builtin(frag_depth) frag_depth: f32,
-#ifdef NORMAL_PREPASS
-    @location(0) normal: vec4<f32>,
-#endif
-#ifdef MOTION_VECTOR_PREPASS
-    @location(1) motion_vector: vec2<f32>,
-#endif
-#ifdef DEFERRED_PREPASS
-    @location(2) deferred: vec4<u32>,
-    @location(3) deferred_lighting_pass_id: u32,
-#endif
+    @if(NORMAL_PREPASS) @location(0) normal: vec4<f32>,
+    @if(MOTION_VECTOR_PREPASS) @location(1) motion_vector: vec2<f32>,
+    @if(DEFERRED_PREPASS) @location(2) deferred: vec4<u32>,
+    @if(DEFERRED_PREPASS) @location(3) deferred_lighting_pass_id: u32,
 }
 
-#ifdef WOW_SHADOW_FRAGMENT
-@fragment
+@if(WOW_SHADOW_FRAGMENT) @fragment
 fn fragment(in: VertexOutput) -> ShadowOutput {
     var out: ShadowOutput;
     let markers = u32(m.clutter_fade.z);
@@ -280,18 +229,14 @@ fn fragment(in: VertexOutput) -> ShadowOutput {
     if ((markers & 0x3b87u) != 0u || m.clutter_fade.w > 0.5 || m.anim_slots.w > 0.5) {
         discard;
     }
-#ifdef WOW_SHADOW_EXCLUDE
-    discard;
-#endif
+    @if(WOW_SHADOW_EXCLUDE) discard;
     let flags = pbr_bindings::material.flags;
     let mode = flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
     let is_opaque = mode == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE;
     let is_mask = mode == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK;
     let source_cutout = (markers & 1024u) != 0u;
     var source_opaque = false;
-#ifdef WOW_SHADOW_SOURCE_OPAQUE
-    source_opaque = true;
-#endif
+    @if(WOW_SHADOW_SOURCE_OPAQUE) source_opaque = true;
     let is_twin = m.model_flags.y > 0.5;
     // Author translucent is never approximated by Bevy's 0.05 blend-shadow cutoff.
     // Only explicit source provenance permits a Blend twin to cast.
@@ -303,18 +248,12 @@ fn fragment(in: VertexOutput) -> ShadowOutput {
 
     if (m.stage2.x > 0.5 && m.stage2.z > 2.0) { discard; }
     var alpha = pbr_bindings::material.base_color.a;
-#ifdef VERTEX_COLORS
     // Classic MOCV.a is lighting; ordinary unified MOCV.a is coverage, as in forward.
-    if (m.model_flags.x <= 0.5 || m.wmo_unified.w > 0.5) { alpha *= in.color.a; }
-#endif
-#ifdef VERTEX_UVS
-#ifdef STANDARD_MATERIAL_BASE_COLOR_UV_B
-    var uv = in.uv_b;
-#else
-    var uv = shadow_uv(in.uv);
-#endif
-    uv = (pbr_bindings::material.uv_transform * vec3<f32>(uv, 1.0)).xy;
-    if ((flags & pbr_types::STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u) {
+    @if(VERTEX_COLORS) if (m.model_flags.x <= 0.5 || m.wmo_unified.w > 0.5) { alpha *= in.color.a; }
+    @if(VERTEX_UVS && STANDARD_MATERIAL_BASE_COLOR_UV_B) var uv = in.uv_b;
+    @if(VERTEX_UVS && !STANDARD_MATERIAL_BASE_COLOR_UV_B) var uv = shadow_uv(in.uv);
+    @if(VERTEX_UVS) uv = (pbr_bindings::material.uv_transform * vec3<f32>(uv, 1.0)).xy;
+    @if(VERTEX_UVS) if ((flags & pbr_types::STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u) {
         // No light-camera mip bias or distance-dependent dither/fade. Normal implicit LOD.
         let t0a = textureSample(pbr_bindings::base_color_texture,
             pbr_bindings::base_color_sampler, uv).a;
@@ -324,14 +263,10 @@ fn fragment(in: VertexOutput) -> ShadowOutput {
             alpha *= t0a;
         }
     }
-#endif
-#ifdef VERTEX_UVS
-    if (m.stage2.x > 0.5) {
+    @if(VERTEX_UVS) if (m.stage2.x > 0.5) {
         let op = u32(m.stage2.y);
         var second_uv = in.uv;
-#ifdef VERTEX_UVS_B
-        second_uv = in.uv_b;
-#endif
+        @if(VERTEX_UVS_B) second_uv = in.uv_b;
         let a1 = textureSample(second_texture, second_sampler, second_stage_uv(second_uv)).a;
         if ((is_mask || source_cutout) && m.stage2.z > 2.0 && op != 0u && op != 6u && op != 7u) { discard; }
         // Combiners_*_Add: `primary.a + t1.a` (`t0.a·primary.a + t1.a` after Mod).
@@ -342,25 +277,14 @@ fn fragment(in: VertexOutput) -> ShadowOutput {
             alpha *= a1 * select(1.0, 2.0, op == 4u);
         }
     }
-#endif
     if (source_cutout && alpha < 224.0 / 255.0) { discard; }
     if (!is_twin && is_mask && alpha < pbr_bindings::material.alpha_cutoff) { discard; }
     // Opaque sources ignore even garbage texture alpha, just like their canonical opaque draw.
-#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
-    out.frag_depth = in.unclipped_depth;
-#else
-    out.frag_depth = in.position.z;
-#endif
-#ifdef NORMAL_PREPASS
-    out.normal = vec4<f32>(in.world_normal * 0.5 + vec3<f32>(0.5), 1.0);
-#endif
-#ifdef MOTION_VECTOR_PREPASS
-    out.motion_vector = vec2<f32>(0.0);
-#endif
-#ifdef DEFERRED_PREPASS
-    out.deferred = vec4<u32>(0u);
-    out.deferred_lighting_pass_id = 0u;
-#endif
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) out.frag_depth = in.unclipped_depth;
+    @if(!UNCLIPPED_DEPTH_ORTHO_EMULATION) out.frag_depth = in.position.z;
+    @if(NORMAL_PREPASS) out.normal = vec4<f32>(in.world_normal * 0.5 + vec3<f32>(0.5), 1.0);
+    @if(MOTION_VECTOR_PREPASS) out.motion_vector = vec2<f32>(0.0);
+    @if(DEFERRED_PREPASS) out.deferred = vec4<u32>(0u);
+    @if(DEFERRED_PREPASS) out.deferred_lighting_pass_id = 0u;
     return out;
 }
-#endif

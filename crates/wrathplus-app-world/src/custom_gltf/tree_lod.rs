@@ -9,7 +9,7 @@
 //!   past that an impostor: three crossed cards baked from the model (`tools/tree_impostors.py --tiles`, packed into
 //!   `gen/trees_lod/atlas.png`), one shared mesh per (model, fade distance) and one shared material, so the impostors of a
 //!   species are one instanced draw. Impostors cast no shadow and dither in over the last yards of the model's range
-//!   (`tree_card.wgsl`); the model levels are swapped by distance with a hysteresis margin. (Bevy's own `VisibilityRange`
+//!   (`tree_card.wesl`); the model levels are swapped by distance with a hysteresis margin. (Bevy's own `VisibilityRange`
 //!   crossfade would do the model side too, but it indexes only the first 32 cameras and the UI's model-preview cameras
 //!   fill that table, so every ranged entity reads as out of range.) Levels spawn when the camera comes within their
 //!   range; at most [`SPAWN_BUDGET`] scenes spawn a frame. Only L0 carries the trunk collider.
@@ -144,7 +144,7 @@ impl LodProps {
 #[derive(Component)]
 pub(super) struct CoverFade;
 
-/// The impostor material: StandardMaterial plus the dithered distance fade of `tree_card.wgsl`.
+/// The impostor material: StandardMaterial plus the dithered distance fade of `tree_card.wesl`.
 pub(crate) type TreeCardMaterial = ExtendedMaterial<StandardMaterial, CardExt>;
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Default)]
@@ -152,7 +152,7 @@ pub(crate) struct CardExt {}
 
 impl MaterialExtension for CardExt {
     fn fragment_shader() -> ShaderRef {
-        "embedded://wrathplus_app_world/tree_card.wgsl".into()
+        "embedded://wrathplus_app_world/tree_card.wesl".into()
     }
 }
 

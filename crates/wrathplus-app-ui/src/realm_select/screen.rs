@@ -12,6 +12,7 @@ use crate::realm_select::category::RealmsCategory;
 use crate::realm_select::RealmsSelect;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use crate::legacy_button::Button;
 use bevy::window::PrimaryWindow;
 
 use crate::glue::art::{tc_rect, GlueArt, COLUMN_TAB_TC, GOLD, REALM_TAB_TC, SORT_ARROW_TC};
@@ -214,7 +215,7 @@ fn spawn_screen(
             RealmListUi { with_art, s },
             GlobalZIndex(REALM_Z),
             // `enableMouse="true"` on a full-screen frame: clicks never reach the screen below.
-            Button,
+            Button::default(),
             // The reference's full-screen BACKGROUND layer.
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.75)),
             Node {
@@ -338,7 +339,7 @@ fn spawn_header(
 fn spawn_close(b: &mut ChildSpawnerCommands, art: &GlueArt, font: &Handle<Font>, s: f32) {
     let mut x = b.spawn((
         RealmAction::Close,
-        Button,
+        Button::default(),
         abs(s, BG_W - 42.0 - 32.0, 3.0, 32.0, 32.0),
     ));
     match &art.close_btn {
@@ -401,7 +402,7 @@ fn spawn_sort_headers(
             .unwrap_or_else(|| string_key.to_string());
         b.spawn((
             RealmAction::Sort(key),
-            Button,
+            Button::default(),
             abs(s, left, SORT_TOP, w, SORT_H),
         ))
         .with_children(|h| {
@@ -494,7 +495,7 @@ fn spawn_tabs(b: &mut ChildSpawnerCommands, art: &GlueArt, font: &Handle<Font>, 
             let mut tab = strip.spawn((
                 RealmAction::Tab(ordinal),
                 TabOf(ordinal),
-                Button,
+                Button::default(),
                 GlueDisabled(false),
                 Visibility::Hidden,
                 Node {
@@ -600,7 +601,7 @@ fn spawn_row(b: &mut ChildSpawnerCommands, font: &Handle<Font>, row: usize, s: f
     b.spawn((
         RealmAction::Row(row),
         RowOf(row),
-        Button,
+        Button::default(),
         Visibility::Hidden,
         abs(s, ROW0_LEFT, top, ROW_W, ROW_H),
     ))

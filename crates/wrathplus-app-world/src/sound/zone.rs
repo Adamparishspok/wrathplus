@@ -24,7 +24,7 @@
 
 use std::sync::Mutex;
 
-use anyhow::Context;
+use anyhow::Context as ContextExt; // shadows bevy prelude ContextExt (same method names)
 use bevy::prelude::*;
 use bevy::tasks::futures_lite::future;
 use bevy::tasks::{block_on, IoTaskPool, Task};

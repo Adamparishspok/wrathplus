@@ -14,7 +14,7 @@ use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_phase::{TrackedRenderPass, ViewBinnedRenderPhases};
 use bevy::render::render_resource::{CommandEncoderDescriptor, RenderPassDescriptor, StoreOp};
 use bevy::render::renderer::RenderContext;
-use bevy::render::view::{ExtractedView, ViewDepthTexture, ViewTarget};
+use bevy::render::view::{ExtractedView, ViewDepthStencilTexture, ViewTarget};
 use bevy::render::RenderApp;
 
 #[derive(Default)]
@@ -25,7 +25,7 @@ impl ViewPass for SkipEmptyOpaque2dNode {
         &'static ExtractedCamera,
         &'static ExtractedView,
         &'static ViewTarget,
-        &'static ViewDepthTexture,
+        &'static ViewDepthStencilTexture,
     );
 
     fn run(

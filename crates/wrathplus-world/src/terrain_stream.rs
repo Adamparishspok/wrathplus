@@ -780,7 +780,7 @@ fn stream_terrain(
                     wrathplus_formats::TERRAIN_LAYER_TILES,
                     if adt.pbr_on { 1.0 } else { 0.0 },
                     adt.cliff_layer as f32,
-                    // `WOW_TERRAIN_DEBUG=slope|fog|layers`: the shader draws that view instead of the ground (terrain.wgsl).
+                    // `WOW_TERRAIN_DEBUG=slope|fog|layers`: the shader draws that view instead of the ground (terrain.wesl).
                     match std::env::var("WOW_TERRAIN_DEBUG").as_deref() {
                         Ok("slope") => 1.0,
                         Ok("fog") => 2.0,

@@ -1,4 +1,4 @@
-//! The player-UI gamma lane's one decode. [`ui_quad.wgsl`](shaders/ui_quad.wgsl) composites the
+//! The player-UI gamma lane's one decode. [`ui_quad.wesl`](shaders/ui_quad.wesl) composites the
 //! UI in gamma bytes, as the reference's fixed-function device does into its 8-bit backbuffer:
 //! blends are gamma arithmetic clamped at each write, and `alphaMode="ADD"` is `dst + texel·α`
 //! (EGxBlend 3, `glBlendFunc(GL_SRC_ALPHA, GL_ONE)`; factor tables `0x85c1f8`/`0x85c224`). This
@@ -32,6 +32,7 @@ use wrathplus_world::final_pass::FinalPassTarget;
 /// Marks the camera whose target holds the gamma-composited UI, with the [`DisplayGamma`]
 /// exponent the decode applies.
 #[derive(Component, Clone, Copy, ExtractComponent)]
+#[extract_app(bevy::render::RenderApp)]
 pub(crate) struct UiGammaLane {
     /// The clamped `gamma` CVar; `1.0` is the identity ramp.
     pub(crate) gamma: f32,
@@ -116,6 +117,7 @@ impl SpecializedRenderPipeline for UiGammaPipeline {
                     blend: None,
                     write_mask: ColorWrites::ALL,
                 })],
+            constants: Vec::new(),
             }),
             ..default()
         }

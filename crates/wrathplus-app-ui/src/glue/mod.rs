@@ -10,6 +10,7 @@ pub(crate) mod widgets;
 
 use bevy::ecs::entity::EntityHashSet;
 use bevy::prelude::*;
+use crate::legacy_button::Button;
 use bevy::ui::FocusPolicy;
 
 use art::{tc_rect, GlueArt, BTN_BG, BTN_HOVER, BUTTON_TC, GOLD};

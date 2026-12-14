@@ -1,6 +1,6 @@
 //! The reference's full-screen glow (`FFXGlow.bls`): the scene is box-downsampled to ¼ in one
 //! pass (dims floored at 8, `0x6cdb40`), blurred by Gauss4 H then V (weights ⅛ ⅜ ⅜ ⅛), and
-//! combined as `lerp(screen, blur, z) + w·blur²` in gamma bytes (`shaders/ffx_glow.wgsl`), `w` the
+//! combined as `lerp(screen, blur, z) + w·blur²` in gamma bytes (`shaders/ffx_glow.wesl`), `w` the
 //! zone glow and `z` the haze. The combine also owns the frame's one gamma decode. A world view
 //! the player-UI camera claims ([`FfxBackdrop`]) runs only the filter passes, and the UI camera
 //! draws its combine.
@@ -22,7 +22,7 @@ use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::sync_world::MainEntity;
 use bevy::render::texture::{CachedTexture, TextureCache};
-use bevy::render::view::{ExtractedView, ViewDepthTexture, ViewTarget};
+use bevy::render::view::{ExtractedView, ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::ShaderDefVal;
 
@@ -32,6 +32,7 @@ use crate::view::WorldCamera;
 
 /// A camera running the FFXGlow pass: the frame's one gamma→linear decode, plus the glow add.
 #[derive(Component, Clone, Copy, ExtractComponent)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct FfxGlow {
     /// The per-view multiplier on the zone glow weight; `0.0` keeps the decode, drops the glow.
     pub(crate) gain_scale: f32,
@@ -94,6 +95,7 @@ impl Default for FfxGlow {
 /// its main pass as the gamma byte ([`FfxTransparent2dNode`]). That world view runs no combine of
 /// its own, and runs `CameraOutputMode::Skip`, since its main texture is read unflipped.
 #[derive(Component, Clone, Copy, Default, ExtractComponent)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct FfxBackdrop {
     /// The world camera drawing this frame (main-world entity). While `None` the camera's own
     /// clear is the ground; the component stays so its pipelines compile before any world exists.
@@ -102,6 +104,7 @@ pub struct FfxBackdrop {
 
 /// The glow weight `w`: the live `LightParams.glow`, synced every frame by [`sync_gain`].
 #[derive(Resource, Clone, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct FfxGlowGain(pub f32);
 
 /// A multiplier on the world's zone glow weight (`WorldTuning::model_light.glow`, the F7 slider); 1 = as authored.
@@ -112,6 +115,7 @@ pub struct FfxGlowMult(pub f32);
 /// contrast, on gamma bytes after the glow. Identity by default; `WOW_GRADE=b,s,w,c` sets it at boot,
 /// and `wrathplus-app-world` writes it live from `WorldTuning` (the F7 sliders) unless that env is set.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct FfxGrade(pub [f32; 4]);
 
 impl FfxGrade {
@@ -133,6 +137,7 @@ impl FfxGrade {
 /// which highlights roll off toward 1; split the cool-shade / warm-light toning; shade saturation a saturation lift that
 /// fades out toward the light.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct FfxTone(pub [f32; 6]);
 
 impl Default for FfxGrade {
@@ -144,6 +149,7 @@ impl Default for FfxGrade {
 /// The FFXDeath gate, the combine's `y`: `1.0` while the player is a released ghost (`0x5de9c0`,
 /// off `PLAYER_FLAGS_GHOST`), else `0.0`, with no ramp on either edge.
 #[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct FfxDeathFade(pub f32);
 
 /// The three switches the reference's FFX pass reads every frame, as the `ffx`, `ffxGlow` and
@@ -153,6 +159,7 @@ pub struct FfxDeathFade(pub f32);
 /// `CFFXGlow` (`0x6cc5a0`) reads `ffxGlow` (`0x6cc5a8`), `CFFXDeath` (`0x6cded0`) reads `ffxDeath`
 /// (`0x6cdf10`). A pass that does not run is not replaced by the other one: the slot holds one.
 #[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct FfxSwitches {
     /// `ffx`, the master.
     pub master: bool,
@@ -183,6 +190,7 @@ impl FfxSwitches {
 /// The glue screens' FFX state: the glue glow or death pass and the `LightParams.glow` pin, both
 /// combines' blur² weight, which the death combine packs as its alpha byte (`0x6cb930`).
 #[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub enum GlueFfx {
     /// The glue glow pass at the shown widget's glow, in thousandths. Stock 3.3.5 states it in
     /// the GlueXML, never a client constant: `AccountLogin.xml`'s ModelFFX `glow="0.08"` on the
@@ -238,6 +246,7 @@ impl GlueFfx {
 /// (`0x6cb134`/`0x6cb599`): `max(min(drunkByte, 100)/100, submerged ? 84/255 : 0)`, submerged
 /// being the camera eye in any liquid (`0x672470` not `0xf`).
 #[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct FfxHazeMix(pub f32);
 
 /// The reference's byte 84 in the colour `z` lane while the eye is submerged, drunk or sober.
@@ -267,6 +276,7 @@ fn sync_haze(
 /// which displaces the combine's two samples through a sine bump map. The guard compares the
 /// eye-liquid byte `[0xc7f288]` with `0xf` (dry) alone (`0x6cc644`): lava and slime warp too.
 #[derive(Resource, Clone, Copy, Default, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct FfxWave {
     /// `(t mod 3174)/3174`, the u-axis phase.
     phase1: f32,
@@ -485,6 +495,7 @@ impl SpecializedRenderPipeline for FfxCombinePipeline {
                     blend: None,
                     write_mask: ColorWrites::ALL,
                 })],
+            constants: Vec::new(),
             }),
             // The 2D pass's depth attachment, never tested or written: the ground is under all.
             depth_stencil: key.inside_2d.map(|_| DepthStencilState {
@@ -512,7 +523,7 @@ fn init_pipelines(
     pipeline_cache: Res<PipelineCache>,
 ) {
     let shader: Handle<Shader> =
-        asset_server.load("embedded://wrathplus_world/shaders/ffx_glow.wgsl");
+        asset_server.load("embedded://wrathplus_world/shaders/ffx_glow.wesl");
     // Filter passes bind (tex, sampler); the combine adds the blur, the uniform and the wave LUT.
     let layout_filter = BindGroupLayoutDescriptor::new(
         "ffx_glow_filter_layout",
@@ -589,10 +600,11 @@ fn init_pipelines(
                 shader_defs: vec![],
                 entry_point: Some(entry.into()),
                 targets: vec![Some(ColorTargetState {
-                    format: ViewTarget::TEXTURE_FORMAT_HDR,
+                    format: bevy::render::render_resource::TextureFormat::Rgba16Float,
                     blend: None,
                     write_mask: ColorWrites::ALL,
                 })],
+            constants: Vec::new(),
             }),
             ..default()
         }
@@ -607,7 +619,7 @@ fn init_pipelines(
     let gauss_v =
         pipeline_cache.queue_render_pipeline(pipeline("ffx_glow_v", &layout_filter, "fs_gauss_v"));
     let plus_shader: Handle<Shader> =
-        asset_server.load("embedded://wrathplus_world/shaders/ffx_plus.wgsl");
+        asset_server.load("embedded://wrathplus_world/shaders/ffx_plus.wesl");
     let plus_filter = |label, entry| {
         let mut descriptor = pipeline(label, &layout_filter, entry);
         descriptor.fragment.as_mut().unwrap().shader = plus_shader.clone();
@@ -785,7 +797,7 @@ fn prepare_textures(
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: TextureDimension::D2,
-                    format: ViewTarget::TEXTURE_FORMAT_HDR,
+                    format: bevy::render::render_resource::TextureFormat::Rgba16Float,
                     usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
                 },
@@ -1200,7 +1212,7 @@ impl ViewPass for FfxTransparent2dNode {
         &'static ExtractedCamera,
         &'static ExtractedView,
         &'static ViewTarget,
-        &'static ViewDepthTexture,
+        &'static ViewDepthStencilTexture,
         Option<&'static FfxBackdropView>,
     );
 

@@ -134,7 +134,6 @@ impl MsaaSetting {
 /// `Rgba16Float` target, `Depth32Float` depth, the swapchain), each a separate wgpu capability;
 /// Bevy passes a count on unchecked, and wgpu fails validation on one the device lacks.
 fn supported_sample_counts(adapter: &bevy::render::renderer::RenderAdapter) -> Vec<u32> {
-    use bevy::image::BevyDefault as _;
     use bevy::render::render_resource::TextureFormat;
 
     let formats = [
@@ -188,7 +187,6 @@ impl MsaaFormats {
 /// Colour and depth bits for the dropdown's `MULTISAMPLING_FORMAT_STRING`, from the formats we
 /// render into; colour is the swapchain's, the mode the window presents in.
 fn dropdown_bit_depths() -> (u32, u32) {
-    use bevy::image::BevyDefault as _;
     use bevy::render::render_resource::TextureFormat;
 
     let bits = |f: TextureFormat| f.block_copy_size(None).unwrap_or(4) * 8;
@@ -287,6 +285,7 @@ pub fn within_farclip(
 /// Marks the world camera, the one the scene renders through. Viewer consumers filter on this, not
 /// on `Camera3d`: the portrait booths add off-screen `Camera3d`s.
 #[derive(Component, Clone, Copy, bevy::render::extract_component::ExtractComponent)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct WorldCamera;
 
 /// The `nearclip` CVar's registered default, 0.1 (the string at `0x84fb48`, registered at

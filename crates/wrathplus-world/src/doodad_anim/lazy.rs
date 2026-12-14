@@ -86,7 +86,7 @@ pub(super) fn promote_lazy_rig(
             continue;
         };
         mesh.0 = twin.skinned.clone();
-        tag.0 = crate::mesh_tag::with_rig(tag.0, slot);
+        tag.value = crate::mesh_tag::with_rig(tag.value, slot);
     }
     true
 }
@@ -98,7 +98,7 @@ fn demote_lazy_rig(commands: &mut Commands, root: Entity, lazy: &LazyRig, parts:
             continue;
         };
         mesh.0 = twin.stat.clone();
-        tag.0 = crate::mesh_tag::with_rig(tag.0, 0);
+        tag.value = crate::mesh_tag::with_rig(tag.value, 0);
     }
     // A host despawned this frame already freed its slot; `entity(root)` would panic.
     commands.queue(move |world: &mut bevy::ecs::world::World| {

@@ -282,7 +282,7 @@ mod tests {
     }
 }
 
-/// The steep re-projection's live values for `terrain.wgsl` (`tune2.yzw`): start and full slope in degrees and the
+/// The steep re-projection's live values for `terrain.wesl` (`tune2.yzw`): start and full slope in degrees and the
 /// top-down cut. Zeros mean the shader's stock thresholds. Set by the app's tuning (`[terrain]`), read when a terrain
 /// material is made; the app rewrites the materials that already exist.
 static STEEP: std::sync::RwLock<[f32; 3]> = std::sync::RwLock::new([0.0; 3]);

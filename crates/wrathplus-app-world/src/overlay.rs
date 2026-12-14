@@ -207,7 +207,7 @@ pub struct UiQuads {
 pub struct PlayerUiCamera;
 
 /// The quad material: a texture and the [`UiQuad`] flags as uniforms, drawn through one
-/// premultiplied-alpha pipeline (`ui_quad.wgsl`). It holds no colour, so it is its identity key
+/// premultiplied-alpha pipeline (`ui_quad.wesl`). It holds no colour, so it is its identity key
 /// alone and a steady frame re-prepares none.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct UiQuadMaterial {
@@ -275,6 +275,7 @@ impl Material2d for UiQuadMaterial {
     }
 
     fn specialize(
+        _pipeline: &bevy::sprite_render::Material2dPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
         _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
         _key: Material2dKey<Self>,
