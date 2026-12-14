@@ -473,7 +473,7 @@ struct CloudMarchPipelines {
     noise_sampler: Sampler,
     /// The tileable 2D weather map (`build_weather_map`), bindings 6 and 7 of the march.
     weather_view: TextureView,
-    /// The cloud-surface detail tile (binding 8): greyscale height, a 4x4 grey when `LAB_SKY_DETAIL` is off.
+    /// Binding 8 holds the cloud atlas, a greyscale height map or a neutral fallback.
     detail_view: TextureView,
 }
 
@@ -565,6 +565,41 @@ impl SpecializedRenderPipeline for CloudMarchPipelines {
     }
 }
 
+// The two images share binding 8 with the optional actor height map. The
+// application supplies its own art before the renderer starts.
+static BANKS: std::sync::OnceLock<image::RgbaImage> = std::sync::OnceLock::new();
+
+/// Install a near and a distant cloud layer. Keep the original actor path
+/// when either image is missing, the dimensions differ or detail is requested.
+pub fn register_cloud_banks(near: &[u8], far: &[u8]) {
+    if cloud_mode() != CloudMode::Actors || detail_path().is_some() || std::env::var("LAB_CLOUD_BANKS").as_deref() == Ok("0") {
+        return;
+    }
+    let (Ok(near), Ok(far)) = (image::load_from_memory(near), image::load_from_memory(far)) else {
+        warn!("Could not decode cloud banks");
+        return;
+    };
+    let atlas = near.into_rgba8();
+    let far = far.into_rgba8();
+    if atlas.dimensions() != far.dimensions() {
+        warn!("Incompatible cloud bank sizes");
+        return;
+    }
+    let (w, h) = atlas.dimensions();
+    let mut data = atlas.into_raw();
+    data.extend(far.into_raw());
+    // Linear premultiplied colour avoids dark fringes during filtering.
+    for pixel in data.chunks_exact_mut(4) {
+        let alpha = pixel[3] as f32;
+        for c in &mut pixel[..3] {
+            *c = ((*c as f32 / 255.0).powf(2.2) * alpha).round() as u8;
+        }
+    }
+    if let Some(atlas) = image::RgbaImage::from_raw(w, h * 2, data) {
+        let _ = BANKS.set(atlas);
+    }
+}
+
 /// `LAB_SKY_DETAIL=1` (the default tile, `assets/art/sky/cloud_billow_height.png` from the working folder) or a path: the
 /// cloud surfaces sample a painted greyscale height tile for secondary billows and crease shadow. Shape only: colour
 /// and light stay runtime. `LAB_SKY_DETAIL_SCALE` yards per tile (default 700), `LAB_SKY_DETAIL_STRENGTH` (default 1).
@@ -580,6 +615,9 @@ fn detail_row() -> [f32; 4] {
     static ROW: std::sync::OnceLock<[f32; 4]> = std::sync::OnceLock::new();
     *ROW.get_or_init(|| {
         let f = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        if BANKS.get().is_some() {
+            return [0.0, 700.0, 0.0, 1.0];
+        }
         let on = detail_path().is_some_and(|p| p.is_file());
         [if on { 1.0 } else { 0.0 }, f("LAB_SKY_DETAIL_SCALE", 700.0), f("LAB_SKY_DETAIL_STRENGTH", 1.0), 0.0]
     })
@@ -673,16 +711,28 @@ fn init_pipelines(
         bevy::render::render_resource::TextureDataOrder::LayerMajor,
         &build_weather_map(),
     );
-    let (detail_size, detail_mips, detail_data) = load_detail();
+    let (width, height, detail_mips, format, detail_data) = if let Some(atlas) = BANKS.get() {
+        let (width, height) = atlas.dimensions();
+        let mut data = atlas.as_raw().clone();
+        let mut level = atlas.clone();
+        for _ in 1..5 {
+            level = image::imageops::resize(&level, level.width() / 2, level.height() / 2, image::imageops::FilterType::Triangle);
+            data.extend_from_slice(level.as_raw());
+        }
+        (width, height, 5, TextureFormat::Rgba8Unorm, data)
+    } else {
+        let (size, mips, data) = load_detail();
+        (size, size, mips, TextureFormat::R8Unorm, data)
+    };
     let detail = render_device.create_texture_with_data(
         &render_queue,
         &TextureDescriptor {
             label: Some("cloud_detail"),
-            size: Extent3d { width: detail_size, height: detail_size, depth_or_array_layers: 1 },
+            size: Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: detail_mips,
             sample_count: 1,
             dimension: TextureDimension::D2,
-            format: TextureFormat::R8Unorm,
+            format,
             usage: TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         },

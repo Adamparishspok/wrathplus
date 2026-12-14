@@ -643,6 +643,60 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
     return vec4<f32>(lum + tr * cir.rgb, 1.0 - tr * (1.0 - cir.a)) * fade;
 }
 
+// Project each layer onto a wind-driven ring. Integer cell counts and wrapped
+// seeds keep the seam continuous through a full turn and across cell changes.
+@if(MARCH) fn bank(dir: vec3<f32>, far_layer: bool, storm: f32, px: f32) -> vec4<f32> {
+    let count = select(3.0, 6.0, far_layer);
+    let speed = select(0.00034, 0.00014, far_layer);
+    // Always centre the rings on the eye. Map coordinates can exceed
+    // the ring radius and would stretch a bank across an entire hemisphere.
+    let az = atan2(dir.z, dir.x) * 0.15915494;
+    let t = globals.time;
+    let arc = fract(az + t * speed + select(0.07, 0.19, far_layer)) * count;
+    let cell = floor(arc);
+    let seed = fract(cell * 0.618 + 0.27);
+    let shelf = far_layer || cell == 2.0;
+    let phase = t * 0.027 + seed * 19.0;
+    let growth = 1.0 + 0.09 * sin(phase) + storm * 0.22;
+    let base = select(0.016 + seed * 0.045, 0.06 + seed * 0.06, far_layer);
+    let height = select(0.63 + 0.56 * seed, 0.58 + 0.28 * seed, far_layer) * growth;
+    let v = select(0.88, 0.61, shelf) - (asin(clamp(dir.y, -1.0, 1.0)) - base) / height;
+    let u = (fract(arc) - 0.5) * mix(1.032, 1.0, storm) + 0.5;
+    let warp = textureSampleLevel(noise3, noise_s, vec3<f32>(u * 0.83, v * 0.63, seed + t * 0.003), 0.0).rg;
+    let shear = (0.65 - v) * (0.055 + 0.07 * sin(phase * 0.7));
+    let uv = vec2<f32>(select(u, 1.0 - u, seed > 0.55) + shear, v) + (warp - 0.5) * vec2<f32>(0.060, 0.048);
+    let edge = min(uv, 1.0 - uv);
+    let fade = smoothstep(0.0, 0.038, min(min(edge.x, edge.y), min(fract(arc), 1.0 - fract(arc))));
+    let atlas = vec2<f32>(uv.x, (uv.y + select(0.0, 1.0, shelf)) * 0.5);
+    let lod = clamp(log2(max(px * 1024.0 / height, 0.001)) - 1.4, 0.0, 4.0);
+    let sample_rgba = textureSampleLevel(detail_tex, noise_s, atlas, lod) * fade;
+    let low = 1.0 - smoothstep(0.02, 0.42, params.ldir.y);
+    let sunward = max(0.0, dot(dir, params.ldir.xyz));
+    let tint = mix(vec3<f32>(1.08, 1.07, 1.03), vec3<f32>(1.14, 0.63, 0.40), low);
+    let light = mix(vec3<f32>(1.0), tint, smoothstep(0.12, 0.85, sample_rgba.r));
+    let rim = 0.24 * pow(sunward, 6.0) * (1.0 - sample_rgba.a);
+    let colour = sample_rgba.rgb * light + params.sun.rgb * rim * sample_rgba.a;
+    let haze = select(0.035, 0.23, far_layer);
+    return vec4<f32>(mix(colour, params.haze.rgb * sample_rgba.a, haze) * (1.0 - 0.64 * storm), sample_rgba.a);
+}
+
+@if(MARCH) fn sky_banks(dir: vec3<f32>, duv: f32) -> vec4<f32> {
+    let storm = clamp(params.amb_top.w, 0.0, 1.0);
+    let px = 2.0 * duv / view.clip_from_view[1][1];
+    let front = bank(dir, false, storm, px);
+    let mid_ray = vec3<f32>(dir.z, dir.y - 0.115, -dir.x);
+    let middle = bank(normalize(mid_ray), true, storm, px) * 0.84;
+    let back = bank(dir, true, storm, px);
+    let cirrus = thin_layer(dir, V2_CIRRUS, true, params.ldir.xyz, dot(dir, params.ldir.xyz));
+    let distant = back + (1.0 - back.a) * cirrus;
+    let clouds = front + (1.0 - front.a) * (middle + (1.0 - middle.a) * distant);
+    // Deepen the clear upper sky, keeping the sun and horizon unobscured.
+    let clear = smoothstep(0.04, 0.44, params.ldir.y) * (1.0 - storm);
+    let a = 0.78 * clear * smoothstep(0.04, 0.35, dir.y) * (1.0 - smoothstep(0.90, 0.995, dot(dir, params.ldir.xyz)));
+    let blue = mix(vec3<f32>(0.22, 0.65, 1.0), vec3<f32>(0.004, 0.088, 0.53), smoothstep(0.10, 0.72, dir.y));
+    return (clouds + (1.0 - clouds.a) * vec4<f32>(blue * a, a)) * smoothstep(0.0, 0.045, dir.y);
+}
+
 @if(MARCH) @fragment
 fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let dir = view_ray(in.uv);
@@ -657,6 +711,13 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
     if params.sun.w > 1.5 {
+        if params.detail.w > 0.5 && params.ldir.w < 1.0 {
+            let banks = sky_banks(dir, duv);
+            if params.ldir.w <= 0.0 {
+                return banks;
+            }
+            return mix(banks, march_actors(in, dir, duv), params.ldir.w);
+        }
         return march_actors(in, dir, duv);
     }
     if params.sun.w > 0.5 {
@@ -748,7 +809,7 @@ fn fs_resolve(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let at = vec2<i32>(floor(in.position.xy));
     let size = vec2<i32>(textureDimensions(raw_tex));
     let raw = textureLoad(raw_tex, at, 0);
-    if params.misc.z >= 1.0 {
+    if params.misc.z >= 1.0 || (params.detail.w > 0.5 && params.ldir.w <= 0.0) {
         return raw;
     }
     // A point at infinity (w = 0): the camera's move drops out, only its turn moves the clouds.
