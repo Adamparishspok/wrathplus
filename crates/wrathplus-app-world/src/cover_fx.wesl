@@ -15,6 +15,7 @@ import bevy_pbr::render::pbr_functions::main_pass_post_lighting_processing;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 import bevy_pbr::render::mesh_view_bindings::globals;
 import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_view_bindings::lights;
 
 struct CoverPush {
     // xyz = unit position (world), w = age in seconds since it left (negative = still there)
@@ -147,6 +148,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         rgb = in.color.rgb * tie * g_ao / ao;
     }
     @if(VERTEX_UVS_B) pbr_input.material.base_color = vec4<f32>(rgb * ao, pbr_input.material.base_color.a);
+    // Field grass stands in the ground's own shadow-map depth: under a low sun every blade read as shadowed by the
+    // terrain it grows from (dark green on gold ground at dusk). Its shadow lookup starts a little above the ground and
+    // toward the sun, which clears the terrain and still takes tree and building shadows.
+    @if(VERTEX_UVS_B && VERTEX_COLORS) if in.color.a < 0.5 && lights.n_directional_lights > 0u {
+        let to_sun = lights.directional_lights[0].direction_to_light;
+        pbr_input.world_position = vec4<f32>(in.world_position.xyz + vec3<f32>(0.0, 0.35, 0.0) + to_sun * 0.9, in.world_position.w);
+    }
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
