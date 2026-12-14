@@ -123,6 +123,8 @@ impl PluginGroup for GamePlugins {
             // The blob shadow (`0x6d7920`), sized from the Stand box (`playableAnimationLookup[0]`,
             // fixed per model), never the playing sequence.
             .add(BlobShadowPlugin)
+            // E1: Bevy built-ins behind env switches (WOW_AA, WOW_CONTACT_SHADOWS).
+            .add(crate::builtin_fx::plugin)
             .add(CameraShakePlugin)
             .add(FootprintsPlugin)
             .add(crate::go_anim::plugin)

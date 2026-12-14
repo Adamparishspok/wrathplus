@@ -30,6 +30,9 @@ import bevy_pbr::render::shadows::get_cascade_index;
 import bevy_pbr::render::shadows::world_to_directional_light_local;
 import bevy_pbr::render::mesh_view_bindings::directional_shadow_textures;
 import bevy_pbr::render::mesh_view_bindings::directional_shadow_textures_comparison_sampler;
+@if(CONTACT_SHADOWS && DEPTH_PREPASS) import bevy_pbr::render::pbr_functions::calculate_contact_shadow;
+@if(CONTACT_SHADOWS && DEPTH_PREPASS) import bevy_pbr::render::mesh_view_bindings::contact_shadows_settings;
+@if(CONTACT_SHADOWS && DEPTH_PREPASS) import bevy_pbr::render::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_CONTACT_SHADOWS_ENABLED_BIT;
 
 const SOFT_D3D: array<vec2<f32>, 8> = array(
     vec2(0.125, -0.375), vec2(-0.125, 0.375), vec2(0.625, 0.125), vec2(-0.375, -0.625),
@@ -690,6 +693,14 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         for (var i = 0u; i < lights.n_directional_lights; i += 1u) {
             if ((lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
                 sun_visibility *= soft_directional_shadow(i, in.world_position, normalize(in.world_normal), view_z);
+                // Bevy's built-in contact shadow (`WOW_CONTACT_SHADOWS=1` puts `ContactShadows` on the world camera and
+                // flags the sun): a short depth-buffer march toward the sun that grounds what the cascades miss.
+                @if(CONTACT_SHADOWS && DEPTH_PREPASS)
+                if (sun_visibility > 0.0 && contact_shadows_settings.linear_steps > 0u
+                        && (lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_CONTACT_SHADOWS_ENABLED_BIT) != 0u) {
+                    sun_visibility *= calculate_contact_shadow(in.world_position.xyz, in.clip_position.xy,
+                        lights.directional_lights[i].direction_to_light, contact_shadows_settings.linear_steps);
+                }
             }
         }
         // Round 4: rain light is soft and shadowless: cast shadows fade with the wet lever (row 20.z = 1 + wet).

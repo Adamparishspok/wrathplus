@@ -7,6 +7,7 @@ pub mod area_poi;
 pub mod asset_churn;
 pub mod aura_visual;
 pub mod blob_shadow;
+pub mod builtin_fx;
 pub mod bowstring;
 pub mod camera_shake;
 pub mod chat_bubble;

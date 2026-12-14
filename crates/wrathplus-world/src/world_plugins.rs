@@ -113,6 +113,8 @@ impl PluginGroup for WorldPlugins {
             .add(crate::doodad_anim::DoodadAnimPlugin)
             // Ground clutter: the catalog and per-chunk build; the active streamer scatters.
             .add(crate::clutter::ClutterPlugin)
+            // Opt-in dense instanced grass (`WOW_GRASS=1`); a no-op otherwise.
+            .add(crate::grass_feronia::GrassFeroniaPlugin)
             // Distant low-detail terrain (WDL): the fogged horizon hills beyond the streamed tiles.
             .add(crate::wdl::WdlPlugin)
             // Liquid: animated lake/river/ocean water surfaces (MCLQ), spawned with their tile.

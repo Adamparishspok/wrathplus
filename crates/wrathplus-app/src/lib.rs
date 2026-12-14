@@ -45,6 +45,7 @@ pub use wrathplus_app_world::area_poi;
 pub use wrathplus_app_world::asset_churn;
 pub use wrathplus_app_world::aura_visual;
 pub use wrathplus_app_world::blob_shadow;
+pub use wrathplus_app_world::builtin_fx;
 pub use wrathplus_app_world::bowstring;
 pub use wrathplus_app_world::camera_shake;
 pub use wrathplus_app_world::chat_bubble;

@@ -123,6 +123,11 @@ impl Plugin for DebugPanelPlugin {
             // The player hides the OS cursor and draws `Point.blp`, so egui must not drive it.
             egui.enable_cursor_icon_updates = false;
         }
+        // E1: the live inspector (bevy-inspector-egui's world window: entities, components,
+        // resources, assets), on the same egui overlay. Dev builds, `WOW_INSPECTOR=1`.
+        if std::env::var("WOW_INSPECTOR").is_ok_and(|v| v == "1") {
+            app.add_plugins(bevy_inspector_egui::quick::WorldInspectorPlugin::new());
+        }
 
         // The inspector, its mouseover pick and the cast journal. `DebugState`, `InspectMode` and
         // `EguiPointerOver` are inited by their owners.

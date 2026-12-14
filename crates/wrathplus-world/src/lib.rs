@@ -121,6 +121,7 @@ pub mod cloud_march;
 pub mod sky_actors;
 pub mod clouds;
 pub mod clutter;
+pub mod grass_feronia;
 pub mod collision;
 pub mod decal;
 pub mod dev_state;

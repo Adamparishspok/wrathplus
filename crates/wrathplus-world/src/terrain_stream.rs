@@ -107,6 +107,11 @@ impl TerrainStreamer {
         self.prefetch = points;
     }
 
+    /// The loaded tiles' handles by `(tile_x, tile_y)`, for streamers that read tile chunks (opt-in grass).
+    pub(crate) fn loaded_tiles(&self) -> impl Iterator<Item = ((i32, i32), &Handle<AdtTile>)> {
+        self.tiles.iter().map(|(k, t)| (*k, &t.handle))
+    }
+
     /// `(spawned, requested)` tiles for the debug panel: furnished, and all in the window.
     pub fn residency(&self) -> (usize, usize) {
         let spawned = self.tiles.values().filter(|t| t.furnished).count();

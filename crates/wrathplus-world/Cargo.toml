@@ -24,6 +24,9 @@ wrathplus-formats = { path = "../wrathplus-formats", default-features = false }
 # For the portal audit, which re-parses a WMO group to check its decode against the file.
 wrathplus-wmo = { path = "../wrathplus-wmo" }
 bevy.workspace = true
+# Opt-in instanced wind grass (`WOW_GRASS=1`); no avian, no scatter pipeline.
+bevy_feronia = { version = "0.9.0", default-features = false }
+bevy_eidolon = { version = "0.6.0", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 

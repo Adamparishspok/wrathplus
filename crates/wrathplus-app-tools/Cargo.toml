@@ -12,7 +12,7 @@ workspace = true
 # `dev` compiles in the instruments; the player build (`scripts/gates.sh`) has no defaults.
 default = ["dev"]
 # The asset, format and world crates default `dev` on, so they come in without it, forwarded here.
-dev = ["wrathplus-assets/dev", "wrathplus-formats/dev", "wrathplus-world/dev", "dep:bevy_egui", "wrathplus-app-core/dev", "wrathplus-app-net/dev", "wrathplus-app-world/dev", "wrathplus-app-ui/dev"]
+dev = ["wrathplus-assets/dev", "wrathplus-formats/dev", "wrathplus-world/dev", "dep:bevy_egui", "dep:bevy-inspector-egui", "wrathplus-app-core/dev", "wrathplus-app-net/dev", "wrathplus-app-world/dev", "wrathplus-app-ui/dev"]
 tracy = ["bevy/trace_tracy"]
 # Writes every system's per-run span to `trace-<ts>.json` in the cwd.
 trace_chrome = ["bevy/trace_chrome"]
@@ -29,6 +29,8 @@ wrathplus-ui = { path = "../wrathplus-ui" }
 bevy.workspace = true
 wgpu.workspace = true
 bevy_egui = { version = "0.43", optional = true }
+# The live entity/resource inspector, `WOW_INSPECTOR=1` (dev builds only).
+bevy-inspector-egui = { version = "0.38", optional = true, default-features = false, features = ["3d"] }
 bytemuck = { version = "1", features = ["derive"] }
 # `getrusage` for perf CPU time; `localtime_r` for the log stamp; the audio clock and render
 # thread's realtime policy on macOS.

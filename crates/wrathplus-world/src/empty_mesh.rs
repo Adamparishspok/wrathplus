@@ -24,7 +24,10 @@ fn report_empty_meshes(world: &mut World, mut pending: Local<Vec<Entity>>) {
             keep.push(e); // not loaded yet
             continue;
         };
-        if mesh.count_vertices() != 0 {
+        // A RENDER_WORLD-only mesh has handed its data to the render world; it cannot be counted.
+        if !mesh.asset_usage.contains(bevy::asset::RenderAssetUsages::MAIN_WORLD)
+            || mesh.count_vertices() != 0
+        {
             continue;
         }
         let mut chain = Vec::new();
