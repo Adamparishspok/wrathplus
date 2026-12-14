@@ -412,7 +412,7 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
     return vec4<f32>(g, h);
 }
 
-// Custom sky system, stage b: sculpted cloud actors. Each actor is a smooth union of spheres cut flat at its base and
+// Custom sky system, stage b: sculpted cloud actors. Each actor is a smooth union of oblate spheroids cut flat at its base and
 // roughened by Worley billows, ray-traced as a surface (crisp, anti-aliased silhouette) and lit at runtime: a soft
 // lit/shade ramp on the normal toward the sun, a soft self-shadow ray through the actor, sky light by how far the
 // normal faces up, ground bounce on the underside, forward scatter at the silhouette toward the sun, and distance haze.
@@ -431,7 +431,12 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
         let s = sky.rows[i0 + k];
         // Body puffs (negative radius) melt into one mass; lobes keep a seam.
         let r = abs(s.w);
-        d = smin(d, length(p - s.xyz) - r, select(r * 0.26, r * 0.55, s.w < 0.0));
+        // Compress the lower deck into a shelf. Leave more vertical
+        // room in the updrafts. Scale distance too for conservative steps.
+        let aspect = select(0.86, 0.66, s.w < 0.0);
+        let delta = p - s.xyz;
+        let dist = length(vec3<f32>(delta.xz * aspect, delta.y)) - r * aspect;
+        d = smin(d, dist, select(r * 0.34, r * 0.60, s.w < 0.0));
     }
     // A flat base, eased so the bottom edge is a soft rounded lip, not a knife.
     let cut = r1.z - p.y;
@@ -447,13 +452,17 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
     let q = (p + sky.rows[0].yzw) / r.w;
     let height = max(p.y - r.z, 0.0) / r.w;
     let flow = vec3<f32>(0.020, 0.055, 0.009) * globals.time;
-    let broad = textureSampleLevel(noise3, noise_s, (q - flow) / 26.0, lod);
-    let warp = (broad.rgb - vec3<f32>(0.5)) * 2.2;
+    // Stretch the broad billows along the wind. Keep the smaller
+    // eddies moving independently and filter them sooner in the distance.
+    let drift = q - flow;
+    let broad = textureSampleLevel(noise3, noise_s, drift * vec3<f32>(0.031, 0.054, 0.043), lod);
+    let warp = (broad.rgb - vec3<f32>(0.5)) * 1.6;
     let fine = textureSampleLevel(noise3, noise_s,
-        (q + warp - flow * 1.55 - vec3<f32>(0.22, 0.0, 0.08) * height) / 12.0, lod);
-    let body = dot(broad.rgb, vec3<f32>(0.55, 0.29, 0.16));
+        (q + warp - flow * 1.55 - vec3<f32>(0.22, 0.0, 0.08) * height) / 10.0, lod + 0.45);
+    let body = dot(broad.rgb, vec3<f32>(0.48, 0.34, 0.18));
     let fringe = dot(fine.gba, vec3<f32>(0.54, 0.30, 0.16));
-    return r.w * clamp(2.1 * (0.47 - body) + 0.9 * (0.54 - fringe), -1.2, 1.2);
+    let strength = mix(0.55, 1.0, smoothstep(0.0, 3.5, height));
+    return r.w * strength * clamp(3.05 * (0.45 - body) + (0.54 - fringe), -1.2, 1.2);
 }
 
 @if(MARCH) fn actor_full(a: i32, p: vec3<f32>, lod: f32) -> f32 {
@@ -515,7 +524,7 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
         // saturate quickly while grazing rays transmit the sky through wisps.
         let scale = sky.rows[2 + a * 2].w;
         let surface = select(t_min, t, hit);
-        let feather = max(0.58 * scale, px * surface);
+        let feather = max(0.53 * scale, px * surface);
         if !hit && min_px * px * surface >= feather {
             continue;
         }
@@ -541,7 +550,7 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
             t = t_min;
         }
         let p = dir * t;
-        let e = max(px * t * 0.8, 4.0);
+        let e = max(px * t * 0.8, max(4.0, scale * 0.17));
         var n = normalize(vec3<f32>(
             actor_full(a, p + vec3<f32>(e, 0.0, 0.0), lod) - actor_full(a, p - vec3<f32>(e, 0.0, 0.0), lod),
             actor_full(a, p + vec3<f32>(0.0, e, 0.0), lod) - actor_full(a, p - vec3<f32>(0.0, e, 0.0), lod),
@@ -581,7 +590,9 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
         // The sun side as one broad mass: the ramp follows a normal blended toward the cloud's own centre-out
         // direction, so small billows shade a little and the big lit and shaded halves carry the form.
         let nb = normalize(mix(n, normalize(p - c.xyz), 0.24));
-        let ramp = max(smoothstep(-0.15, 0.60, dot(nb, ln)) * mix(0.10, 1.0, sh), top * 0.55) * mix(0.20, 1.0, ao);
+        let facing = dot(nb, ln);
+        let bounce = smoothstep(0.10, 0.68, hb0) * smoothstep(-0.50, 0.50, facing) * (1.0 - nt);
+        let ramp = max(smoothstep(-0.15, 0.60, facing) * mix(0.10, 1.0, sh), max(top * 0.55, bounce * 0.52)) * mix(0.20, 1.0, ao);
         let hb = clamp((p.y - sky.rows[2 + a * 2].z) / max(c.w, 1.0), 0.0, 1.0);
         let up = n.y * 0.5 + 0.5;
         // Shade: the sky light, most of the way to neutral (the references' shade is a soft blue-grey, not sky blue),
