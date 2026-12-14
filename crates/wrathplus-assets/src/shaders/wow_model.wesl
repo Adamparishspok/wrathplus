@@ -801,7 +801,9 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
                 // Bevy's built-in contact shadow (`WOW_CONTACT_SHADOWS=1` puts `ContactShadows` on the world camera and
                 // flags the sun): a short depth-buffer march toward the sun that grounds what the cascades miss.
                 @if(!WOW_CAMERA_NORMAL && CONTACT_SHADOWS && DEPTH_PREPASS)
-                if (sun_visibility > 0.0 && contact_shadows_settings.linear_steps > 0u
+                // Not ground clutter: its crossed cards sit in the depth buffer a few inches apart, so every tuft
+                // shadowed itself solid black under a low sun.
+                if (sun_visibility > 0.0 && contact_shadows_settings.linear_steps > 0u && m.clutter_fade.w < 0.5
                         && (lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_CONTACT_SHADOWS_ENABLED_BIT) != 0u) {
                     sun_visibility *= calculate_contact_shadow(in.world_position.xyz, in.position.xy,
                         lights.directional_lights[i].direction_to_light, contact_shadows_settings.linear_steps);
