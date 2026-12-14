@@ -670,12 +670,23 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
     let atlas = vec2<f32>(uv.x, (uv.y + select(0.0, 1.0, shelf)) * 0.5);
     let lod = clamp(log2(max(px * 1024.0 / height, 0.001)) - 1.4, 0.0, 4.0);
     let sample_rgba = textureSampleLevel(detail_tex, noise_s, atlas, lod) * fade;
-    let low = 1.0 - smoothstep(0.02, 0.42, params.ldir.y);
+    // The atlas is premultiplied. Use the original red channel to separate
+    // warm lit ridges from blue shadows even on translucent edges.
+    let sun_height = params.detail.z;
+    let evening = params.detail.y;
+    let low = 1.0 - smoothstep(0.035, 0.44, sun_height);
     let sunward = max(0.0, dot(dir, params.ldir.xyz));
-    let tint = mix(vec3<f32>(1.08, 1.07, 1.03), vec3<f32>(1.14, 0.63, 0.40), low);
-    let light = mix(vec3<f32>(1.0), tint, smoothstep(0.12, 0.85, sample_rgba.r));
+    let lit = smoothstep(0.15, 0.86, sample_rgba.r / max(sample_rgba.a, 0.001));
+    let dawn = vec3<f32>(1.10, 0.72, 0.64);
+    let dusk = vec3<f32>(1.20, 0.48, 0.21);
+    let gold = mix(dawn, dusk, evening) * (0.78 + 0.32 * sunward);
+    let shade = mix(vec3<f32>(0.60, 0.67, 0.95), vec3<f32>(0.68, 0.43, 0.76), evening);
+    let day = mix(vec3<f32>(1.0), vec3<f32>(1.08, 1.07, 1.03), lit);
+    let light = mix(day, mix(shade, gold, lit), low * (1.0 - 0.65 * storm));
+    // The highest ridges hold the last sunlight after the bases cool.
+    let twilight = smoothstep(-0.075, 0.085, sun_height + 0.045 * lit);
     let rim = 0.24 * pow(sunward, 6.0) * (1.0 - sample_rgba.a);
-    let colour = sample_rgba.rgb * light + params.sun.rgb * rim * sample_rgba.a;
+    let colour = sample_rgba.rgb * light * mix(0.05, 1.0, twilight) + params.sun.rgb * rim * sample_rgba.a;
     let haze = select(0.035, 0.23, far_layer);
     return vec4<f32>(mix(colour, params.haze.rgb * sample_rgba.a, haze) * (1.0 - 0.64 * storm), sample_rgba.a);
 }
@@ -691,7 +702,7 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
     let distant = back + (1.0 - back.a) * cirrus;
     let clouds = front + (1.0 - front.a) * (middle + (1.0 - middle.a) * distant);
     // Deepen the clear upper sky, keeping the sun and horizon unobscured.
-    let clear = smoothstep(0.04, 0.44, params.ldir.y) * (1.0 - storm);
+    let clear = smoothstep(0.04, 0.44, params.detail.z) * (1.0 - storm);
     let a = 0.78 * clear * smoothstep(0.04, 0.35, dir.y) * (1.0 - smoothstep(0.90, 0.995, dot(dir, params.ldir.xyz)));
     let blue = mix(vec3<f32>(0.22, 0.65, 1.0), vec3<f32>(0.004, 0.088, 0.53), smoothstep(0.10, 0.72, dir.y));
     return (clouds + (1.0 - clouds.a) * vec4<f32>(blue * a, a)) * smoothstep(0.0, 0.045, dir.y);

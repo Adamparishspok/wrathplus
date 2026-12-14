@@ -11,7 +11,7 @@
 //!    new neighbourhood, so the moving offset averages out over about eight frames.
 //!
 //! The resolve writes [`CLOUD_MARCH_IMAGE`], an `Image` asset the main world owns and sizes to the
-//! world camera's viewport over [`SCALE`], so the dome material can bind it like any texture
+//! world camera's viewport via [`cloud_size`], so the dome material can bind it like any texture
 //! (`CloudExt` binding 103). A render-graph texture would need a view-level bind group the material
 //! system has no place for. The resolved image is then copied into this view's own history texture
 //! for the next frame, so the material always samples the one image. The passes run between the
@@ -50,13 +50,21 @@ use crate::view::WorldCamera;
 /// placeholder while the lane is off, so the dome material always has its texture.
 pub const CLOUD_MARCH_IMAGE: Handle<Image> = uuid_handle!("6f0c2a8e-4b1d-4c7a-9e35-2d8b7f41a6c3");
 
-/// The march target is 1 / `SCALE` of the view's size each way.
+/// Default divisor for ray-marched clouds.
 pub const SCALE: u32 = 2;
 
-/// The march target's divisor, `LAB_CLOUD_SCALE` (1 full resolution, 2 half; default [`SCALE`]).
-fn scale() -> u32 {
-    static S: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *S.get_or_init(|| std::env::var("LAB_CLOUD_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(SCALE).clamp(1, 4))
+/// Painted banks have thin edges and need no temporal reconstruction. Draw
+/// them at native resolution up to a 1080p budget, never below the old size.
+/// Keep the heavier night and twilight marches at their original resolution.
+fn cloud_size(size: UVec2, banks_only: bool) -> UVec2 {
+    static OVERRIDE: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let divisor = OVERRIDE.get_or_init(|| std::env::var("LAB_CLOUD_SCALE").ok().and_then(|v| v.parse::<u32>().ok()).map(|v| v.clamp(1, 4)));
+    if banks_only && divisor.is_none() {
+        let ratio = (1920.0 * 1080.0 / (size.x as f32 * size.y as f32)).sqrt().clamp(1.0 / SCALE as f32, 1.0);
+        return (size.as_vec2() * ratio).ceil().as_uvec2().max(UVec2::ONE);
+    }
+    let d = divisor.unwrap_or(SCALE);
+    UVec2::new(size.x.div_ceil(d), size.y.div_ceil(d)).max(UVec2::ONE)
 }
 /// The new frame's share of the temporal blend: about eight frames of memory.
 const TEMPORAL_BLEND: f32 = 0.125;
@@ -379,7 +387,7 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 /// 0 rgb light radiance on the clouds, w 1 (lane on); 1 xyz direction to the light (sun by day, the white moon at night),
 /// w night 0..1; 2 rgb sky light from above, w storm 0..1; 3 rgb ground bounce, w the authored cloud density;
 /// 4 rgb horizon haze, w aerial extinction per 1000 yd; 5 knobs x density, y coverage bias, z powder, w silver lining.
-fn v2_colours(light: &crate::lighting::WowLighting, cover: f32) -> [[f32; 4]; 7] {
+fn v2_colours(light: &crate::lighting::WowLighting, cover: f32, minute: f32) -> [[f32; 4]; 7] {
     let k = v2_knobs();
     let sun = light.celestial_dir.normalize_or_zero();
     let moon = light.moon_dir_white.normalize_or_zero();
@@ -416,15 +424,21 @@ fn v2_colours(light: &crate::lighting::WowLighting, cover: f32) -> [[f32; 4]; 7]
         [ground.x, ground.y, ground.z, light.cloud_density],
         [haze.x, haze.y, haze.z, ext],
         [k[2], k[3], k[4], k[7]],
-        // The detail tiles (`LAB_SKY_DETAIL`): x on, y world yards per tile, z strength.
-        detail_row(),
+        // With the bank atlas, y separates morning from evening (the sun
+        // has the same bearing at both), z retains solar elevation at moonrise.
+        if BANKS.get().is_some() {
+            [0.0, smooth(600.0, 840.0, minute), sun.y, 1.0]
+        } else {
+            detail_row()
+        },
     ]
 }
 
 /// Turns the lane on and off from [`crate::sky::PaintedSky`] and keeps [`CLOUD_MARCH_IMAGE`] at
-/// the world camera's viewport over [`SCALE`] (1x1 while off, to free it).
+/// the world camera's viewport via [`cloud_size`] (1x1 while off, to free it).
 fn sync_cloud_march(
     painted: Res<crate::sky::PaintedSky>,
+    clock: Res<crate::lighting::GameClock>,
     light: Res<crate::lighting::WowLighting>,
     cameras: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
     time: Res<Time>,
@@ -434,22 +448,25 @@ fn sync_cloud_march(
 ) {
     let q = |v: f32| wrathplus_assets::quantize(v, 256.0);
     let on = painted.enabled && painted.volume && painted.volume_lowres;
+    let cover = q(painted.cloud_cover).max(q(light.storm_bcc));
+    let v2 = if clouds_v2_on() {
+        v2_colours(&light, cover, clock.minute_f).map(|r| r.map(|x| wrathplus_assets::quantize(x, 1024.0)))
+    } else {
+        [[0.0; 4]; 7]
+    };
+    // Use the same quantized blend as fs_march so night actors are ready
+    // on the first frame of the transition.
+    let banks_only = v2[6][3] > 0.5 && v2[1][3] <= 0.0;
     let want = cameras
         .iter()
         .find_map(|(camera, _)| camera.physical_viewport_size())
         .filter(|_| on)
-        .map_or(UVec2::ONE, |size| UVec2::new(size.x.div_ceil(scale()), size.y.div_ceil(scale())).max(UVec2::ONE));
+        .map_or(UVec2::ONE, |size| cloud_size(size, banks_only));
     if images.get(&CLOUD_MARCH_IMAGE).map(Image::size) != Some(want) {
         // A UUID id always inserts. The dome material is touched on the asset event (`clouds`).
         let _ = images.insert(&CLOUD_MARCH_IMAGE, target_image(want));
     }
-    let cover = q(painted.cloud_cover).max(q(light.storm_bcc));
-    let v2 = if clouds_v2_on() {
-        v2_colours(&light, cover).map(|r| r.map(|x| wrathplus_assets::quantize(x, 1024.0)))
-    } else {
-        [[0.0; 4]; 7]
-    };
-    let actors = match (on, cloud_mode(), cameras.iter().next()) {
+    let actors = match (on && !banks_only, cloud_mode(), cameras.iter().next()) {
         (true, CloudMode::Actors, Some((_, at))) => crate::sky_actors::build(at.translation(), time.elapsed_secs(), cover, &layer),
         _ => Vec::new(),
     };
@@ -615,9 +632,6 @@ fn detail_row() -> [f32; 4] {
     static ROW: std::sync::OnceLock<[f32; 4]> = std::sync::OnceLock::new();
     *ROW.get_or_init(|| {
         let f = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-        if BANKS.get().is_some() {
-            return [0.0, 700.0, 0.0, 1.0];
-        }
         let on = detail_path().is_some_and(|p| p.is_file());
         [if on { 1.0 } else { 0.0 }, f("LAB_SKY_DETAIL_SCALE", 700.0), f("LAB_SKY_DETAIL_STRENGTH", 1.0), 0.0]
     })
