@@ -55,7 +55,7 @@ pub const SCALE: u32 = 2;
 
 /// Painted banks have thin edges and need no temporal reconstruction. Draw
 /// them at native resolution up to a 1080p budget, never below the old size.
-/// Keep the heavier night and twilight marches at their original resolution.
+/// Keep the optional volumetric and actor marches at their original resolution.
 fn cloud_size(size: UVec2, banks_only: bool) -> UVec2 {
     static OVERRIDE: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
     let divisor = OVERRIDE.get_or_init(|| std::env::var("LAB_CLOUD_SCALE").ok().and_then(|v| v.parse::<u32>().ok()).map(|v| v.clamp(1, 4)));
@@ -454,9 +454,8 @@ fn sync_cloud_march(
     } else {
         [[0.0; 4]; 7]
     };
-    // Use the same quantized blend as fs_march so night actors are ready
-    // on the first frame of the transition.
-    let banks_only = v2[6][3] > 0.5 && v2[1][3] <= 0.0;
+    // Only the fallback needs actor positions. The banks persist through moonrise.
+    let banks_only = v2[6][3] > 0.5;
     let want = cameras
         .iter()
         .find_map(|(camera, _)| camera.physical_viewport_size())

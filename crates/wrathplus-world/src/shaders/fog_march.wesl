@@ -444,10 +444,9 @@ fn march(pixel: vec2<f32>, depth: f32) -> Marched {
     return n;
 }
 
-// Rain sheets (round 4: "rain should read as weather, not a darkened day"): three layers of slanted streaks in screen space,
-// at 12, 38 and 110 yd. A layer shows only where the scene is behind its plane, so the near drops pass over the far hills
-// and not over the wall in front of the camera; the farther the layer, the finer and paler its streaks, which add up to a
-// grey curtain over the distance. `time` comes from the fog's wind drift (0.0129 per second).
+// The particle pool handles nearby drops. Farther out, sample sparse rain
+// on concentric cylinders. World azimuth keeps the rain steady when turning.
+// A new seed per falling cell breaks up the old repeating vertical columns.
 @if(COMPOSITE) fn rain_hash(p: vec2<i32>) -> f32 {
     var h = u32(p.x) * 374761393u + u32(p.y) * 668265263u;
     h = (h ^ (h >> 13u)) * 1274126177u;
@@ -455,42 +454,46 @@ fn march(pixel: vec2<f32>, depth: f32) -> Marched {
     return f32(h) * (1.0 / 4294967295.0);
 }
 
-@if(COMPOSITE) fn rain_sheets(pixel: vec2<i32>, dist: f32) -> f32 {
-    let rain = params.spray_info.w;
-    if rain <= 0.0 {
+@if(COMPOSITE) fn rain_sheets(ray: vec3<f32>, dist: f32) -> f32 {
+    let horizontal = length(ray.xz);
+    if horizontal < 0.12 {
         return 0.0;
     }
-    let size = vec2<f32>(textureDimensions(scene_depth));
-    let focal = view.clip_from_view[1][1] * size.y * 0.5;
-    let t = params.drift.x * 77.7;
+    let focal = view.clip_from_view[1][1] * f32(textureDimensions(scene_depth).y) * 0.5;
+    let seconds = params.drift.x * (70.0 / 0.9);
+    let az = atan2(ray.z, ray.x) * 0.15915494;
+    let slope = ray.y / horizontal;
+    let gust = sin(seconds * 0.71) * 0.035;
     var sum = 0.0;
     for (var i = 0; i < 3; i++) {
-        let fi = f32(i);
-        let layer = select(select(12.0, 38.0, i == 1), 110.0, i == 2);
-        let dens = select(select(0.055, 0.12, i == 1), 0.26, i == 2);
-        let bold = params.l2c.x > 0.5;   // LAB_RAINFX2: slightly wider, clearer near drops
-        let gain = select(select(0.60, 0.32, i == 1), 0.20, i == 2) * select(1.0, select(1.7, 1.35, i == 1), bold);
-        let vis = smoothstep(layer * 0.75, layer * 1.25, dist);
+        let radius = select(select(11.0, 24.0, i == 1), 48.0, i == 2);
+        let reach = radius / horizontal;
+        let vis = smoothstep(0.8 * reach, 1.25 * reach, dist);
         if vis <= 0.0 {
             continue;
         }
-        let per_yd = focal / layer;
-        // LAB_LIGHT2 (l2b.a > 0): shorter, finer streaks, a little more of them.
-        let fine = params.l2b.a > 0.0;
-        let width = max(per_yd * select(0.032, select(0.020, 0.026, bold), fine), 1.0);          // streak width in pixels
-        let length_px = max(per_yd * select(1.5, 0.80, fine), select(10.0, 7.0, fine));       // streak period down the screen
-        let x = f32(pixel.x) + f32(pixel.y) * 0.16;    // wind slant
-        let col = floor(x / (width * 2.0));
-        let h1 = rain_hash(vec2<i32>(i32(col), i + 31));
-        let h2 = rain_hash(vec2<i32>(i32(col) + 977, i + 17));
-        let inside = 1.0 - smoothstep(0.18, 0.32, abs(fract(x / (width * 2.0)) - 0.5));
-        let speed = 9.0 * per_yd / length_px;
-        let fall = fract(f32(pixel.y) / length_px - t * speed + h2);
-        let streak = smoothstep(0.0, 0.08, fall) * (1.0 - smoothstep(0.08, 0.7, fall));
-        let present = step(h1, dens * select(1.0, 1.35, fine) * (0.4 + 0.6 * rain));
-        sum += present * inside * streak * gain * select(1.0, 0.75, fine) * vis * (0.45 + 0.9 * h2);
+        let cols = select(select(432.0, 980.0, i == 1), 1760.0, i == 2);
+        let speed = 14.0 + 1.9 * f32(i);
+        let y = radius * slope;
+        // Shear the cell grid along the fall direction. Integer columns
+        // join at the azimuth seam. Each drop stays inside its own cell.
+        let wind = 0.14 + 0.026 * f32(i);
+        let u = fract(az + (slope * wind + gust) * 0.15915494) * cols;
+        let v = (y + view.world_position.y + seconds * speed) / 1.45;
+        let cell = vec2<i32>(floor(vec2<f32>(u, v)));
+        let seed = rain_hash(cell);
+        let offset = rain_hash(cell + vec2<i32>(37, 113));
+        let strength = rain_hash(cell + vec2<i32>(257, 31));
+        let h = mix(0.09, 0.29, seed);
+        let along = (fract(v) - mix(0.19, 0.81, offset)) / h;
+        let across = fract(u) - mix(0.21, 0.79, seed) - along * (offset - 0.5) * 0.13;
+        let width = clamp(reach * cols / (6.2831853 * radius * focal), 0.035, 0.26);
+        let profile = 1.0 - smoothstep(0.0, width, abs(across));
+        let taper = smoothstep(-0.5, -0.28, along) * (1.0 - smoothstep(-0.28, 0.5, along));
+        let gain = select(select(0.33, 0.18, i == 1), 0.085, i == 2);
+        sum += vis * gain * profile * taper * smoothstep(0.26, 1.0, strength);
     }
-    return sum * rain;
+    return sum * params.spray_info.w * smoothstep(0.12, 0.52, horizontal);
 }
 
 @if(MARCH) @fragment
@@ -590,9 +593,15 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
     }
     if params.spray_info.w > 0.0 {
-        let reach = select(length(world_at(vec2<f32>(pixel) + vec2<f32>(0.5), depth) - view.world_position), 1.0e5, depth <= 0.0);
-        let sheet = rain_sheets(pixel, reach);
-        fog = vec4<f32>(fog.rgb + params.mist_color.rgb * sheet * 0.65, fog.a);
+        // A fixed nonzero depth also gives a finite ray for the sky.
+        let centre = vec2<f32>(pixel) + vec2<f32>(0.5);
+        let delta = world_at(centre, max(depth, 1e-6)) - view.world_position;
+        let reach = select(length(delta), 1.0e5, depth <= 0.0);
+        let sheet = rain_sheets(normalize(delta), reach);
+        // Blend toward the local mist colour so drops against bright sky
+        // do not turn into white lines. Keep more contrast on dark foliage.
+        let opacity = clamp(sheet * 0.82, 0.0, 0.45);
+        fog = vec4<f32>(mix(fog.rgb, params.mist_color.rgb, opacity), fog.a * (1.0 - opacity));
     }
     if debug == 2 {
         return vec4<f32>(fog.rgb, 0.0);

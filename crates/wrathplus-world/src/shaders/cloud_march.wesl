@@ -688,7 +688,19 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
     let rim = 0.24 * pow(sunward, 6.0) * (1.0 - sample_rgba.a);
     let colour = sample_rgba.rgb * light * mix(0.05, 1.0, twilight) + params.sun.rgb * rim * sample_rgba.a;
     let haze = select(0.035, 0.23, far_layer);
-    return vec4<f32>(mix(colour, params.haze.rgb * sample_rgba.a, haze) * (1.0 - 0.64 * storm), sample_rgba.a);
+    let daylight = mix(colour, params.haze.rgb * sample_rgba.a, haze) * (1.0 - 0.64 * storm);
+
+    // Keep the same silhouette across dusk. Recover the painted ridges as
+    // a light mask, leaving the bases dark and the moon-facing edges silver.
+    let night = 1.0 - smoothstep(-0.095, 0.025, sun_height);
+    let moon = smoothstep(-0.04, 0.17, params.ldir.y) * night;
+    let facing = pow(sunward, 4.0);
+    let silver = lit * (0.045 + 0.18 * facing) + (1.0 - sample_rgba.a) * 0.32 * facing;
+    let blue = mix(vec3<f32>(0.0012, 0.0020, 0.006), vec3<f32>(0.005, 0.009, 0.022), lit);
+    let lunar = (blue + params.sun.rgb * moon * silver) * sample_rgba.a * (1.0 - 0.75 * storm);
+    // Thin high wisps on clear nights so stars show between the denser banks.
+    let opacity = 1.0 - night * (1.0 - storm) * select(0.19, 0.43, far_layer);
+    return vec4<f32>(mix(daylight, lunar, night), sample_rgba.a) * opacity;
 }
 
 @if(MARCH) fn sky_banks(dir: vec3<f32>, duv: f32) -> vec4<f32> {
@@ -699,7 +711,8 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
     let middle = bank(normalize(mid_ray), true, storm, px) * 0.84;
     let back = bank(dir, true, storm, px);
     let cirrus = thin_layer(dir, V2_CIRRUS, true, params.ldir.xyz, dot(dir, params.ldir.xyz));
-    let distant = back + (1.0 - back.a) * cirrus;
+    let cirrus_light = mix(0.08, 1.0, smoothstep(-0.09, 0.04, params.detail.z));
+    let distant = back + (1.0 - back.a) * cirrus * cirrus_light;
     let clouds = front + (1.0 - front.a) * (middle + (1.0 - middle.a) * distant);
     // Deepen the clear upper sky, keeping the sun and horizon unobscured.
     let clear = smoothstep(0.04, 0.44, params.detail.z) * (1.0 - storm);
@@ -722,12 +735,8 @@ fn fs_march(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
     if params.sun.w > 1.5 {
-        if params.detail.w > 0.5 && params.ldir.w < 1.0 {
-            let banks = sky_banks(dir, duv);
-            if params.ldir.w <= 0.0 {
-                return banks;
-            }
-            return mix(banks, march_actors(in, dir, duv), params.ldir.w);
+        if params.detail.w > 0.5 {
+            return sky_banks(dir, duv);
         }
         return march_actors(in, dir, duv);
     }
@@ -820,7 +829,7 @@ fn fs_resolve(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let at = vec2<i32>(floor(in.position.xy));
     let size = vec2<i32>(textureDimensions(raw_tex));
     let raw = textureLoad(raw_tex, at, 0);
-    if params.misc.z >= 1.0 || (params.detail.w > 0.5 && params.ldir.w <= 0.0) {
+    if params.misc.z >= 1.0 || params.detail.w > 0.5 {
         return raw;
     }
     // A point at infinity (w = 0): the camera's move drops out, only its turn moves the clouds.
