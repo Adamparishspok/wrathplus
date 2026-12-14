@@ -476,16 +476,18 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     rgb = mix(rgb, gold2, col2 * (0.10 + 0.22 * path_k + 0.08 * rip2));
     rgb += vec3<f32>(1.0, 0.78, 0.45) * (pow(nhm, 36.0) * 0.38 + pow(nhf, 90.0) * 0.14) * col2 * select(1.0, 0.65, l2w && refl_on);
 
-    // `WOW_WATER_PBR=1` (path.w 5): the surface lit by Bevy's own lighting, the path our glTF props and the
-    // `WOW_TERRAIN_PBR` ground take: depth-coloured body, the swell normal, a smooth dielectric. The sun's highlight,
-    // cast shadows and the camera's sky environment map replace the hand-built sky mirror and glitter above; the lamp
-    // streaks, foam, waterline, haze and fog below still run. Default off.
+    // `WOW_WATER_PBR=1` (path.w 5): the water body lit by Bevy's own lighting, the path our glTF props and the
+    // `WOW_TERRAIN_PBR` ground take, so the sun, cast shadows and ambient on the lake are the ones on the bank. Bevy's
+    // screen-space reflections need deferred rendering, so the sky and scene mirror, the sun path and the glitter above
+    // stay as built: only the body's share of the colour is swapped. `=full` (6) is the first pass, the whole surface
+    // from Bevy (sky environment map and sun highlight; comparison). Default off.
     if (w.path.w > 4.5) {
+        let full = w.path.w > 5.5;
         var pin = pbr_input_new();
         pin.material.base_color = vec4<f32>(mix(shallow_c, deep_c, k), 1.0);
-        pin.material.perceptual_roughness = 0.12;
+        pin.material.perceptual_roughness = select(0.95, 0.12, full);
         pin.material.metallic = 0.0;
-        pin.material.reflectance = vec3<f32>(0.35);
+        pin.material.reflectance = vec3<f32>(select(0.0, 0.35, full));
         pin.frag_coord = in.clip_position;
         pin.world_position = in.world_position;
         pin.world_normal = vec3<f32>(0.0, 1.0, 0.0);
@@ -493,7 +495,12 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
         pin.V = v;
         pin.is_orthographic = false;
         pin.flags = MESH_FLAGS_SHADOW_RECEIVER_BIT;
-        rgb = clamp(apply_pbr_lighting(pin).rgb * 0.7, vec3<f32>(0.0), vec3<f32>(1.0));
+        let pl = clamp(apply_pbr_lighting(pin).rgb * 0.7, vec3<f32>(0.0), vec3<f32>(1.0));
+        if (full) {
+            rgb = pl;
+        } else {
+            rgb = clamp(rgb + (pl * wave_shade - body) * (1.0 - fres), vec3<f32>(0.0), vec3<f32>(1.0));
+        }
     }
 
     // Lamp and window light reflected as vertical glow streaks: each point light mirrored below the

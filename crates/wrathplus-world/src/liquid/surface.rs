@@ -516,7 +516,7 @@ pub(super) fn liquid_ext(
             // 1 = painted lake; 3 = the pre-v2 stylized look (WOW_WATER_V1 set, A/B); 0 = stylized v2.
             if painted_water() { 1.0 } else if std::env::var_os("WOW_WATER_V1").is_some() { 3.0 } else if refl_water() {
                 // `WOW_WATER_PBR=1`: the reflective arm lit by Bevy's standard lighting (liquid.wesl).
-                if std::env::var("WOW_WATER_PBR").as_deref() == Ok("1") { 5.0 } else { 4.0 }
+                match std::env::var("WOW_WATER_PBR").as_deref() { Ok("1") => 5.0, Ok("full") => 6.0, _ => 4.0 }
             } else { 0.0 },
         ),
         // x reserved; y = frame count; z = scroll; w = clock enable (0 on a
