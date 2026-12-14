@@ -444,10 +444,13 @@ pub fn tick_own_meshes(
         let uv = bevy::math::Affine2::from_translation(Vec2::from(s.scroll) * age)
             * bevy::math::Affine2::from_scale(Vec2::from(s.repeat));
         let color = Color::srgba(c[0], c[1], c[2], c[3]);
-        match mat.and_then(|m| materials.get_mut(&m.0)) {
-            Some(m) => {
-                m.base_color = color;
-                m.uv_transform = uv;
+        let live_mat = mat.map(|m| m.0.id()).filter(|id| materials.contains(*id));
+        match live_mat {
+            Some(id) => {
+                if let Some(mut m) = materials.get_mut(id) {
+                    m.base_color = color;
+                    m.uv_transform = uv;
+                }
             }
             None => {
                 let handle = materials.add(StandardMaterial {

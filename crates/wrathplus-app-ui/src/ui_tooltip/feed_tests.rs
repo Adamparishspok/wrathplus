@@ -110,7 +110,7 @@ impl FeedApp {
                 "#,
             )
             .unwrap();
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
         let mut feed = FeedApp {
             app,
             player,
@@ -142,7 +142,7 @@ impl FeedApp {
 
     /// The generation each spell's tooltip shows, in book order.
     fn generations(&mut self) -> Vec<u32> {
-        let script = self.app.world().non_send_resource::<UiScript>();
+        let script = self.app.world().non_send::<UiScript>();
         (1..=self.ids.len())
             .map(|i| {
                 let text: String = script.eval(&format!("return TEXT({i})")).unwrap();

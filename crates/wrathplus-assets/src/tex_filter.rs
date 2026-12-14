@@ -85,10 +85,11 @@ impl TexFilterSetting {
     }
 
     /// The same, for a lane that builds a raw wgpu `SamplerDescriptor`.
-    pub fn gpu_mipmap_filter(self) -> FilterMode {
+    pub fn gpu_mipmap_filter(self) -> bevy::render::render_resource::MipmapFilterMode {
+        use bevy::render::render_resource::MipmapFilterMode;
         match self.mode() {
-            3 => FilterMode::Nearest,
-            _ => FilterMode::Linear,
+            3 => MipmapFilterMode::Nearest,
+            _ => MipmapFilterMode::Linear,
         }
     }
 
@@ -151,7 +152,7 @@ mod tests {
         };
         assert_eq!(registrar.mode(), 3);
         assert_eq!(registrar.mipmap_filter(), ImageFilterMode::Nearest);
-        assert_eq!(registrar.gpu_mipmap_filter(), FilterMode::Nearest);
+        assert_eq!(registrar.gpu_mipmap_filter(), bevy::render::render_resource::MipmapFilterMode::Nearest);
         assert_eq!(registrar.anisotropy_clamp(), 1);
     }
 
@@ -206,7 +207,7 @@ mod tests {
         ] {
             if s.anisotropy_clamp() > 1 {
                 assert_eq!(s.mipmap_filter(), ImageFilterMode::Linear);
-                assert_eq!(s.gpu_mipmap_filter(), FilterMode::Linear);
+                assert_eq!(s.gpu_mipmap_filter(), bevy::render::render_resource::MipmapFilterMode::Linear);
             }
         }
     }

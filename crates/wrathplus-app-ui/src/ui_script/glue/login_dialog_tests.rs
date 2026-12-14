@@ -23,7 +23,7 @@ fn login_dialog_blank_password_and_html_refusal_draw_without_markup() {
     let (mut app, rx) = super::host_tests::app();
     app.insert_resource(strings);
     {
-        let mut script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let mut script = app.world_mut().non_send_mut::<UiScript>();
         script.set_screen_size(1600.0, 1000.0);
         assert!(load_glue_ui(&script).is_empty());
         script.fire_event("FRAMES_LOADED", vec![]);
@@ -35,7 +35,7 @@ fn login_dialog_blank_password_and_html_refusal_draw_without_markup() {
     app.update();
     assert_eq!(rx.try_iter().count(), 0, "empty password never dials");
     {
-        let script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let script = app.world_mut().non_send_mut::<UiScript>();
         let (shown, which, text): (bool, String, String) = script
             .eval("return GlueDialog:IsShown(), GlueDialog.which, GlueDialogText:GetText()")
             .unwrap();
@@ -54,7 +54,7 @@ fn login_dialog_blank_password_and_html_refusal_draw_without_markup() {
     });
     app.update();
     {
-        let mut script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let mut script = app.world_mut().non_send_mut::<UiScript>();
         let (shown, which, html, plain): (bool, String, bool, bool) = script
             .eval("return GlueDialog:IsShown(), GlueDialog.which, GlueDialogHTML:IsShown(), GlueDialogText:IsShown()")
             .unwrap();
@@ -85,6 +85,6 @@ fn login_dialog_blank_password_and_html_refusal_draw_without_markup() {
         script.run("GlueDialogButton1:Click()").unwrap();
     }
     app.update();
-    let script = app.world_mut().non_send_resource_mut::<UiScript>();
+    let script = app.world_mut().non_send_mut::<UiScript>();
     assert!(!script.eval::<bool>("return GlueDialog:IsShown()").unwrap());
 }

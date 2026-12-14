@@ -192,8 +192,10 @@ impl AssetLoader for WrathAdtLoader {
             .path()
             .parent()
             .expect("validated ADT path has a parent")
-            .resolve(&wdt_name)
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+            .resolve(
+                &bevy::asset::AssetPath::try_parse(&wdt_name)
+                    .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?,
+            );
         let wdt = ctx
             .read_asset_bytes(wdt_path)
             .await

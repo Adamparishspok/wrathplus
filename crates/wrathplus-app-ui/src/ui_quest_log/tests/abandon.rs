@@ -37,11 +37,11 @@ fn an_abandon_sends_at_once_and_the_row_leaves_on_the_slot_clear() {
         .world_mut()
         .spawn((store(Q), Guid(0x2A), SelfPlayer))
         .id();
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     app.add_systems(Update, (feed_quest_log, drain_quest_log_abandons).chain());
     let eval = |app: &mut App, lua: &str| {
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .eval::<String>(lua)
             .unwrap()
     };

@@ -2,7 +2,7 @@
 use super::*;
 use bevy::render::renderer::initialize_renderer;
 use bevy::render::settings::{Backends, WgpuSettings};
-use bevy::shader::{PipelineCacheError, ShaderCache, ShaderCacheSource, ValidateShader};
+use bevy::shader::{ShaderCacheError, ShaderCache, ShaderCacheSource, ValidateShader};
 use std::borrow::Cow;
 
 #[allow(clippy::result_large_err)] // the error type is the library's (a large enum), returned as-is
@@ -10,7 +10,7 @@ fn load_module(
     device: &RenderDevice,
     source: ShaderCacheSource<'_>,
     _: &ValidateShader,
-) -> Result<ShaderModule, PipelineCacheError> {
+) -> Result<ShaderModule, ShaderCacheError> {
     let source = match source {
         ShaderCacheSource::Naga(module) => ShaderSource::Naga(Cow::Owned(module)),
         ShaderCacheSource::Wgsl(source) => ShaderSource::Wgsl(Cow::Owned(source)),

@@ -139,7 +139,7 @@ fn frame(selected: bool) -> Frame {
         held: [(ME, 0), (OLD, 0), (NEW, 0)].into(),
         ..Default::default()
     });
-    world.insert_non_send_resource(script);
+    world.insert_non_send(script);
     Frame { app, rx }
 }
 
@@ -147,7 +147,7 @@ fn frame(selected: bool) -> Frame {
 fn run(f: &mut Frame, lua: &str) {
     f.app
         .world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run(lua)
         .expect("the script runs");
     f.app
@@ -301,7 +301,7 @@ fn a_pet_book_cast_on_self_aims_at_the_player() {
             .pet_guid = PET;
         f.app
             .world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .set_pet_book(PetBookState {
                 token: Some("PET".into()),
                 slots: vec![SpellSlotView {
@@ -522,7 +522,7 @@ fn a_macros_calls_land_inside_the_use_action_that_ran_it() {
     let mut f = frame(true);
     {
         let world = f.app.world_mut();
-        let script = world.non_send_resource::<UiScript>();
+        let script = world.non_send::<UiScript>();
         // `ChatFrame1`'s `EXECUTE_CHAT_LINE` handler (`ChatFrame.lua:1343`) sends the line
         // through the edit box; this one runs it as Lua, which is all the order needs.
         script
@@ -685,7 +685,7 @@ fn a_strike_with_nothing_to_attack_says_so_and_sends_nothing() {
 fn apply(f: &mut Frame, calls: Vec<ScriptCall>) {
     f.app
         .world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .requeue_script_calls(calls);
     f.app
         .world_mut()

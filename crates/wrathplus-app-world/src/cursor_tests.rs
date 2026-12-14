@@ -39,7 +39,7 @@ fn frame_covered(
     let mut app = App::new();
     let script = wrathplus_ui::script::UiScript::new().unwrap();
     script.run(lua).unwrap();
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     app.insert_resource(if covered {
         crate::loading_screen::LoadingScreen::test_covering()
     } else {
@@ -157,7 +157,7 @@ fn the_sell_cursor_does_not_paint_over_an_armed_spell() {
         }),
     );
     script.run("ShowContainerSellCursor(0, 1)").unwrap();
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     app.insert_resource(crate::loading_screen::LoadingScreen::default());
     app.insert_resource(CAST_GREY);
     app.insert_resource(crate::app_core::state::PointerOverUi(true));

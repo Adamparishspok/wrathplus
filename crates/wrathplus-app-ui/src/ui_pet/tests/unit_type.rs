@@ -57,12 +57,12 @@ fn a_held_pet_names_its_templates_creature_type() {
         .resource_mut::<crate::net::GuidIndex>()
         .0
         .insert(PET, pet);
-    app.insert_non_send_resource(wrathplus_ui::script::UiScript::new().unwrap());
+    app.insert_non_send(wrathplus_ui::script::UiScript::new().unwrap());
 
     app.update();
     let answer = app
         .world_mut()
-        .non_send_resource_mut::<wrathplus_ui::script::UiScript>()
+        .non_send_mut::<wrathplus_ui::script::UiScript>()
         .eval::<Option<String>>("return UnitCreatureType('pet')")
         .unwrap();
     assert_eq!(answer.as_deref(), Some("Demon"));

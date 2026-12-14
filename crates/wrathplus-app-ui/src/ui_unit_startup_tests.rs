@@ -52,7 +52,7 @@ fn new_vm(app: &mut App) {
         script.held_unit_guids().is_empty(),
         "the regression starts with an empty resolver, including on VM replacement"
     );
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
 }
 
 /// Check explicit edges, not an executor's accidental serialization of non-send systems.
@@ -127,7 +127,7 @@ fn first_pet_stat_callback_resolves_pet_on_login_and_a_replacement_vm() {
     for _ in 0..2 {
         new_vm(&mut app);
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 r#"
                 HITS = 0
@@ -145,7 +145,7 @@ fn first_pet_stat_callback_resolves_pet_on_login_and_a_replacement_vm() {
             )
             .unwrap();
         app.update();
-        let script = app.world().non_send_resource::<UiScript>();
+        let script = app.world().non_send::<UiScript>();
         assert_eq!(
             script
                 .eval::<(i64, i64, i64, f64, f64)>("return HITS, STAMINA, ARMOR, LOW, HIGH")
@@ -157,7 +157,7 @@ fn first_pet_stat_callback_resolves_pet_on_login_and_a_replacement_vm() {
         app.update();
         assert_eq!(
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<i64>("return HITS")
                 .unwrap(),
             1,
@@ -209,7 +209,7 @@ fn first_health_callback_sees_group_feign_exemption_on_login_and_a_replacement_v
     for _ in 0..2 {
         new_vm(&mut app);
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 r#"
                 HITS = 0
@@ -229,7 +229,7 @@ fn first_health_callback_sees_group_feign_exemption_on_login_and_a_replacement_v
         app.update();
         assert_eq!(
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<(i64, i64, i64, bool)>("return HITS, HEALTH, MAX_HEALTH, DEAD")
                 .unwrap(),
             (1, 1200, 1500, false),
@@ -238,7 +238,7 @@ fn first_health_callback_sees_group_feign_exemption_on_login_and_a_replacement_v
         app.update();
         assert_eq!(
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<i64>("return HITS")
                 .unwrap(),
             1,
@@ -258,7 +258,7 @@ fn threat_world_entry_pair_waits_for_the_player_and_rearms_after_exit() {
         .take::<ObjectStore>()
         .unwrap();
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .run(
             r#"
         LOG = {}
@@ -275,7 +275,7 @@ fn threat_world_entry_pair_waits_for_the_player_and_rearms_after_exit() {
     let log = |app: &mut App| {
         app.update();
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<String>("local s = table.concat(LOG, ' ') LOG = {} return s")
             .unwrap()
     };
@@ -304,7 +304,7 @@ fn threat_callback_resolves_the_new_target_from_the_production_aura_feed() {
     new_vm(&mut app);
     app.update(); // empty table and no target
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .run(
             r#"
         HITS = 0
@@ -344,7 +344,7 @@ fn threat_callback_resolves_the_new_target_from_the_production_aura_feed() {
         app.update();
         assert_eq!(
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<i64>("return HITS")
                 .unwrap(),
             1
@@ -439,7 +439,7 @@ fn level_refresh_callbacks_see_published_level_and_battleground_eligibility() {
     set_level(&mut app, 9);
     app.update();
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .run(
             r#"
         seen = {}
@@ -468,7 +468,7 @@ fn level_refresh_callbacks_see_published_level_and_battleground_eligibility() {
     app.update();
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<String>("return table.concat(seen, ' ')")
             .unwrap(),
         "10:1 20:nil"

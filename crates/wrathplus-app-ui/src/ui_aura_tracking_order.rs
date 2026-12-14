@@ -136,9 +136,9 @@ mod tests {
                 ..Spells::empty_for_tests()
             })
             .add_plugins(crate::ui_aura::UiAuraPlugin);
-        app.insert_non_send_resource(UiScript::new().unwrap());
+        app.insert_non_send(UiScript::new().unwrap());
         app.world_mut()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "N = 0 local f = CreateFrame('Frame') \
                  f:RegisterEvent('MINIMAP_UPDATE_TRACKING') \
@@ -154,7 +154,7 @@ mod tests {
         let fired = |app: &mut App| {
             app.update();
             app.world_mut()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<i64>("local n = N N = 0 return n")
                 .unwrap()
         };

@@ -99,7 +99,7 @@ fn sync_celestial_linear(
         .map(|(id, _)| id)
         .collect();
     for id in stale {
-        if let Some(m) = materials.get_mut(id) {
+        if let Some(mut m) = materials.get_mut(id) {
             m.extension.span.z = lane;
         }
     }

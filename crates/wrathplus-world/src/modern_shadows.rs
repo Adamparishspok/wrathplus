@@ -73,7 +73,7 @@ fn sync_shadow_sun(
             WorldShadowSun,
             DirectionalLight {
                 illuminance: 0.0,
-                shadows_enabled: true,
+                shadow_maps_enabled: true,
                 ..default()
             },
             RenderLayers::layer(0),
@@ -130,7 +130,7 @@ mod tests {
         assert_eq!(sun.len(), 1);
         let light = app.world().get::<DirectionalLight>(sun[0]).unwrap();
         assert_eq!(light.illuminance, 0.0);
-        assert!(light.shadows_enabled);
+        assert!(light.shadow_maps_enabled);
         assert_eq!(
             app.world().get::<RenderLayers>(sun[0]).unwrap(),
             &RenderLayers::layer(0)

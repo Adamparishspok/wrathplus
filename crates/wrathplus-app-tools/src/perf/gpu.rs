@@ -16,10 +16,6 @@ use bevy::core_pipeline::core_2d::{Opaque2d, Transparent2d};
 use bevy::core_pipeline::core_3d::{AlphaMask3d, Opaque3d, Transparent3d};
 use bevy::pbr::Shadow;
 use bevy::prelude::*;
-use bevy::render::graph::CameraDriverLabel;
-use bevy::render::render_graph::{
-    Node, NodeRunError, RenderGraph, RenderGraphContext, RenderLabel,
-};
 use bevy::render::render_phase::{ViewBinnedRenderPhases, ViewSortedRenderPhases};
 use bevy::render::render_resource::{Buffer, BufferDescriptor, BufferUsages, MapMode};
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
@@ -92,8 +88,8 @@ fn count_draws(
             .map(|p| {
                 p.0.values()
                     .map(|phase| {
-                        let multi: usize =
-                            phase.multidrawable_meshes.values().map(|b| b.len()).sum();
+                        // Multidrawable bins are private since Bevy 0.19: one per batch set.
+                        let multi: usize = phase.multidrawable_meshes.len();
                         let unbatchable: usize = phase
                             .unbatchable_meshes
                             .values()
@@ -119,7 +115,7 @@ fn count_draws(
                     .map(|phase| {
                         phase
                             .items
-                            .iter()
+                            .values()
                             .filter(|i| !i.batch_range().is_empty())
                             .count()
                     })
@@ -178,25 +174,27 @@ struct GpuStamp {
     shared: Arc<AtomicU64>,
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct GpuStampBeginLabel;
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct GpuStampEndLabel;
+/// The sentinel before the cameras render (index 0) and after (index 1), in the root
+/// `RenderGraph` schedule around Bevy's `camera_driver`.
+fn gpu_stamp_begin(world: &World, mut ctx: RenderContext) {
+    stamp_pass(0, &mut ctx, world);
+}
+
+fn gpu_stamp_end(world: &World, mut ctx: RenderContext) {
+    stamp_pass(1, &mut ctx, world);
+}
 
 struct GpuStampNode {
     index: u32,
 }
 
-impl Node for GpuStampNode {
-    fn run(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext,
-        world: &World,
-    ) -> Result<(), NodeRunError> {
+fn stamp_pass(index: u32, render_context: &mut RenderContext, world: &World) {
+    let this = GpuStampNode { index };
+    {
+        let _ = &this;
         if let Some(stamp) = world.get_resource::<GpuStamp>() {
             let (write, resolve) = pairs(stamp.frame);
-            if self.index == 0 {
+            if this.index == 0 {
                 if let Some(slot) = stamp.slot {
                     // A later submission than the stamps it reads, on the graph's own encoder.
                     let encoder = render_context.command_encoder();
@@ -211,7 +209,7 @@ impl Node for GpuStampNode {
             }
             // A sentinel pass, not a bare `write_timestamp`: Apple GPUs sample counters only at
             // stage boundaries, and an encoder-level stamp resolves to zero.
-            let (begin, end) = if self.index == 0 {
+            let (begin, end) = if this.index == 0 {
                 (Some(write * 2), None)
             } else {
                 (None, Some(write * 2 + 1))
@@ -236,9 +234,9 @@ impl Node for GpuStampNode {
                         end_of_pass_write_index: end,
                     }),
                     occlusion_query_set: None,
+                    multiview_mask: None,
                 });
         }
-        Ok(())
     }
 }
 
@@ -366,11 +364,13 @@ pub(crate) fn plugin(app: &mut App) {
             .chain()
             .in_set(RenderSystems::Cleanup),
     );
-    let mut graph = render_app.world_mut().resource_mut::<RenderGraph>();
-    graph.add_node(GpuStampBeginLabel, GpuStampNode { index: 0 });
-    graph.add_node(GpuStampEndLabel, GpuStampNode { index: 1 });
-    graph.add_node_edge(GpuStampBeginLabel, CameraDriverLabel);
-    graph.add_node_edge(CameraDriverLabel, GpuStampEndLabel);
+    render_app.add_systems(
+        bevy::render::renderer::RenderGraph,
+        (
+            gpu_stamp_begin.before(bevy::core_pipeline::schedule::camera_driver),
+            gpu_stamp_end.after(bevy::core_pipeline::schedule::camera_driver),
+        ),
+    );
 }
 
 #[cfg(test)]

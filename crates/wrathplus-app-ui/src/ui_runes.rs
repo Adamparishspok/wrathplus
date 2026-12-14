@@ -155,7 +155,7 @@ mod tests {
                 f:SetScript("OnEvent", function(_, e, a, b) seen[#seen+1] = e .. ":" .. tostring(a) .. ":" .. tostring(b) end)"#,
             )
             .unwrap();
-        app.insert_non_send_resource(script)
+        app.insert_non_send(script)
             .init_resource::<NativeRunes>()
             .init_resource::<crate::app_core::ui_flags::UiClock>()
             .add_systems(Update, feed_runes);
@@ -174,7 +174,7 @@ mod tests {
                 app.world_mut().resource_mut::<NativeRunes>().0 = Some(r);
             }
             app.update();
-            let s = app.world().non_send_resource::<UiScript>();
+            let s = app.world().non_send::<UiScript>();
             let seen = s
                 .eval::<String>("local out = table.concat(seen, ' ') seen = {} return out")
                 .unwrap();
@@ -203,7 +203,7 @@ mod tests {
         death[4].rune_type = 3;
         let (seen, _) = step(&mut app, 112.0, Some(death));
         assert_eq!(seen, "RUNE_TYPE_UPDATE:5:nil");
-        let s = app.world().non_send_resource::<UiScript>();
+        let s = app.world().non_send::<UiScript>();
         assert_eq!(s.eval::<i64>("return GetRuneType(5)").unwrap(), 4);
     }
 }

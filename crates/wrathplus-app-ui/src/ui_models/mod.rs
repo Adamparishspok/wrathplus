@@ -281,9 +281,10 @@ fn stage2_uv_part(
     if !loops.animates() {
         return None;
     }
-    let mat = render.mats.materials().get_mut(handle.id())?;
-    let seed = [mat.extension.stage2_seed.x, mat.extension.stage2_seed.y];
-    let mut anim = mat.extension.stage2_anim;
+    let (seed, mut anim) = {
+        let mat = render.mats.materials().get(handle.id())?;
+        ([mat.extension.stage2_seed.x, mat.extension.stage2_seed.y], mat.extension.stage2_anim)
+    };
     let (trans, affine) = stage2_rows(&loops, seed, &mut anim, &mut render.table);
     render
         .mats
@@ -442,7 +443,7 @@ pub struct UiModelsPlugin;
 impl Plugin for UiModelsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<UiModelTiles>()
-            .init_non_send_resource::<TileState>()
+            .init_non_send::<TileState>()
             .add_systems(Startup, setup_tiles)
             // Ahead of the extract, which publishes the tile requests (`paint_script`).
             .add_systems(

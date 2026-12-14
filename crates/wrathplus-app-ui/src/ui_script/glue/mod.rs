@@ -130,7 +130,7 @@ pub(crate) struct GlueVm(Option<u64>);
 /// `FRAMES_LOADED`. Returns whether a glue VM is in place.
 fn ensure_glue_vm(world: &mut World) -> bool {
     let current = world
-        .get_non_send_resource::<UiScript>()
+        .get_non_send::<UiScript>()
         .map(UiScript::session);
     if current.is_some() && world.get_resource::<GlueVm>().and_then(|g| g.0) == current {
         return true;
@@ -160,7 +160,7 @@ fn ensure_glue_vm(world: &mut World) -> bool {
     });
     script.fire_event("FRAMES_LOADED", vec![]);
     world.insert_resource(GlueVm(Some(script.session())));
-    world.insert_non_send_resource(script);
+    world.insert_non_send(script);
     true
 }
 
@@ -220,7 +220,7 @@ fn defer_entry(world: &mut World, state: crate::app_core::state::ClientState) {
 
 /// `SET_GLUE_SCREEN name` on the glue VM in the world.
 fn set_glue_screen(world: &mut World, name: &str) {
-    if let Some(mut script) = world.get_non_send_resource_mut::<UiScript>() {
+    if let Some(mut script) = world.get_non_send_mut::<UiScript>() {
         script.fire_event("SET_GLUE_SCREEN", vec![ScriptValue::Str(name.into())]);
     }
 }
@@ -240,7 +240,7 @@ pub(crate) fn enter_stock_login(world: &mut World) {
         .get_resource::<crate::realmlist::Realmlist>()
         .map(|r| r.address().to_string())
         .unwrap_or_default();
-    if let Some(mut script) = world.get_non_send_resource_mut::<UiScript>() {
+    if let Some(mut script) = world.get_non_send_mut::<UiScript>() {
         script.set_glue_connection(false, &address);
         script.set_glue_server_type(false, false);
     }
@@ -258,7 +258,7 @@ pub(crate) fn enter_stock_login(world: &mut World) {
     set_glue_screen(world, "login");
     // `--fill-only`: the launch's credentials wait in the boxes for the player's Login.
     if let Some((account, password)) = crate::launch_plan::plan().fill() {
-        if let Some(script) = world.get_non_send_resource::<UiScript>() {
+        if let Some(script) = world.get_non_send::<UiScript>() {
             if let Err(e) = script.fill_login(account, password) {
                 warn!("ui_script: --fill-only could not fill the login boxes: {e}");
             }
@@ -305,7 +305,7 @@ pub(crate) fn enter_stock_select(world: &mut World) {
         .get_resource::<crate::realmlist::Realmlist>()
         .map(|r| r.address().to_string())
         .unwrap_or_default();
-    if let Some(mut script) = world.get_non_send_resource_mut::<UiScript>() {
+    if let Some(mut script) = world.get_non_send_mut::<UiScript>() {
         match realm {
             Some(realm) => {
                 let (pvp, rp) = crate::realm_select::load::pvp_rp(realm.realm_type);
@@ -342,7 +342,7 @@ fn push_characters(world: &mut World) {
             world.get_resource::<crate::area::AreaTableRes>(),
         )
     };
-    if let Some(mut script) = world.get_non_send_resource_mut::<UiScript>() {
+    if let Some(mut script) = world.get_non_send_mut::<UiScript>() {
         script.set_glue_characters(rows, crate::char_select::glue_rows::EMPTY_SELECT_STAGE);
     }
 }

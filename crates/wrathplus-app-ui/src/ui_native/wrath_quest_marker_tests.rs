@@ -75,7 +75,7 @@ fn marker_app(map_id: u32, log: QuestLog, script: UiScript) -> App {
     app.init_resource::<PoiMarker>();
     app.insert_resource(wrathplus_world::world_map::CurrentMap(map_id));
     app.insert_resource(log);
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     app.add_systems(Update, sync_quest_marker);
     app
 }
@@ -108,7 +108,7 @@ fn the_selection_points_slot_zero_at_the_quests_record() {
     assert_eq!((quest.pos[0], quest.pos[1]), (-600.0, -4200.0));
 
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_quest_log_selection(1);
     app.update();
     assert!(
@@ -163,7 +163,7 @@ fn completed_quest_points_minimap_arrow_at_turnin_poi_not_objective() {
     // Once Inoculation completes, without changing selection, slot 0 immediately moves to the
     // `-1` turn-in at Crash Site (-3950, -13850).
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_quest_log(QuestLogState {
             entries: vec![
                 header("Azuremyst Isle"),
@@ -230,7 +230,7 @@ fn multi_objective_quest_tracks_nearest_open_blob_then_turnin() {
 
     // Finishing objective 1 retargets to remaining open objective 0.
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_quest_log(QuestLogState {
             entries: vec![
                 header("Elwynn Forest"),
@@ -254,7 +254,7 @@ fn multi_objective_quest_tracks_nearest_open_blob_then_turnin() {
 
     // Completing both retargets to turn-in (-1).
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_quest_log(QuestLogState {
             entries: vec![
                 header("Elwynn Forest"),
@@ -352,14 +352,14 @@ fn off_map_or_completed_poiless_quests_clear_instead_of_pointing_to_old_objectiv
         .resource_mut::<wrathplus_world::world_map::CurrentMap>()
         .0 = 530;
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_quest_log_selection(3);
     app.update();
     assert!(app.world().resource::<PoiMarker>().quest.is_none());
 
     // 503 incomplete with (0.0, 0.0) legacy coords: cleared (does not point at world origin).
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_quest_log_selection(4);
     app.update();
     assert!(app.world().resource::<PoiMarker>().quest.is_none());

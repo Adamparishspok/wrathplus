@@ -20,9 +20,9 @@ fn the_feed_sends_queries_and_applies_each_reply_in_order() {
         s.run("N = 0 local f = CreateFrame('Frame') f:RegisterEvent('QUEST_QUERY_COMPLETE') f:SetScript('OnEvent', function() N = N + 1 end)").unwrap();
         s
     };
-    app.insert_non_send_resource(new_vm());
+    app.insert_non_send(new_vm());
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("QueryQuestsCompleted() QueryQuestsCompleted()")
         .unwrap();
     app.update();
@@ -40,7 +40,7 @@ fn the_feed_sends_queries_and_applies_each_reply_in_order() {
     );
     dispatch(&mut app, &mut adapter, &[1, 0, 0, 0, 4, 0, 0, 0]);
     app.update();
-    let script = app.world().non_send_resource::<UiScript>();
+    let script = app.world().non_send::<UiScript>();
     assert_eq!(
         script.eval::<i64>("return N").unwrap(),
         2,
@@ -51,9 +51,9 @@ fn the_feed_sends_queries_and_applies_each_reply_in_order() {
         .unwrap());
 
     // A rebuilt VM: the stored list, no event.
-    app.insert_non_send_resource(new_vm());
+    app.insert_non_send(new_vm());
     app.update();
-    let script = app.world().non_send_resource::<UiScript>();
+    let script = app.world().non_send::<UiScript>();
     assert_eq!(script.eval::<i64>("return N").unwrap(), 0);
     assert!(script
         .eval::<bool>("return GetQuestsCompleted()[4] == true")
@@ -68,13 +68,13 @@ fn the_feed_sends_queries_and_applies_each_reply_in_order() {
         }],
     );
     app.update();
-    let script = app.world().non_send_resource::<UiScript>();
+    let script = app.world().non_send::<UiScript>();
     assert!(script
         .eval::<bool>("return next(GetQuestsCompleted()) == nil")
         .unwrap());
-    app.insert_non_send_resource(new_vm());
+    app.insert_non_send(new_vm());
     app.update();
-    let script = app.world().non_send_resource::<UiScript>();
+    let script = app.world().non_send::<UiScript>();
     assert!(script
         .eval::<bool>("return next(GetQuestsCompleted()) == nil")
         .unwrap());

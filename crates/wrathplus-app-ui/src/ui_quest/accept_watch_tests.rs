@@ -93,7 +93,7 @@ fn accepted_quests_are_tracked_expanded_and_the_button_toggles_them() {
         num_quests: 2,
     });
     s.fire_event("QUEST_LOG_UPDATE", vec![]);
-    app.insert_non_send_resource(s);
+    app.insert_non_send(s);
     {
         let world = app.world_mut();
         let mut log = world.resource_mut::<QuestLog>();
@@ -105,7 +105,7 @@ fn accepted_quests_are_tracked_expanded_and_the_button_toggles_them() {
     }
     app.update();
 
-    let mut s = app.world_mut().non_send_resource_mut::<UiScript>();
+    let mut s = app.world_mut().non_send_mut::<UiScript>();
     assert!(s.errors().is_empty(), "script errors: {:?}", s.errors());
     assert_eq!(
         s.eval::<(i64, i64, i64)>(
@@ -187,7 +187,7 @@ fn a_quest_accepted_under_a_collapsed_header_is_watched() {
         num_quests: 2,
     });
     s.fire_event("QUEST_LOG_UPDATE", vec![]);
-    app.insert_non_send_resource(s);
+    app.insert_non_send(s);
     {
         let world = app.world_mut();
         let mut log = world.resource_mut::<QuestLog>();
@@ -198,7 +198,7 @@ fn a_quest_accepted_under_a_collapsed_header_is_watched() {
     }
     app.update();
 
-    let s = app.world_mut().non_send_resource_mut::<UiScript>();
+    let s = app.world_mut().non_send_mut::<UiScript>();
     assert!(s.errors().is_empty(), "script errors: {:?}", s.errors());
     assert_eq!(
         s.eval::<(i64, i64, i64)>(
@@ -369,7 +369,7 @@ fn accept_sends_the_accept_unless_the_server_auto_accepted_the_quest() {
         app.insert_resource(commands)
             .init_resource::<crate::net::GuidIndex>()
             .insert_resource(giver)
-            .insert_non_send_resource(s)
+            .insert_non_send(s)
             .add_systems(Update, drain_quest);
         app.update();
         let sent: Vec<ClientCommand> = rx.try_iter().collect();
@@ -393,7 +393,7 @@ fn accept_sends_the_accept_unless_the_server_auto_accepted_the_quest() {
             !app.world().resource::<QuestGiver>().is_open(),
             "quest {quest_id}"
         );
-        let mut s = app.world_mut().non_send_resource_mut::<UiScript>();
+        let mut s = app.world_mut().non_send_mut::<UiScript>();
         s.fire_event("QUEST_FINISHED", vec![]);
         assert!(
             !s.eval::<bool>("return QuestFrame:IsShown() == 1").unwrap(),

@@ -5,7 +5,7 @@ use wrathplus_formats::{SpellDisplay, SPELL_ATTR_IS_TRADESKILL};
 
 fn text(world: &World) -> String {
     world
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval(
             "TT:SetOwner(B, 'ANCHOR_RIGHT'); TT:SetTrainerService(2); local t = {} \
          for i=1,TT:NumLines() do t[i]=getglobal('TTTextLeft'..i):GetText() or '' end \
@@ -72,7 +72,7 @@ fn trainer_recipe_product_uses_item_feed_after_late_metadata() {
         TT=CreateFrame('GameTooltip','TT')",
         )
         .unwrap();
-    app.world_mut().insert_non_send_resource(script);
+    app.world_mut().insert_non_send(script);
     let wire = TrainerSpell {
         spell: 2666,
         state: 0,
@@ -125,7 +125,7 @@ fn trainer_recipe_product_uses_item_feed_after_late_metadata() {
     ] {
         assert!(warm.contains(line), "{line}: {warm}");
     }
-    let s = app.world().non_send_resource::<UiScript>();
+    let s = app.world().non_send::<UiScript>();
     assert_eq!(
         s.eval::<u32>("return GetTrainerServiceCost(2)").unwrap(),
         200

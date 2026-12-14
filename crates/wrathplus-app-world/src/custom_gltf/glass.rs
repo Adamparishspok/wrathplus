@@ -117,7 +117,7 @@ pub(super) fn retune(
     *applied = Some((g, panes.len()));
     let rough = rough_env().unwrap_or(g.roughness).clamp(0.02, 1.0);
     for id in panes {
-        if let Some(m) = materials.get_mut(id) {
+        if let Some(mut m) = materials.get_mut(id) {
             m.reflectance = g.reflectance.clamp(0.0, 1.0);
             m.perceptual_roughness = rough;
         }
@@ -245,7 +245,7 @@ pub(super) fn bake_glass(mut p: ResMut<GlassPending>, mut materials: ResMut<Asse
         let at = |x: usize, y: usize| mdata[((y * mh / hh) * mw + x * mw / w) * 4] as f32 / 255.0;
         let mut mr = vec![0u8; w * hh * 4];
         {
-            let Some(b) = images.get_mut(&base_h) else { continue };
+            let Some(mut b) = images.get_mut(&base_h) else { continue };
             let Some(d) = b.data.as_mut() else { continue };
             if d.len() != w * hh * 4 {
                 continue;
@@ -275,7 +275,7 @@ pub(super) fn bake_glass(mut p: ResMut<GlassPending>, mut materials: ResMut<Asse
             RenderAssetUsages::default(),
         );
         let ih = images.add(img);
-        if let Some(m) = materials.get_mut(&h) {
+        if let Some(mut m) = materials.get_mut(&h) {
             m.metallic_roughness_texture = Some(ih);
             m.metallic = if building_light_old() { 1.0 } else { 0.0 };
             m.reflectance = if building_light_old() { m.reflectance } else { 0.5 };
@@ -381,7 +381,7 @@ pub(super) fn sky_env(
                 }
             }
         }
-        if let Some(img) = images.get_mut(&*spec) {
+        if let Some(mut img) = images.get_mut(&*spec) {
             img.data = Some(data);
         }
     }
@@ -405,7 +405,7 @@ pub(super) fn sky_env(
                 }
             }
         }
-        if let Some(img) = images.get_mut(&*diff) {
+        if let Some(mut img) = images.get_mut(&*diff) {
             img.data = Some(data);
         }
     }

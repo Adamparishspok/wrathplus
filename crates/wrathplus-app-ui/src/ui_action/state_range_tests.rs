@@ -129,10 +129,10 @@ fn aimed_verdict(flags: u32, friendly: bool, talent: bool, distance: f32, macro_
         guid: Some(selected.0),
         last: None,
     });
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     app.add_systems(Update, feed_action_state);
     app.update();
-    let script = app.world().non_send_resource::<UiScript>();
+    let script = app.world().non_send::<UiScript>();
     assert!(script
         .eval::<bool>("return ActionHasRange(1) == 1")
         .unwrap());

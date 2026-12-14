@@ -44,7 +44,7 @@ fn spell_can_target_unit_follows_a_target_chain() {
         // The index of us and the ally, then the aura feed's inputs with the chain's units:
         // each held unit and the target it names.
         publish_guids(&mut world);
-        world.non_send_resource_mut::<UiScript>().set_unit_guids(
+        world.non_send_mut::<UiScript>().set_unit_guids(
             &wrathplus_ui::script::UnitGuids {
                 player: ME,
                 pet: PET,
@@ -57,7 +57,7 @@ fn spell_can_target_unit_follows_a_target_chain() {
             .run_system_cached(feed_targeting_to_vm)
             .expect("the feed runs");
         world
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<bool>(&format!("return SpellCanTargetUnit({token:?}) == 1"))
             .expect("a boolean")
     };
@@ -246,7 +246,7 @@ fn the_press_the_click_and_the_hover_bind_the_same_units() {
             .run_system_cached(feed_targeting_to_vm)
             .expect("the feed runs");
         let hover = world
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<bool>(&format!("return SpellCanTargetUnit({token:?}) == 1"))
             .expect("a boolean");
         assert_eq!(hover, binds, "{label}: the hover verdict");
@@ -311,7 +311,7 @@ fn spell_can_target_unit_is_nil_out_of_range() {
             .run_system_cached(feed_targeting_to_vm)
             .expect("the feed runs");
         world
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<bool>(&format!("return SpellCanTargetUnit({token:?}) == 1"))
             .expect("a boolean")
     };

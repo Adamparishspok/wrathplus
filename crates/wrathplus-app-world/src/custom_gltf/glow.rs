@@ -258,7 +258,7 @@ pub(super) fn face_halos(
 ) {
     let (Some(halo), Some(l), Ok(cam)) = (halo, lighting, camera.single()) else { return };
     let k = glow_scale(night_factor(l.celestial_dir.y), params.day_floor);
-    if let Some(m) = materials.get_mut(&halo.mat) {
+    if let Some(mut m) = materials.get_mut(&halo.mat) {
         m.base_color = Color::linear_rgba(GOLD[0] * 0.9, GOLD[1] * 0.9, GOLD[2] * 0.9, k.min(1.0) * 0.55);
     }
     let eye = cam.translation();
@@ -392,8 +392,8 @@ pub(super) fn tend_glow(
     if set.last.is_nan() || (k - set.last).abs() > 0.004 {
         set.last = k;
         for (id, base) in &set.base {
-            if let Some(m) = materials.get_mut(*id) {
-                paint(m, *base, k);
+            if let Some(mut m) = materials.get_mut(*id) {
+                paint(&mut *m, *base, k);
             }
         }
     }
@@ -435,7 +435,7 @@ pub(super) fn tend_glow(
                             intensity: params.light * if b.halo_size < 2.0 { 0.7 * lantern_k } else { night },
                             color: Color::linear_rgb(GOLD[0], GOLD[1], GOLD[2]),
                             range: if b.halo_size < 2.0 { lantern_range } else { LIGHT_RANGE },
-                            shadows_enabled: false,
+                            shadow_maps_enabled: false,
                             ..default()
                         },
                         Transform::from_translation(inv.transform_point3(c)),

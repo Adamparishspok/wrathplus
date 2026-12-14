@@ -215,7 +215,7 @@ fn ui<R>(rig: &mut Rig, f: impl FnOnce(&mut wrathplus_ui::script::UiScript) -> R
     let mut script = rig
         .app
         .world_mut()
-        .non_send_resource_mut::<wrathplus_ui::script::UiScript>();
+        .non_send_mut::<wrathplus_ui::script::UiScript>();
     f(&mut script)
 }
 
@@ -533,7 +533,7 @@ pub(super) fn with_stock_ui(rig: &mut Rig) {
             ..Default::default()
         }),
     );
-    rig.app.world_mut().insert_non_send_resource(script);
+    rig.app.world_mut().insert_non_send(script);
 }
 
 /// The feeds, then the VM's clock and layout, so the bar's slide and repaint have happened.

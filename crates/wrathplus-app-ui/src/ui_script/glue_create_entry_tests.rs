@@ -38,7 +38,7 @@ fn select_app() -> Option<(App, crossbeam_channel::Receiver<crate::net::CharRequ
         .insert_resource(crate::net::CharPick(tx))
         .add_message::<crate::net::WrathCharActionResultMessage>()
         .add_systems(Update, (seed_stock_create, drive_stock_create).chain());
-    app.insert_non_send_resource(select_vm());
+    app.insert_non_send(select_vm());
     app.update();
     Some((app, rx))
 }
@@ -53,7 +53,7 @@ fn create_new_character_from_select_shows_every_race_and_class_button() {
         eprintln!("skipped: no installed client");
         return;
     };
-    let script = app.world().non_send_resource::<UiScript>();
+    let script = app.world().non_send::<UiScript>();
     script
         .run("CharacterSelect_SelectCharacter(CharacterSelect.createIndex)")
         .unwrap();
@@ -144,7 +144,7 @@ fn a_post_logout_vm_is_seeded_and_the_roster_reseeds_the_death_knight() {
     };
     let dk_enabled = |app: &mut App| {
         app.world_mut()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<bool>(
                 "local c = {GetAvailableClasses()} \
                  for i = 1, #c, 3 do if c[i + 1] == 'DEATHKNIGHT' then return c[i + 2] == 1 end end \
@@ -163,9 +163,9 @@ fn a_post_logout_vm_is_seeded_and_the_roster_reseeds_the_death_knight() {
     assert!(dk_enabled(&mut app), "the roster change re-seeds");
 
     // The logout's fresh VM, on character select again.
-    app.insert_non_send_resource(select_vm());
+    app.insert_non_send(select_vm());
     app.update();
-    let script = app.world().non_send_resource::<UiScript>();
+    let script = app.world().non_send::<UiScript>();
     script
         .run("CharacterSelect_SelectCharacter(CharacterSelect.createIndex)")
         .unwrap();
@@ -189,7 +189,7 @@ fn the_name_box_takes_typing_and_accept_sends_it() {
         return;
     };
     {
-        let mut script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let mut script = app.world_mut().non_send_mut::<UiScript>();
         script
             .run("CharacterSelect_SelectCharacter(CharacterSelect.createIndex)")
             .unwrap();

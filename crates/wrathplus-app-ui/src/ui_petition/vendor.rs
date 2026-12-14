@@ -255,7 +255,7 @@ mod tests {
         script
             .run("BuyPetition(2, 'Gladiators') TurnInArenaPetition(3) ClosePetitionVendor()")
             .unwrap();
-        app.world_mut().insert_non_send_resource(script);
+        app.world_mut().insert_non_send(script);
         app.world_mut()
             .resource_mut::<ArenaPetitionVendor>()
             .open(list(0x77));

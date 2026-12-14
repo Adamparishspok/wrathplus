@@ -95,7 +95,7 @@ fn app(script: UiScript) -> App {
         .init_resource::<crate::app_core::state::QuestGiver>()
         .init_resource::<QuestLog>();
     crate::net::wrath_quest_pois::register(&mut app);
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     app.world_mut()
         .resource_mut::<QuestLog>()
         .insert_template(template());
@@ -141,7 +141,7 @@ fn app(script: UiScript) -> App {
     crate::ui_native::wrath_quest_pois::tests::dispatch(&mut app, &mut adapter, 0x1e4, &body);
     let pois = app.world().resource::<QuestPois>().view(&[QUEST]);
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_wrath_quest_pois(pois);
     hold(&mut app, 3);
     app
@@ -149,7 +149,7 @@ fn app(script: UiScript) -> App {
 
 fn ask(app: &App, code: &str) -> String {
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval::<String>(code)
         .unwrap()
 }
@@ -162,7 +162,7 @@ fn the_fourth_part_moves_the_icon_to_the_turn_in_without_the_servers_complete_bi
     let mut app = app(UiScript::new().unwrap());
     // A projector that keeps the blobs apart: the lake's centroid and the NPC land elsewhere.
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_world_loc_projector(Box::new(|_, map, x, y| {
             (map == 530).then_some((-x / 10_000.0, -y / 20_000.0))
         }));
@@ -190,14 +190,14 @@ fn stock_world_map_shows_the_turn_in_swap_once_the_bags_hold_the_parts() {
         wrathplus_assets::MapCatalogRes(wrathplus_formats::load_map_catalog(&mut chain).unwrap());
     let (catalog, map_data) =
         crate::ui_world_map::build_catalog(&mut chain, &areas, &maps).unwrap();
-    let s = &mut app.world_mut().non_send_resource_mut::<UiScript>();
+    let s = &mut app.world_mut().non_send_mut::<UiScript>();
     s.set_world_map_catalog(catalog);
     s.set_world_loc_projector(Box::new(move |selection, map, x, y| {
         crate::ui_world_map::project_on_displayed(&map_data, selection, map, x, y)
     }));
     s.run("ShowUIPanel(WorldMapFrame) SetMapByID(464)").unwrap();
     let swap = |app: &mut App| {
-        let s = &mut app.world_mut().non_send_resource_mut::<UiScript>();
+        let s = &mut app.world_mut().non_send_mut::<UiScript>();
         s.run("WorldMapFrame_UpdateQuests()").unwrap();
         s.tick(0.05);
         s.resolve();
@@ -214,6 +214,6 @@ fn stock_world_map_shows_the_turn_in_swap_once_the_bags_hold_the_parts() {
     let complete = ask(&app, "return QUEST_POI_COMPLETE_SWAP");
     // `completed` is GetQuestLogTitle's isComplete, which 12340 returns as the number 1.
     assert_eq!(swap(&mut app), format!("9305 1 {complete} -1"));
-    let s = app.world().non_send_resource::<UiScript>();
+    let s = app.world().non_send::<UiScript>();
     assert!(s.errors().is_empty(), "{:?}", s.errors());
 }

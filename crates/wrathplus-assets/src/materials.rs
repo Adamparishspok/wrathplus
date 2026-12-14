@@ -289,9 +289,9 @@ impl MaterialExtension for WowModelExt {
             return Ok(());
         }
         if let Some(ds) = descriptor.depth_stencil.as_mut() {
-            ds.depth_write_enabled = !key.bind_group_data.no_depth_write;
+            ds.depth_write_enabled = Some(!key.bind_group_data.no_depth_write);
             if key.bind_group_data.no_depth_test {
-                ds.depth_compare = CompareFunction::Always;
+                ds.depth_compare = Some(CompareFunction::Always);
             }
         }
         // A sort bias is not a raster bias: the base `StandardMaterial::specialize` also packs it
@@ -314,7 +314,7 @@ impl MaterialExtension for WowModelExt {
         if key.bind_group_data.fade && !key.bind_group_data.sky_depth {
             // A fading model's near cards occlude its far ones; the sky never writes depth.
             if let Some(ds) = descriptor.depth_stencil.as_mut() {
-                ds.depth_write_enabled = true;
+                ds.depth_write_enabled = Some(true);
             }
         }
         if key.bind_group_data.clutter {
@@ -363,7 +363,7 @@ impl MaterialExtension for WowModelExt {
                 }
             }
             if let Some(ds) = descriptor.depth_stencil.as_mut() {
-                ds.depth_write_enabled = true;
+                ds.depth_write_enabled = Some(true);
             }
         }
         // The waterline clip (`wrathplus_world::straddle`) keys on the blend pass: no new pipelines.

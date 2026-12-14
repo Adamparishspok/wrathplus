@@ -64,7 +64,7 @@ fn app(script: UiScript) -> App {
         .init_resource::<crate::app_core::state::QuestGiver>()
         .init_resource::<QuestLog>();
     crate::net::wrath_quest_pois::register(&mut app);
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     // Cache the wire template, not a fabricated QuestLogEntryView.
     app.world_mut()
         .resource_mut::<QuestLog>()
@@ -107,10 +107,10 @@ fn app(script: UiScript) -> App {
     crate::ui_native::wrath_quest_pois::tests::dispatch(&mut app, &mut adapter, 0x1e4, &body);
     let pois = app.world().resource::<QuestPois>().view(&[273]);
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_wrath_quest_pois(pois);
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_world_loc_projector(Box::new(|_, map, _, _| (map == 0).then_some((0.4, 0.6))));
     app.update();
     app
@@ -121,7 +121,7 @@ fn event_poi_production_chain_keeps_open_and_completed_quests_on_the_map() {
     let mut app = app(UiScript::new().unwrap());
     let ask = |app: &App, code: &str| {
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<String>(code)
             .unwrap()
     };
@@ -156,7 +156,7 @@ fn event_poi_stock_tracker_decoration_and_map_list_follow_the_production_log() {
     assert!(failures.is_empty(), "{failures:?}");
     script.clear_instruction_budget();
     let mut app = app(script);
-    let s = &mut app.world_mut().non_send_resource_mut::<UiScript>();
+    let s = &mut app.world_mut().non_send_mut::<UiScript>();
     s.run("AddQuestWatch(2) SetMapToCurrentZone()").unwrap();
     s.fire_event("QUEST_POI_UPDATE", vec![]);
     s.run("ToggleFrame(WorldMapFrame)").unwrap();
@@ -185,7 +185,7 @@ fn event_poi_stock_tracker_decoration_and_map_list_follow_the_production_log() {
 #[test]
 fn event_poi_missing_or_off_map_does_not_invent_a_marker_or_hide_the_watch() {
     let mut app = app(UiScript::new().unwrap());
-    let s = &mut app.world_mut().non_send_resource_mut::<UiScript>();
+    let s = &mut app.world_mut().non_send_mut::<UiScript>();
     s.run("AddQuestWatch(2)").unwrap();
     for missing in [false, true] {
         if missing {
@@ -262,7 +262,7 @@ fn collection_pois_from_the_log_feed_reach_stock_tracker_and_map_selection() {
     let mut adapter = wrathplus_protocol::wrath_events::WrathEventAdapter::new();
     crate::ui_native::wrath_quest_pois::tests::dispatch(&mut app, &mut adapter, 0x1e4, &body);
     app.world_mut().resource_mut::<QuestPois>().fresh = false;
-    let s = &mut app.world_mut().non_send_resource_mut::<UiScript>();
+    let s = &mut app.world_mut().non_send_mut::<UiScript>();
     let mut chain = wrathplus_formats::open_chain(&data).unwrap();
     let areas = wrathplus_formats::load_area_table_catalog(&mut chain).unwrap();
     let maps =
@@ -275,7 +275,7 @@ fn collection_pois_from_the_log_feed_reach_stock_tracker_and_map_selection() {
         crate::ui_world_map::project_on_displayed(&map_data, selection, map, x, y)
     }));
     app.update();
-    let s = &mut app.world_mut().non_send_resource_mut::<UiScript>();
+    let s = &mut app.world_mut().non_send_mut::<UiScript>();
     s.run("for _,id in ipairs({963,3524,2518}) do for row=1,GetNumQuestLogEntries() do if select(9,GetQuestLogTitle(row)) == id then AddQuestWatch(row) end end end SetMapZoom(1)")
         .unwrap();
     // Rebuild before the cached POIs have been published, as at VM replacement.
@@ -285,7 +285,7 @@ fn collection_pois_from_the_log_feed_reach_stock_tracker_and_map_selection() {
     ));
     crate::ui_native::wrath_quest_pois::register(&mut app);
     app.update();
-    let s = &mut app.world_mut().non_send_resource_mut::<UiScript>();
+    let s = &mut app.world_mut().non_send_mut::<UiScript>();
     // No manual POI event or map toggle: the real feed must refresh stock's tracker.
     assert!(s
         .eval::<bool>("return CURRENT_MAP_QUESTS[963] ~= nil")

@@ -6,7 +6,7 @@ pub(super) fn load_module(
     device: &RenderDevice,
     source: ShaderCacheSource<'_>,
     _: &ValidateShader,
-) -> Result<ShaderModule, PipelineCacheError> {
+) -> Result<ShaderModule, ShaderCacheError> {
     let source = match source {
         ShaderCacheSource::Naga(module) => ShaderSource::Naga(Cow::Owned(module)),
         ShaderCacheSource::Wgsl(source) => ShaderSource::Wgsl(Cow::Owned(source)),

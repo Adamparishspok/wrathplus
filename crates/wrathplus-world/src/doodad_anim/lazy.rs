@@ -68,7 +68,7 @@ pub(super) fn promote_lazy_rig(
         let root_g = worlds.get(root).copied().unwrap_or_default();
         crate::rig_anim::seed_rig_rows(pose, root_g, &rig, ibp, palettes);
     }
-    // Liveness-checked at apply: only `RigSkin`'s `on_replace` hook frees the slot, so an insert
+    // Liveness-checked at apply: only `RigSkin`'s `on_discard` hook frees the slot, so an insert
     // (or a failed `try_insert`) racing this frame's tile-unload despawn would leak it.
     commands.queue(
         move |world: &mut bevy::ecs::world::World| match world.get_entity_mut(root) {

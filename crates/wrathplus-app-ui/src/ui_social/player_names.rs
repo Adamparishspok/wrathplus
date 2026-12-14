@@ -51,13 +51,13 @@ mod tests {
     fn answered_names_reach_get_player_info_by_guid() {
         let mut app = App::new();
         app.init_resource::<NameCache>()
-            .insert_non_send_resource(UiScript::new().unwrap())
+            .insert_non_send(UiScript::new().unwrap())
             .add_systems(Update, feed_player_names);
         let mut names = app.world_mut().resource_mut::<NameCache>();
         names.insert_player(0x99, "Grunt".into(), Some((2, 1, 1)));
         names.insert_player(0x98, "Seeded".into(), None);
         app.update();
-        let script = app.world().non_send_resource::<UiScript>();
+        let script = app.world().non_send::<UiScript>();
         assert_eq!(
             script
                 .eval::<(String, String, i64, String, i64)>(

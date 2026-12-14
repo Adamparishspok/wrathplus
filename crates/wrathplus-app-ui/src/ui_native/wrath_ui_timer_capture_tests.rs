@@ -25,7 +25,7 @@ fn the_ticker_queries_every_twenty_seconds_and_replies_set_the_offset() {
         .insert_state(crate::app_core::state::ClientState::InWorld)
         .insert_resource(NetCommands(tx))
         .init_resource::<Time>()
-        .insert_non_send_resource(UiScript::new().unwrap());
+        .insert_non_send(UiScript::new().unwrap());
     crate::net::wrath_ui_timer_capture::register(&mut app);
     register(&mut app);
     let advance = |app: &mut App, secs: f64| {
@@ -58,7 +58,7 @@ fn the_ticker_queries_every_twenty_seconds_and_replies_set_the_offset() {
     assert!((offset - 3600).abs() <= 1, "{offset}");
     let now = app
         .world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .wrath_server_now()
         .unwrap();
     assert!((now - server as i64).abs() <= 1);
@@ -74,7 +74,7 @@ fn the_ticker_queries_every_twenty_seconds_and_replies_set_the_offset() {
     assert_eq!(sent(&rx), 0, "the ticker stops with the world");
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .wrath_server_now(),
         None
     );

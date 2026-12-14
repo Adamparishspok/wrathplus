@@ -11,7 +11,7 @@
 
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
-use bevy::scene::SceneInstanceReady;
+use bevy::world_serialization::WorldInstanceReady;
 
 /// A walk-through art file at or above this render scale (`@k`, a banner totem at 3.5) is still too big for
 /// the camera to sit inside: it gets a camera-only hull (the body passes, the boom stops).
@@ -84,7 +84,7 @@ pub(super) fn dress_gameobjects(
         let mut e = commands.spawn((
             super::CustomModel,
             GoArt,
-            SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(src))),
+            WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(src))),
             Transform::from_scale(Vec3::splat(k)),
             ChildOf(go),
         ));
@@ -155,7 +155,7 @@ fn art_shown(type_id: i32, wire_state: Option<u32>) -> bool {
 /// shortcut: each mesh picks by its bounding box (`PickBox`), not its triangles; build a `PickMesh`
 /// from the glTF's vertices if a concave model ever needs a hole to click through.
 fn pickable(
-    ready: On<SceneInstanceReady>,
+    ready: On<WorldInstanceReady>,
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
     mut commands: Commands,

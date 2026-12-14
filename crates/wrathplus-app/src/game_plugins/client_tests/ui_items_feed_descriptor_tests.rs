@@ -27,7 +27,7 @@ fn real_container_feed_includes_last_storage_slots_and_bag_lifecycle() {
     let mut app = crate::game_plugins::schedule_tests::headless_client();
     let script = UiScript::new().unwrap();
     script.run("SEEN = {}; local f=CreateFrame('Frame'); f:RegisterEvent('BAG_OPEN'); f:RegisterEvent('BAG_CLOSED'); f:RegisterEvent('BAG_UPDATE'); f:RegisterEvent('PLAYERBANKSLOTS_CHANGED'); f:SetScript('OnEvent', function(self, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) table.insert(SEEN,event..' '..tostring(arg1)) end)").unwrap();
-    app.world_mut().insert_non_send_resource(script);
+    app.world_mut().insert_non_send(script);
     let player = app
         .world_mut()
         .spawn((
@@ -95,7 +95,7 @@ fn real_container_feed_includes_last_storage_slots_and_bag_lifecycle() {
         .0
         .push(last_bag);
     schedule.run(app.world_mut());
-    let script = app.world().non_send_resource::<UiScript>();
+    let script = app.world().non_send::<UiScript>();
     for (bag, slot, count) in [
         (BANK_CONTAINER, u32::from(bank_count), 3),
         (KEYRING_CONTAINER, u32::from(key_count), 5),
@@ -119,7 +119,7 @@ fn real_container_feed_includes_last_storage_slots_and_bag_lifecycle() {
     // Remove the final bag and bank item: the same persistent feed memo must close
     // container 11 and announce a transition in vault slot 28 on Wrath.
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("SEEN={}")
         .unwrap();
     app.world_mut().get_mut::<ObjectStore>(player).unwrap().0 = native_fields(&[
@@ -134,7 +134,7 @@ fn real_container_feed_includes_last_storage_slots_and_bag_lifecycle() {
         ),
     ]);
     schedule.run(app.world_mut());
-    let script = app.world().non_send_resource::<UiScript>();
+    let script = app.world().non_send::<UiScript>();
     let seen = script.eval::<Vec<String>>("return SEEN").unwrap();
     assert!(seen.contains(&format!("BAG_CLOSED {last_bag}")), "{seen:?}");
     assert!(

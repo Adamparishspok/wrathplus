@@ -38,7 +38,7 @@ fn app() -> (App, crossbeam_channel::Receiver<crate::net::ClientCommand>) {
         .init_resource::<Time>()
         .insert_resource(NetCommands(tx))
         .add_systems(Update, feed);
-    app.insert_non_send_resource(script());
+    app.insert_non_send(script());
     (app, rx)
 }
 fn start(app: &mut App, category: u32, max_count: u32) {
@@ -77,7 +77,7 @@ fn start(app: &mut App, category: u32, max_count: u32) {
 }
 fn number(app: &App, name: &str) -> i64 {
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval(&format!("return {name}"))
         .unwrap()
 }
@@ -90,7 +90,7 @@ fn schedule_success_snapshot_precedes_start_and_replays_only_to_new_vm() {
     assert_eq!(number(&app, "COUNTDOWN"), 60000);
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<String>("return SEEN")
             .unwrap(),
         "Linen"
@@ -105,12 +105,12 @@ fn schedule_success_snapshot_precedes_start_and_replays_only_to_new_vm() {
     assert_eq!(number(&app, "STARTS"), 1);
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<String>("local _,n=GetLootRollItemInfo(1); return n")
             .unwrap(),
         "Linen"
     );
-    app.insert_non_send_resource(script());
+    app.insert_non_send(script());
     app.update();
     assert_eq!(number(&app, "STARTS"), 1);
     let item = app.world().resource::<Presentation>().lifecycle.entries[0]
@@ -258,12 +258,12 @@ fn disconnect_clears_presentation_and_replacement_does_not_replay_old_start() {
         .resource::<NativeRollTemplates>()
         .metadata
         .is_empty());
-    app.insert_non_send_resource(script());
+    app.insert_non_send(script());
     app.update();
     assert_eq!(number(&app, "STARTS"), 0);
     assert!(app
         .world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval::<bool>("return GetLootRollItemInfo(1)==nil")
         .unwrap());
     assert!(rx.is_empty());
@@ -283,7 +283,7 @@ fn native_vote_is_mask_checked_single_use_and_preserves_full_wire_address() {
     let world = app.world_mut();
     world.resource_scope(|world, mut p: Mut<Presentation>| {
         let commands = world.resource::<NetCommands>().clone();
-        let mut script = world.non_send_resource_mut::<UiScript>();
+        let mut script = world.non_send_mut::<UiScript>();
         // Snapshot permits greed, not need. Duplicate queues are consumed only once.
         script
             .run(&format!(
@@ -312,7 +312,7 @@ fn stale_or_expired_queued_native_vote_cannot_send() {
         start(&mut app, 0, 0);
         app.update();
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("ConfirmLootRoll(1,2)")
             .unwrap();
         {
@@ -327,7 +327,7 @@ fn stale_or_expired_queued_native_vote_cannot_send() {
             .resource_scope(|world, mut p: Mut<Presentation>| {
                 let commands = world.resource::<NetCommands>().clone();
                 drain(
-                    &mut world.non_send_resource_mut::<UiScript>(),
+                    &mut world.non_send_mut::<UiScript>(),
                     &mut p,
                     &commands,
                 );

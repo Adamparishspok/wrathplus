@@ -542,12 +542,12 @@ mod tests {
     /// One 10×10 quad at y = 0, wound as a floor (+Y) when `up`, else as a shell face (−Y).
     fn world_with_quad(up: bool) -> App {
         let mut app = App::new();
-        // avian's collider backend reads `Assets<Mesh>` and `SceneSpawner` even with no meshes.
+        // avian's collider backend reads `Assets<Mesh>` and `WorldInstanceSpawner` even with no meshes.
         app.add_plugins((
             MinimalPlugins,
             bevy::transform::TransformPlugin,
             bevy::asset::AssetPlugin::default(),
-            bevy::scene::ScenePlugin,
+            bevy::world_serialization::WorldSerializationPlugin,
             PhysicsPlugins::new(bevy::app::PostUpdate),
         ));
         app.init_asset::<Mesh>();
@@ -582,7 +582,7 @@ mod tests {
             MinimalPlugins,
             bevy::transform::TransformPlugin,
             bevy::asset::AssetPlugin::default(),
-            bevy::scene::ScenePlugin,
+            bevy::world_serialization::WorldSerializationPlugin,
             PhysicsPlugins::new(bevy::app::PostUpdate),
         ));
         app.init_asset::<Mesh>();

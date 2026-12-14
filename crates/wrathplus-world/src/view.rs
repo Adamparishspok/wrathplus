@@ -140,7 +140,7 @@ fn supported_sample_counts(adapter: &bevy::render::renderer::RenderAdapter) -> V
     let formats = [
         TextureFormat::Rgba16Float,
         TextureFormat::Depth32Float,
-        TextureFormat::bevy_default(),
+        TextureFormat::Rgba8UnormSrgb,
     ];
     MSAA_RANGE
         .clone()
@@ -193,7 +193,7 @@ fn dropdown_bit_depths() -> (u32, u32) {
 
     let bits = |f: TextureFormat| f.block_copy_size(None).unwrap_or(4) * 8;
     (
-        bits(TextureFormat::bevy_default()),
+        bits(TextureFormat::Rgba8UnormSrgb),
         bits(TextureFormat::Depth32Float),
     )
 }

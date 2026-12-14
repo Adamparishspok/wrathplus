@@ -27,7 +27,7 @@ fn one_native_say_fires_exactly_one_chat_msg_say() {
         )
         .exec()
         .unwrap();
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     // SAY in Common: sender, flags, receiver, sized text, tag.
     let say = [
         vec![0x01],
@@ -52,7 +52,7 @@ fn one_native_say_fires_exactly_one_chat_msg_say() {
     }
     let says = app
         .world()
-        .non_send_resource::<wrathplus_ui::script::UiScript>()
+        .non_send::<wrathplus_ui::script::UiScript>()
         .lua()
         .globals()
         .get::<i64>("SAYS")

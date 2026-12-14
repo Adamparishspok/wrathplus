@@ -127,7 +127,7 @@ fn a_known_titles_word_moving_fires_known_titles_update_for_the_player() {
         )
         .unwrap();
     let mut app = App::new();
-    app.insert_non_send_resource(script)
+    app.insert_non_send(script)
         .add_systems(Update, feed_titles);
     let me = app.world_mut().spawn(SelfPlayer).id();
     let (titles, high, last) = (
@@ -148,9 +148,9 @@ fn a_known_titles_word_moving_fires_known_titles_update_for_the_player() {
             .entity_mut(me)
             .insert(ObjectStore(ObjectFields::from_pairs(&pairs)));
         app.update();
-        let s = app.world().non_send_resource::<UiScript>();
+        let s = app.world().non_send::<UiScript>();
         assert_eq!(s.eval::<i64>("return N").unwrap(), want, "{pairs:?}");
     }
-    let s = app.world().non_send_resource::<UiScript>();
+    let s = app.world().non_send::<UiScript>();
     assert_eq!(s.eval::<String>("return ARG").unwrap(), "player");
 }

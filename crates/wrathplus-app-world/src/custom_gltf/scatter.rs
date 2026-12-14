@@ -267,7 +267,7 @@ pub(super) struct MergedCover(pub(super) Vec<Transform>);
 /// hierarchy, visibility check, draw and shadow draw) become a handful per cell. Per-tuft entities stay with
 /// `WOW_COVER_ENTITIES=1`.
 pub(super) fn merge_cover(
-    ready: On<bevy::scene::SceneInstanceReady>,
+    ready: On<bevy::world_serialization::WorldInstanceReady>,
     cover: Query<&MergedCover>,
     fade: Query<&super::tree_lod::CoverFade>,
     children: Query<&Children>,

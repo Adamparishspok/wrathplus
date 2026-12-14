@@ -222,7 +222,7 @@ pub(super) fn sync_cloud_linear(
         .get(&layer.image)
         .is_some_and(|img| img.texture_descriptor.format != want);
     if stale {
-        if let Some(img) = images.get_mut(&layer.image) {
+        if let Some(mut img) = images.get_mut(&layer.image) {
             img.texture_descriptor.format = want;
         }
     }

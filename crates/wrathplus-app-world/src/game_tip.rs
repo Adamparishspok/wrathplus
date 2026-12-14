@@ -323,8 +323,8 @@ fn drive_game_tip(
     n.left = Val::Percent(left);
     n.bottom = Val::Percent(bottom);
     n.width = Val::Percent(width);
-    font.font = crate::ui_text::wow_font(&assets);
-    font.font_size = l.font_size;
+    font.font = crate::ui_text::wow_font(&assets).into();
+    font.font_size = FontSize::Px(l.font_size);
     shadow.offset = l.shadow;
     shadow.color = Color::BLACK;
     *vis = Visibility::Inherited;

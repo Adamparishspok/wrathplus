@@ -31,7 +31,7 @@ fn script_world() -> World {
     world.init_resource::<crate::names::NameCache>();
     world.init_resource::<scan::TabHistory>();
     world.init_resource::<Time>();
-    world.insert_non_send_resource(UiScript::new().expect("a bare VM"));
+    world.insert_non_send(UiScript::new().expect("a bare VM"));
     world
 }
 
@@ -92,7 +92,7 @@ fn the_selection_calls_run_assist_and_last_enemy_without_ever_deselecting() {
 
     let run = |world: &mut World, lua: &str| {
         world
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .eval::<()>(lua)
             .expect("the binding runs");
         world
@@ -225,7 +225,7 @@ fn target_unit_selects_a_party_pet() {
 
     let run = |world: &mut World, lua: &str| {
         world
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .eval::<()>(lua)
             .expect("the binding runs");
         world
@@ -339,7 +339,7 @@ fn target_and_assist_unit_follow_a_target_chain() {
 
     let run = |world: &mut World, lua: &str| {
         world
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .eval::<()>(lua)
             .expect("the binding runs");
         world

@@ -45,7 +45,7 @@ fn renamed_boar_requeries_descriptor_number_and_repaints_without_relog() {
         .insert(PET, entity);
     app.add_plugins(crate::net::wrath_pet_name_capture::UiNativePetNamePlugin);
     crate::names::net::register(&mut app);
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     app.update();
     assert!(rx.try_recv().is_err());
     app.world_mut()
@@ -80,7 +80,7 @@ fn renamed_boar_requeries_descriptor_number_and_repaints_without_relog() {
     );
     // Force cache drain before the feed as in the real UiFeed ladder.
     app.update();
-    let script = app.world_mut().non_send_resource_mut::<UiScript>();
+    let script = app.world_mut().non_send_mut::<UiScript>();
     assert_eq!(
         script.eval::<String>("return UnitName('pet')").unwrap(),
         "Porkchop"

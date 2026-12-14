@@ -416,7 +416,7 @@ mod macos {
     /// Build every mode's `NSCursor`; exclusive, so it runs on the main thread.
     pub(super) fn setup(world: &mut World) {
         // Ahead of the early returns: `drive` reads it every frame.
-        world.insert_non_send_resource(PayloadCursors(HashMap::new()));
+        world.insert_non_send(PayloadCursors(HashMap::new()));
         // No client data: one warning, not one per stem.
         if world.get_resource::<WorldAssets>().is_none() {
             warn!("no client data — the OS cursor stands in for every mode cursor");
@@ -441,7 +441,7 @@ mod macos {
             warn!("no cursor BLPs available — using the OS cursor");
             return;
         }
-        world.insert_non_send_resource(NativeCursors(cursors));
+        world.insert_non_send(NativeCursors(cursors));
     }
 
     /// Disable the window's cursor rects once, set the payload or mode cursor while not looking,

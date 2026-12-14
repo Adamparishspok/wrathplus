@@ -62,11 +62,11 @@ fn warlock_bar() -> PetSpells {
 fn click(rig: &mut Rig, slot: u32, button: &str) -> Vec<ClientCommand> {
     let world = rig.app.world_mut();
     let (x, y): (f32, f32) = world
-        .non_send_resource_mut::<wrathplus_ui::script::UiScript>()
+        .non_send_mut::<wrathplus_ui::script::UiScript>()
         .eval(&format!("return PetActionButton{slot}:GetCenter()"))
         .unwrap();
     {
-        let mut script = world.non_send_resource_mut::<wrathplus_ui::script::UiScript>();
+        let mut script = world.non_send_mut::<wrathplus_ui::script::UiScript>();
         script.mouse_button(x, y, button, true);
         script.mouse_button(x, y, button, false);
     }

@@ -227,7 +227,7 @@ mod tests {
                  f:SetScript('OnEvent', function(_, e, a, b) seen[#seen+1] = a .. ':' .. tostring(b) end)",
             )
             .unwrap();
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
         let result = |operation, result| SessionEvent::WrathGroup {
             packet: Box::new(Group::Raid(Raid::CommandResult {
                 operation,
@@ -240,7 +240,7 @@ mod tests {
             crate::net::handlers::dispatch(app.world_mut(), events);
             app.world_mut().run_system_once(feed_vote_kick).unwrap();
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<String>("local out = table.concat(seen, ' ') seen = {} return out")
                 .unwrap()
         };

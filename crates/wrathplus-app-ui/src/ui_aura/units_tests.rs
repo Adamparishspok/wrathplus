@@ -130,9 +130,9 @@
             .init_resource::<GroupState>()
             .insert_resource(NetCommands(tx))
             .add_plugins(super::super::UiAuraPlugin);
-        app.insert_non_send_resource(UiScript::new().unwrap());
+        app.insert_non_send(UiScript::new().unwrap());
         app.world_mut()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 r#"
                 SEEN = {}
@@ -244,7 +244,7 @@
     /// `UnitDebuff` (or `UnitBuff`) enumerates exactly that many, index 1 up to the nil.
     fn listed(app: &mut App, token: &str, harmful: bool) -> Vec<i64> {
         let verb = if harmful { "UnitDebuff" } else { "UnitBuff" };
-        let s = app.world_mut().non_send_resource::<UiScript>();
+        let s = app.world_mut().non_send::<UiScript>();
         let ids = s.aura_spell_ids(token, !harmful);
         let enumerated = s
             .eval::<usize>(&format!(
@@ -267,7 +267,7 @@
 
     fn seen(app: &mut App) -> Vec<String> {
         app.world_mut()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<Vec<String>>("local s = SEEN SEEN = {} return s")
             .unwrap()
     }
@@ -328,7 +328,7 @@
         assert_eq!(listed(&mut app, "party1", true), [589]);
         let count = app
             .world_mut()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<i64>(r#"local _, _, _, count = UnitDebuff("party1", 1) return count"#)
             .unwrap();
         assert_eq!(count, 1);
@@ -387,7 +387,7 @@
         relist(&mut app, member_status::OFFLINE);
         let nil = app
             .world_mut()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<bool>(
                 r#"return UnitBuff("party1", 1) == nil and UnitDebuff("party1", 1) == nil"#,
             )

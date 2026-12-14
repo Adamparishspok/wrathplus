@@ -251,7 +251,7 @@ pub(super) fn tend_swirl(
                     TextureFormat::Rgba8Unorm,
                     RenderAssetUsages::default(),
                 ));
-                if let Some(m) = materials.get_mut(s.mat) {
+                if let Some(mut m) = materials.get_mut(s.mat) {
                     m.emissive_texture = Some(b.out.clone());
                     m.emissive = glow * strength;
                 }
@@ -267,11 +267,11 @@ pub(super) fn tend_swirl(
     let pulse = 1.0 + 0.22 * (t * 1.9).sin() + 0.08 * (t * 4.3).sin();
     for s in &set.0 {
         let Some(b) = &s.built else { continue };
-        if let Some(m) = materials.get_mut(s.mat) {
+        if let Some(mut m) = materials.get_mut(s.mat) {
             m.emissive = glow * (strength * pulse);
         }
         if near && t - *last_paint > 1.0 / 15.0 {
-            if let Some(d) = images.get_mut(&b.out).and_then(|i| i.data.as_mut()) {
+            if let Some(d) = images.get_mut(&b.out).and_then(|i| i.into_inner().data.as_mut()) {
                 paint(b, t * TURN, d);
             }
         }
@@ -309,7 +309,7 @@ pub(super) fn tend_swirl(
                             intensity: params.light,
                             color: Color::linear_rgb(0.55, 0.35, 1.0),
                             range: LIGHT_RANGE,
-                            shadows_enabled: false,
+                            shadow_maps_enabled: false,
                             ..default()
                         },
                         Transform::from_translation(c),

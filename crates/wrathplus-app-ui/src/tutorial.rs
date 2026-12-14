@@ -647,10 +647,10 @@ mod tests {
         app.world_mut()
             .resource_mut::<Tutorials>()
             .apply_flags(&[0; 32]);
-        app.insert_non_send_resource(UiScript::new().unwrap());
+        app.insert_non_send(UiScript::new().unwrap());
         app.update();
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("FlagTutorial(3); ClearTutorials(); ResetTutorials(); FlagTutorial(17)")
             .unwrap();
         app.update();
@@ -665,7 +665,7 @@ mod tests {
         ));
         app.update();
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("assert(IsTutorialFlagged(17)==1)")
             .unwrap();
         // Identical authoritative payloads still replace a VM-only optimistic mutation.
@@ -674,12 +674,12 @@ mod tests {
             .apply_flags(&[0; 32]);
         app.update();
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("assert(IsTutorialFlagged(17)==nil)")
             .unwrap();
-        app.insert_non_send_resource(UiScript::new().unwrap());
+        app.insert_non_send(UiScript::new().unwrap());
         app.update();
-        app.world().non_send_resource::<UiScript>().run("assert(IsTutorialFlagged(17)==nil); FlagTutorial(1); assert(IsTutorialFlagged(1)==1)").unwrap();
+        app.world().non_send::<UiScript>().run("assert(IsTutorialFlagged(17)==nil); FlagTutorial(1); assert(IsTutorialFlagged(1)==1)").unwrap();
     }
 
     #[test]
@@ -698,7 +698,7 @@ mod tests {
         script.run("FlagTutorial(42); FlagTutorial(3)").unwrap();
         assert_eq!(cvars.get("flaggedTutorials"), Some(""));
         world.insert_resource(cvars);
-        world.insert_non_send_resource(script);
+        world.insert_non_send(script);
         crate::ui_script::end_ui_session(&mut world);
         let saved = world
             .resource::<crate::cvars::Cvars>()
@@ -706,7 +706,7 @@ mod tests {
             .unwrap();
         assert!(saved.starts_with("v\x01"));
         let seed = world.resource::<crate::cvars::Cvars>().vm_seed();
-        let fresh = world.non_send_resource_mut::<UiScript>();
+        let fresh = world.non_send_mut::<UiScript>();
         fresh.seed_cvars(seed);
         fresh.run("assert(GetNextCompleatedTutorial(42)==3); assert(GetPrevCompleatedTutorial(3)==42)").unwrap();
     }
@@ -739,7 +739,7 @@ mod tests {
 
     fn enabled(app: &mut App) -> bool {
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .eval::<bool>("return TutorialsEnabled() ~= nil")
             .unwrap()
     }
@@ -758,7 +758,7 @@ mod tests {
             .resource_mut::<Tutorials>()
             .apply_flags(&bank);
 
-        app.insert_non_send_resource(UiScript::new().expect("VM"));
+        app.insert_non_send(UiScript::new().expect("VM"));
         app.update();
         assert!(
             enabled(&mut app),
@@ -766,7 +766,7 @@ mod tests {
         );
 
         // `ReloadUI()`: a fresh VM, and nothing touches the app's banks.
-        app.insert_non_send_resource(UiScript::new().expect("VM"));
+        app.insert_non_send(UiScript::new().expect("VM"));
         assert!(
             !enabled(&mut app),
             "a fresh VM starts knowing no bank — this is the state the row used to load in"
@@ -782,11 +782,11 @@ mod tests {
         app.world_mut()
             .resource_mut::<Tutorials>()
             .apply_flags(&[0u8; 32]);
-        app.insert_non_send_resource(UiScript::new().expect("VM"));
+        app.insert_non_send(UiScript::new().expect("VM"));
         app.update();
         // Cleared behind the feed's back, a bank the VM was told stays cleared.
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .set_tutorial_bank(None);
         app.update();
         assert!(!enabled(&mut app), "unchanged ⇒ nothing pushed");
@@ -821,7 +821,7 @@ mod tests {
         // boot VM with no frames.
         app.insert_resource(State::new(crate::app_core::state::ClientState::InWorld));
         app.insert_resource(crate::app_core::ui_flags::PendingEntryUiLoad);
-        app.insert_non_send_resource(UiScript::new().expect("the boot VM"));
+        app.insert_non_send(UiScript::new().expect("the boot VM"));
 
         {
             let mut t = app.world_mut().resource_mut::<Tutorials>();

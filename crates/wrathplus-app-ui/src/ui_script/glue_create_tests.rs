@@ -171,13 +171,13 @@ fn host_app() -> (App, crossbeam_channel::Receiver<crate::net::CharRequest>) {
         .insert_resource(crate::net::CharPick(tx))
         .add_message::<crate::net::WrathCharActionResultMessage>()
         .add_systems(Update, drive_stock_create);
-    app.insert_non_send_resource(host_vm());
+    app.insert_non_send(host_vm());
     (app, rx)
 }
 
 fn events(app: &mut App) -> String {
     app.world_mut()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval::<String>("local s = table.concat(EVENTS, ' ') EVENTS = {} return s")
         .unwrap()
 }
@@ -189,7 +189,7 @@ fn events(app: &mut App) -> String {
 fn the_host_sends_the_create_and_answers_its_result() {
     let (mut app, rx) = host_app();
     {
-        let mut script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let mut script = app.world_mut().non_send_mut::<UiScript>();
         script.set_glue_create_selection(GlueCreateSelection {
             race: 2,
             class: 1,
@@ -226,7 +226,7 @@ fn the_host_sends_the_create_and_answers_its_result() {
 
     // A second try succeeds: recorded, closed, back to the list.
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("CreateCharacter('Thrallson')")
         .unwrap();
     app.update();
@@ -250,7 +250,7 @@ fn the_host_sends_the_create_and_answers_its_result() {
 fn an_empty_name_is_the_servers_to_refuse() {
     let (mut app, rx) = host_app();
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("CreateCharacter('')")
         .unwrap();
     app.update();
@@ -282,7 +282,7 @@ fn a_create_stranded_by_a_disconnect_closes_its_dialog() {
     let (mut app, _rx) = host_app();
     app.add_systems(Update, drop_stale_create);
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("CreateCharacter('Thrallson')")
         .unwrap();
     app.update();
@@ -310,7 +310,7 @@ fn each_create_refusal_reads_its_glue_string_and_stays_on_the_screen() {
             text.to_string(),
         )])));
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .run("CreateCharacter('Taken')")
             .unwrap();
         app.update();

@@ -319,16 +319,16 @@ fn buy_on_real_data(service: u32, learned: u32) {
     script
         .run("SetTrainerServiceTypeFilter('used', 0)")
         .unwrap();
-    world.insert_non_send_resource(script);
+    world.insert_non_send(script);
     // One registered system, so its memo of the last snapshot persists between frames.
     let system = world.register_system(super::feed_trainer);
     let feed = |world: &mut World| {
         world.run_system(system).expect("feed");
-        let s = world.non_send_resource::<UiScript>();
+        let s = world.non_send::<UiScript>();
         assert!(s.errors().is_empty(), "{:?}", s.errors());
     };
     let rows = |world: &World| {
-        let s = world.non_send_resource::<UiScript>();
+        let s = world.non_send::<UiScript>();
         s.eval::<Vec<String>>(
             "local t = {} for i = 1, GetNumTrainerServices() do \
              local _, _, k = GetTrainerServiceInfo(i) t[i] = k end return t",
@@ -338,7 +338,7 @@ fn buy_on_real_data(service: u32, learned: u32) {
     feed(&mut world);
     assert_eq!(rows(&world), ["header", "available"], "{service} offered");
     world
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .run(
             "TU = 0 local f = CreateFrame('Frame') f:RegisterEvent('TRAINER_UPDATE') \
              f:SetScript('OnEvent', function() TU = TU + 1 end)",
@@ -353,7 +353,7 @@ fn buy_on_real_data(service: u32, learned: u32) {
         .resource_mut::<crate::app_core::interaction::TrainerOpen>()
         .trigger_re_derive();
     feed(&mut world);
-    let s = world.non_send_resource::<UiScript>();
+    let s = world.non_send::<UiScript>();
     assert_eq!(s.eval::<i64>("return TU").unwrap(), 1, "one TRAINER_UPDATE");
     assert_eq!(
         world
@@ -365,7 +365,7 @@ fn buy_on_real_data(service: u32, learned: u32) {
     let hidden = rows(&world);
     assert!(hidden.is_empty(), "the default filter hides it: {hidden:?}");
     world
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .run("SetTrainerServiceTypeFilter('used', 1)")
         .unwrap();
     assert_eq!(rows(&world), ["header", "used"]);

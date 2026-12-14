@@ -1863,7 +1863,7 @@ mod tests {
 
     /// A frame that counts the `PARTY_MEMBERS_CHANGED`s the VM is told of; [`changed`] takes them.
     fn watch_members_changed(app: &mut App) {
-        let script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let script = app.world_mut().non_send_mut::<UiScript>();
         script
             .run(
                 r#"
@@ -1879,7 +1879,7 @@ mod tests {
     /// Run a frame and count the `PARTY_MEMBERS_CHANGED`s it fired.
     fn changed(app: &mut App) -> u32 {
         frame(app);
-        let script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let script = app.world_mut().non_send_mut::<UiScript>();
         let fired: f64 = script.eval("return CHANGED").unwrap();
         script.run("CHANGED = 0").unwrap();
         fired as u32
@@ -1993,7 +1993,7 @@ mod tests {
             .resource_mut::<GroupState>()
             .apply_list(0, 0, vec![], 0, None, Some(ME));
         assert_eq!(changed(&mut app), 1, "the leave list");
-        let script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let script = app.world_mut().non_send_mut::<UiScript>();
         let loot: (String, f64) = script
             .eval("local m = GetLootMethod() return m, GetLootThreshold()")
             .unwrap();
@@ -2095,7 +2095,7 @@ mod tests {
         let mut app = app_with(script);
         let bar = |app: &mut App| {
             app.world_mut()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<(f64, f64, f64)>("return PartyMemberFrame1ManaBar:GetStatusBarColor()")
                 .unwrap()
         };
@@ -2122,7 +2122,7 @@ mod tests {
             flag(&mut app, "PartyMemberFrame1PetFrame:IsShown()"),
             Some(1.0)
         );
-        let errors = app.world().non_send_resource::<UiScript>().errors();
+        let errors = app.world().non_send::<UiScript>().errors();
         assert!(errors.is_empty(), "script errors: {errors:?}");
     }
 

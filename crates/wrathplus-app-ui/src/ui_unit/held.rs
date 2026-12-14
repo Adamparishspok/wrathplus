@@ -303,7 +303,7 @@ pub(crate) mod tests {
                 Update,
                 feed_chain_units.after(crate::app_core::schedule::AuraEvents),
             );
-        app.insert_non_send_resource(UiScript::new().unwrap());
+        app.insert_non_send(UiScript::new().unwrap());
         {
             let mut names = app.world_mut().resource_mut::<NameCache>();
             for (guid, name) in [(ME, "Meg"), (A, "Alia"), (B, "Bram"), (C, "Cole")] {
@@ -366,7 +366,7 @@ pub(crate) mod tests {
     }
 
     fn script(app: &App) -> &UiScript {
-        app.world().non_send_resource::<UiScript>()
+        app.world().non_send::<UiScript>()
     }
 
     pub(crate) fn name(app: &App, token: &str) -> Option<String> {
@@ -447,7 +447,7 @@ pub(crate) mod tests {
         assert_eq!(name(&app, "raid2").as_deref(), Some("Alia"));
         assert_eq!(name(&app, "target").as_deref(), Some("Mob"));
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .set_unit(
                 "target",
                 Some(UnitState {

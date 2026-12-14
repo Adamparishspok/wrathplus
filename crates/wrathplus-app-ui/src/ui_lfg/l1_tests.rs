@@ -22,7 +22,7 @@ fn app() -> (App, Receiver<ClientCommand>) {
         .add_systems(Update, feed);
     let items = Items::default();
     app.insert_resource(items);
-    app.insert_non_send_resource(vm());
+    app.insert_non_send(vm());
     (app, rx)
 }
 
@@ -54,7 +54,7 @@ fn vm() -> UiScript {
 
 fn seen(app: &App) -> Vec<String> {
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval::<Vec<String>>("local out = SEEN SEEN = {} return out")
         .unwrap()
 }
@@ -158,17 +158,17 @@ fn a_new_vm_is_seeded_and_refreshed_and_requests_are_sent() {
         ]
     ));
     let _ = seen(&app);
-    app.insert_non_send_resource(vm());
+    app.insert_non_send(vm());
     app.update();
     assert!(seen(&app).is_empty(), "no replay into a new VM");
     assert!(app
         .world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval::<bool>("return GetLFGDungeonRewards(258) ~= nil")
         .unwrap());
     let _ = rx.try_iter().count();
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("RequestLFDPartyLockInfo()")
         .unwrap();
     app.update();
@@ -204,7 +204,7 @@ fn item_answers_complete_each_interest_once_and_unknown_entries_drop_them() {
     let _ = seen(&app);
     let _ = rx.try_iter().count();
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("GetLFGDungeonRewardInfo(258, 1) GetLFGDungeonRewardInfo(258, 1) GetLFGDungeonRewardInfo(258, 2)")
         .unwrap();
     app.update();
@@ -256,7 +256,7 @@ fn a_session_boundary_cancels_interests() {
     );
     app.update();
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("GetLFGDungeonRewardInfo(258, 1)")
         .unwrap();
     app.update();

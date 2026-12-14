@@ -1,4 +1,5 @@
 //! AO-only camera coverage for retained geometry. Classic keeps the stock forward path.
+use crate::view_pass::{view_pass, NodeRunError, ViewPass};
 use super::*;
 use bevy::core_pipeline::prepass::{ViewPrepassTextures, NORMAL_PREPASS_FORMAT};
 use bevy::pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionResources};
@@ -93,11 +94,11 @@ pub(super) fn prepare_pipelines(
     }
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
+#[derive(Debug, Hash, PartialEq, Eq, Clone)]
 pub(super) struct GxNormalLabel;
 #[derive(Default)]
 pub(super) struct GxNormalNode;
-impl ViewNode for GxNormalNode {
+impl ViewPass for GxNormalNode {
     type ViewQuery = (
         &'static ViewDepthTexture,
         &'static ViewPrepassTextures,
@@ -105,12 +106,11 @@ impl ViewNode for GxNormalNode {
         &'static StaticGxView,
         &'static GxAoBind,
     );
-    fn run<'w>(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext<'w>,
-        (depth, prepass, view_offset, _, _): QueryItem<'w, '_, Self::ViewQuery>,
-        world: &'w World,
+    fn run(
+        render_context: &mut RenderContext<'_, '_>,
+        _view_entity: Entity,
+        (depth, prepass, view_offset, _, _): QueryItem<'_, '_, Self::ViewQuery>,
+        world: &World,
     ) -> Result<(), NodeRunError> {
         let gx = world.resource::<GxWorld>();
         if gx.visible.is_empty() && gx.visible_wmos.is_empty() {
@@ -162,12 +162,14 @@ impl ViewNode for GxNormalNode {
         let color_attachment = normal.get_attachment();
         // `render/static_gx/elapsed_gpu` on Vulkan and DX12: the perf journal's `gpu_static`.
         let diagnostics = render_context.diagnostic_recorder();
+        let diagnostics = diagnostics.as_deref();
         let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("static_gx_camera_normal"),
             color_attachments: &[Some(color_attachment)],
             depth_stencil_attachment: Some(depth_attachment),
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         let span = diagnostics.pass_span(&mut pass, "static_gx");
         pass.set_bind_group(0, &view_bind.0, &[view_offset.offset]);

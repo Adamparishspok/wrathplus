@@ -200,7 +200,7 @@ fn the_press_the_click_and_the_hover_bind_the_same_group_members() {
                 .run_system_cached(feed_targeting_to_vm)
                 .expect("the feed runs");
             let hover = world
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<bool>(&format!("return SpellCanTargetUnit({token:?}) == 1"))
                 .expect("a boolean");
             assert_eq!(hover, binds, "{label}: the hover verdict");

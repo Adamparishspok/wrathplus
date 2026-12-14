@@ -87,7 +87,7 @@ use super::*;
             app.update();
             let eligible = |app: &mut App| {
                 app.world_mut()
-                    .non_send_resource::<UiScript>()
+                    .non_send::<UiScript>()
                     .eval::<(bool, bool)>(
                         r#"return UnitDebuff("party1", 1, "RAID") ~= nil,
                     UnitBuff("party1", 1, "RAID") ~= nil"#,
@@ -177,7 +177,7 @@ use super::*;
         app.insert_resource(packets);
         let query = |app: &mut App| {
             app.world_mut()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<(bool, Option<String>)>(
                     r#"
                 local _, _, _, _, _, _, _, caster = UnitBuff("party1", 1)

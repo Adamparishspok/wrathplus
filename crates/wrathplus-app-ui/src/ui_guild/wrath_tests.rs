@@ -119,14 +119,14 @@ fn the_roster_reaches_the_shared_owner_and_keeps_its_bank_words_and_the_log_is_r
     script
         .run("n = 0 local f = CreateFrame('Frame') f:RegisterEvent('GUILD_EVENT_LOG_UPDATE') f:SetScript('OnEvent', function() n = n + 1 end)")
         .unwrap();
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     let fired = |app: &mut App, guid: Option<u64>| {
         if let Some(guid) = guid {
             let mut names = app.world_mut().resource_mut::<NameCache>();
             names.insert_player(guid, format!("P{guid:x}"), None);
         }
         app.update();
-        let s = app.world().non_send_resource::<UiScript>();
+        let s = app.world().non_send::<UiScript>();
         s.eval::<i64>("return n").unwrap()
     };
     assert_eq!(fired(&mut app, Some(0x10)), 0);

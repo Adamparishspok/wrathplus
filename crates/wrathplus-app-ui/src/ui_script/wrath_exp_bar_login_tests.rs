@@ -22,7 +22,7 @@ fn session(data: &std::path::Path) -> UiScript {
 
 fn exp_bar(app: &App) -> String {
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval(
             "local lo, hi = MainMenuExpBar:GetMinMaxValues() \
              return tostring(MainMenuExpBar:IsShown())..' '..lo..'/'..hi..' '..MainMenuExpBar:GetValue()",
@@ -49,10 +49,10 @@ fn login_relog_and_reload_each_show_the_exp_bar() {
         crate::app_core::session::SelfPlayer,
     ));
     for round in ["login", "relog", "reload"] {
-        app.insert_non_send_resource(session(&data));
+        app.insert_non_send(session(&data));
         app.update();
         assert_eq!(exp_bar(&app), "1 0/7600 2500", "{round}");
-        let errors = app.world().non_send_resource::<UiScript>().errors();
+        let errors = app.world().non_send::<UiScript>().errors();
         assert!(errors.is_empty(), "{round}: {errors:?}");
     }
 }
@@ -90,7 +90,7 @@ fn real_unit_and_party_feeds_preserve_and_update_the_xp_strip() {
         .init_resource::<crate::guild::GuildState>()
         .insert_resource(NetCommands(tx))
         .insert_resource(Factions(catalog))
-        .insert_non_send_resource(script)
+        .insert_non_send(script)
         .add_plugins(crate::ui_party::UiPartyPlugin)
         .add_plugins(crate::ui_reputation::UiReputationPlugin);
     wrathplus_world::world_point::init_world_point_resources(app.world_mut());
@@ -117,7 +117,7 @@ fn real_unit_and_party_feeds_preserve_and_update_the_xp_strip() {
     // The guid table the aura feed seats beside the unit feed's snapshots; this app runs no aura
     // feed.
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_unit_guids(&wrathplus_ui::script::UnitGuids {
             player: ME,
             ..Default::default()
@@ -130,7 +130,7 @@ fn real_unit_and_party_feeds_preserve_and_update_the_xp_strip() {
 
     let frame = |app: &mut App, xp, next| {
         app.update();
-        let mut s = app.world_mut().non_send_resource_mut::<UiScript>();
+        let mut s = app.world_mut().non_send_mut::<UiScript>();
         s.tick(0.016);
         s.resolve();
         assert!(s.errors().is_empty(), "Lua errors: {:?}", s.errors());
@@ -192,7 +192,7 @@ fn real_unit_and_party_feeds_preserve_and_update_the_xp_strip() {
         assert_eq!(frame(&mut app, 2500, 7600), baseline, "name reply {cycle}");
         let name: String = app
             .world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval("return UnitName('party1')")
             .unwrap();
         assert_eq!(name, "PartyMate");

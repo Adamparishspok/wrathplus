@@ -49,7 +49,7 @@ fn disenchant_on_a_bag_item_casts_at_the_item_not_uses_it() {
             ],
         )));
     {
-        let mut script = world.non_send_resource_mut::<UiScript>();
+        let mut script = world.non_send_mut::<UiScript>();
         let mut bag = ContainerState {
             num_slots: 16,
             ..Default::default()
@@ -68,12 +68,12 @@ fn disenchant_on_a_bag_item_casts_at_the_item_not_uses_it() {
     // The cast's cursor wants an item; the VM hears it as the feed tells it.
     arm(&mut world, DISENCHANT, 0x0010);
     world
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_item_pick_armed(true);
 
     // The stock left-click on the bag slot.
     {
-        let mut script = world.non_send_resource_mut::<UiScript>();
+        let mut script = world.non_send_mut::<UiScript>();
         script.run("UseContainerItem(0, 1)").unwrap();
         assert!(
             script.take_container_uses().is_empty(),

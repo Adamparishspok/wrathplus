@@ -702,7 +702,7 @@ mod tests {
             .init_resource::<NativeBindingRoute>()
             .init_resource::<LayoutNames>()
             .add_systems(Update, (sync_dispatch, latch_and_dispatch).chain());
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
         app
     }
 
@@ -733,7 +733,7 @@ mod tests {
     /// A counter a binding body left in the VM; `0` when the body never ran.
     fn lua_count(app: &App, global: &str) -> i64 {
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<i64>(&format!("return {global} or 0"))
             .expect("eval")
     }
@@ -741,7 +741,7 @@ mod tests {
     /// A string a binding body left in the VM; `""` when it never ran.
     fn lua_str(app: &App, global: &str) -> String {
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<String>(&format!(r#"return {global} or """#))
             .expect("eval")
     }
@@ -900,7 +900,7 @@ mod tests {
         script
             .run_binding("MoveBackwardStart()")
             .expect("binding-context input");
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
         app.add_systems(Update, sync_dispatch.before(latch_and_dispatch));
         press_key(&mut app, KeyCode::KeyW);
         app.update();
@@ -919,7 +919,7 @@ mod tests {
         press_key(&mut app, KeyCode::KeyW);
         app.update();
         for _ in 0..2 {
-            app.insert_non_send_resource(core_script());
+            app.insert_non_send(core_script());
             app.update();
             assert!(state(&app).pressed(Input::MoveForward));
             assert_eq!(state(&app).latched.len(), 1);
@@ -1223,7 +1223,7 @@ mod tests {
 
         // Outside a binding body (a macro, `RunScript`, an addon's own code) nothing moves.
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("MoveForwardStart() Jump() ToggleAutoRun() RunBinding('MOVEFORWARD')")
             .expect("the calls answer");
         app.update();
@@ -1239,7 +1239,7 @@ mod tests {
         let mut app = harness();
         let run = |app: &mut App, lua: &str| {
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .run(lua)
                 .expect("the call answers");
             app.update();
@@ -1649,11 +1649,11 @@ mod tests {
         app.add_message::<bevy::input::keyboard::KeyboardFocusLost>();
         let script_starts = |app: &mut App| {
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .execute_binding("MOVEANDSTEER", true)
                 .expect("runs");
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .execute_binding("MOVEFORWARD", true)
                 .expect("runs");
             app.update();
@@ -1717,7 +1717,7 @@ mod tests {
         // `IsBagOpen(id)` scans `ContainerFrame1..12`: which window a bag lands in varies.
         let open = |app: &App, id: i64| {
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<bool>(&format!("return IsBagOpen({id}) ~= nil"))
                 .expect("eval")
         };
@@ -1880,7 +1880,7 @@ mod tests {
         let mut app = vm_harness(script);
         let shown = |app: &App, frame: &str| {
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<bool>(&format!("return {frame}:IsShown() == 1"))
                 .unwrap()
         };
@@ -1898,7 +1898,7 @@ mod tests {
         assert!(!shown(&app, "GameMenuFrame"), "a second ESC closes it");
 
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .run("ShowUIPanel(FriendsFrame)")
             .unwrap();
         app.update();

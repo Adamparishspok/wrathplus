@@ -53,7 +53,7 @@ fn with_fortitude(f: &mut Frame) {
         ..crate::app_core::state::Spells::empty_for_tests()
     });
     world
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_spellbook(SpellBookState {
             tabs: vec![SpellTabView {
                 name: "Priest".into(),
@@ -210,7 +210,7 @@ fn explicit_item_unit_reaches_the_real_use_item_packet() {
         world
             .resource_mut::<crate::items::Items>()
             .insert_template(2589, Some(template));
-        let mut script = world.non_send_resource_mut::<UiScript>();
+        let mut script = world.non_send_mut::<UiScript>();
         let mut bag = ContainerState {
             num_slots: 16,
             ..Default::default()
@@ -284,7 +284,7 @@ fn binding_modifiers_focus_self_and_missing_focus_keep_native_precedence() {
     ] {
         let mut f = frame(true);
         {
-            let mut script = f.app.world_mut().non_send_resource_mut::<UiScript>();
+            let mut script = f.app.world_mut().non_send_mut::<UiScript>();
             script.set_unit_guids(&wrathplus_ui::script::UnitGuids {
                 player: ME,
                 target: OLD,

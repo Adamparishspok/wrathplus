@@ -40,7 +40,7 @@ pub(crate) fn seat_hover(app: &mut App, me: u64, target: u64, pick: Option<(Enti
     let mouseover = pick.map_or(0, |(_, guid)| guid);
     let held = [me, target, mouseover].into_iter().filter(|&g| g != 0);
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_unit_guids(&UnitGuids {
             player: me,
             target,
@@ -80,6 +80,6 @@ pub(crate) fn seat_group(app: &mut App, me: u64) {
     let pet = |&m: &u64| group.raid_pet_guid(m, live(m)).unwrap_or(0);
     g.raid_pets = g.raid.iter().map(pet).collect();
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_unit_guids(&g);
 }

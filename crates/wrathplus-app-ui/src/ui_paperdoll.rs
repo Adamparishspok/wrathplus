@@ -260,7 +260,7 @@ mod tests {
         let index = Field::PlayerCritPercentage.span().unwrap().index;
         let mut app = App::new();
         app.add_plugins(UiPaperDollPlugin);
-        app.insert_non_send_resource(UiScript::new().unwrap());
+        app.insert_non_send(UiScript::new().unwrap());
         let player = app
             .world_mut()
             .spawn((
@@ -271,16 +271,16 @@ mod tests {
         app.update();
         assert_eq!(
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<f64>("return GetCritChance()")
                 .unwrap(),
             8.25
         );
-        app.insert_non_send_resource(UiScript::new().unwrap());
+        app.insert_non_send(UiScript::new().unwrap());
         app.update();
         assert_eq!(
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<f64>("return GetCritChance()")
                 .unwrap(),
             8.25
@@ -296,7 +296,7 @@ mod tests {
                 return (n.COMBAT_RATING_UPDATE or 0) * 10 + (n.PET_SPELL_POWER_UPDATE or 0)
             end"#;
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .run(counts)
             .unwrap();
         let rating = Field::PlayerCombatRating1.span().unwrap().index + 5;
@@ -313,14 +313,14 @@ mod tests {
                 .unwrap()
                 .0 = ObjectFields::from_pairs(&pairs);
             app.update();
-            let script = app.world().non_send_resource::<UiScript>();
+            let script = app.world().non_send::<UiScript>();
             assert_eq!(script.eval::<i64>("return COUNTS()").unwrap(), want);
         }
         app.world_mut().despawn(player);
         app.update();
         assert_eq!(
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<f64>("return GetCritChance()")
                 .unwrap(),
             0.0

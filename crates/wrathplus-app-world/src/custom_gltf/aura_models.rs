@@ -77,7 +77,7 @@ pub(super) fn tend_aura_models(
             commands.spawn((
                 super::CustomModel,
                 AuraModel(*spell),
-                SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{file}")))),
+                WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{file}")))),
                 Transform::from_translation(*offset)
                     .with_rotation(Quat::from_rotation_y(yaw.to_radians()))
                     .with_scale(Vec3::splat(*k)),

@@ -18,7 +18,7 @@ impl Plugin for TextReshapePlugin {
         app.add_systems(
             PostUpdate,
             // The mark must land before the detector reads it.
-            reshape_emptied_text_roots.before(detect_text_needs_rerender::<Text>),
+            reshape_emptied_text_roots.before(detect_text_needs_rerender),
         );
     }
 }

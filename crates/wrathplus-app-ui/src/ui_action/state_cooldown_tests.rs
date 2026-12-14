@@ -38,12 +38,12 @@ fn queued_repeat_lights_the_action_before_a_running_spell_exists() {
         .init_resource::<Items>()
         .insert_resource(NetCommands(tx));
     app.world_mut().resource_mut::<AutoRepeatActive>().1.queued = Some(75);
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     app.add_systems(Update, feed_action_state);
     app.update();
     assert!(app
         .world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval::<bool>("return IsAutoRepeatAction(1) == 1")
         .unwrap());
     app.world_mut()
@@ -52,7 +52,7 @@ fn queued_repeat_lights_the_action_before_a_running_spell_exists() {
     app.update();
     assert!(app
         .world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval::<bool>("return IsAutoRepeatAction(1) == nil")
         .unwrap());
 }
@@ -107,11 +107,11 @@ fn the_feed_pushes_a_bare_macro_as_usable() {
         .init_resource::<crate::net::Reputations>()
         .init_resource::<Items>()
         .insert_resource(NetCommands(tx));
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     app.add_systems(Update, feed_action_state);
     app.update();
 
-    let script = app.world().non_send_resource::<UiScript>();
+    let script = app.world().non_send::<UiScript>();
     let usable = |action: u32| {
         script
             .eval::<bool>(&format!(

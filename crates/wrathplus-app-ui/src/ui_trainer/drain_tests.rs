@@ -33,7 +33,7 @@ fn drain(lua: &str, me: Option<u64>) -> (Vec<ClientCommand>, Option<u64>) {
     let s = script();
     s.run(lua).unwrap();
     let mut world = World::new();
-    world.insert_non_send_resource(s);
+    world.insert_non_send(s);
     let (tx, rx) = crossbeam_channel::unbounded();
     world.insert_resource(NetCommands(tx));
     world.insert_resource(TrainerOpen {

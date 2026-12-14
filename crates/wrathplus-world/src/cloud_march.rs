@@ -21,7 +21,7 @@
 //! march stays as the lane without `volume_lowres`.
 
 use bevy::asset::{uuid_handle, RenderAssetUsages};
-use bevy::core_pipeline::core_3d::graph::{Core3d, Node3d};
+use bevy::core_pipeline::{Core3d, Core3dSystems};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::ecs::query::QueryItem;
 use bevy::image::ImageSampler;
@@ -29,13 +29,11 @@ use bevy::pbr::{
     GpuLights, LightMeta, ViewLightsUniformOffset, MAX_CASCADES_PER_LIGHT, MAX_DIRECTIONAL_LIGHTS,
 };
 use bevy::prelude::*;
+use crate::view_pass::{view_pass, NodeRunError, ViewPass};
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::globals::{GlobalsBuffer, GlobalsUniform};
 use bevy::render::render_asset::RenderAssets;
-use bevy::render::render_graph::{
-    NodeRunError, RenderGraphContext, RenderGraphExt, RenderLabel, ViewNode, ViewNodeRunner,
-};
 use bevy::render::render_resource::binding_types::{
     sampler, texture_2d, texture_3d, uniform_buffer, uniform_buffer_sized,
 };
@@ -461,7 +459,7 @@ fn sync_cloud_march(
     *settings = next;
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
+#[derive(Debug, Hash, PartialEq, Eq, Clone)]
 pub struct CloudMarchLabel;
 
 #[derive(Resource)]
@@ -655,7 +653,7 @@ fn init_pipelines(
         address_mode_w: AddressMode::Repeat,
         min_filter: FilterMode::Linear,
         mag_filter: FilterMode::Linear,
-        mipmap_filter: FilterMode::Linear,
+        mipmap_filter: MipmapFilterMode::Linear,
         ..default()
     });
     let weather = render_device.create_texture_with_data(
@@ -774,7 +772,7 @@ fn prepare_views(
     // The 1x1 placeholder means the main world has not sized the image yet.
     let target = images
         .get(&CLOUD_MARCH_IMAGE)
-        .filter(|image| settings.on && image.size.width * image.size.height > 1);
+        .filter(|image| settings.on && image.texture_descriptor.size.width * image.texture_descriptor.size.height > 1);
     for (entity, view, existing) in &mut views {
         let Some(target) = target else {
             if existing.is_some() {
@@ -782,7 +780,7 @@ fn prepare_views(
             }
             continue;
         };
-        let size = target.size;
+        let size = target.texture_descriptor.size;
         let raw = texture_cache.get(
             &render_device,
             TextureDescriptor {
@@ -872,19 +870,18 @@ fn prepare_views(
 #[derive(Default)]
 struct CloudMarchNode;
 
-impl ViewNode for CloudMarchNode {
+impl ViewPass for CloudMarchNode {
     type ViewQuery = (
         &'static ViewUniformOffset,
         &'static ViewLightsUniformOffset,
         &'static CloudMarchView,
     );
 
-    fn run<'w>(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext<'w>,
-        (view_offset, lights_offset, state): QueryItem<'w, '_, Self::ViewQuery>,
-        world: &'w World,
+    fn run(
+        render_context: &mut RenderContext<'_, '_>,
+        _view_entity: Entity,
+        (view_offset, lights_offset, state): QueryItem<'_, '_, Self::ViewQuery>,
+        world: &World,
     ) -> Result<(), NodeRunError> {
         let pipelines = world.resource::<CloudMarchPipelines>();
         let pipeline_cache = world.resource::<PipelineCache>();
@@ -897,7 +894,7 @@ impl ViewNode for CloudMarchNode {
         let Some(target) = world.resource::<RenderAssets<GpuImage>>().get(&CLOUD_MARCH_IMAGE) else {
             return Ok(());
         };
-        if target.size != state.size {
+        if target.texture_descriptor.size != state.size {
             return Ok(()); // resized this frame; the next prepare rebuilds the view's targets
         }
         let (Some(view_binding), Some(lights_binding), Some(globals_binding)) = (
@@ -909,6 +906,7 @@ impl ViewNode for CloudMarchNode {
         };
         let render_device = render_context.render_device().clone();
         let diagnostics = render_context.diagnostic_recorder();
+        let diagnostics = diagnostics.as_deref();
         let offsets = [view_offset.offset, lights_offset.offset];
 
         let march_bind = render_device.create_bind_group(
@@ -943,6 +941,7 @@ impl ViewNode for CloudMarchNode {
                     depth_stencil_attachment: None,
                     timestamp_writes: None,
                     occlusion_query_set: None,
+                    multiview_mask: None,
                 });
             let span = diagnostics.pass_span(&mut pass, "cloud_march");
             pass.set_pipeline(march);
@@ -978,6 +977,7 @@ impl ViewNode for CloudMarchNode {
                     depth_stencil_attachment: None,
                     timestamp_writes: None,
                     occlusion_query_set: None,
+                    multiview_mask: None,
                 });
             let span = diagnostics.pass_span(&mut pass, "cloud_march_resolve");
             pass.set_pipeline(resolve);
@@ -1012,12 +1012,13 @@ impl Plugin for CloudMarchPlugin {
             .init_resource::<SpecializedRenderPipelines<CloudMarchPipelines>>()
             .add_systems(RenderStartup, init_pipelines)
             .add_systems(Render, prepare_views.in_set(RenderSystems::PrepareResources))
-            .add_render_graph_node::<ViewNodeRunner<CloudMarchNode>>(Core3d, CloudMarchLabel)
-            // After the prepasses, before the main pass draws the dome: the dome samples this
-            // frame's clouds.
-            .add_render_graph_edges(
+            .add_systems(
                 Core3d,
-                (Node3d::EndPrepasses, CloudMarchLabel, Node3d::StartMainPass),
+                // After the prepasses, before the main pass draws the dome: the dome samples this
+                // frame's clouds.
+                view_pass::<CloudMarchNode>
+                    .after(Core3dSystems::Prepass)
+                    .before(Core3dSystems::MainPass),
             );
     }
 }

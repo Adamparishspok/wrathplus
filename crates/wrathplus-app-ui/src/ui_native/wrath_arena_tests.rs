@@ -81,7 +81,7 @@ fn world() -> (World, bevy::ecs::system::SystemId) {
              f:SetScript('OnEvent', function(_, _, u, k) SEEN[#SEEN + 1] = u .. ':' .. k end)",
         )
         .unwrap();
-    world.insert_non_send_resource(script);
+    world.insert_non_send(script);
     let me = spawn(&mut world, ME, player(0));
     world.entity_mut(me).insert(SelfPlayer);
     let id = world.register_system(feed_arena);
@@ -91,14 +91,14 @@ fn world() -> (World, bevy::ecs::system::SystemId) {
 /// Run the feed once and take the events it fired.
 fn run(world: &mut World, id: bevy::ecs::system::SystemId) -> Vec<String> {
     world.run_system(id).unwrap();
-    let script = world.non_send_resource::<UiScript>();
+    let script = world.non_send::<UiScript>();
     let seen: Vec<String> = script.eval("return SEEN").unwrap();
     script.run("SEEN = {}").unwrap();
     seen
 }
 
 fn script_of(world: &World) -> &UiScript {
-    world.non_send_resource::<UiScript>()
+    world.non_send::<UiScript>()
 }
 
 /// The traced lifecycle: other-faction players take slots in sighting order; leaving visibility

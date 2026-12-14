@@ -69,14 +69,14 @@ fn talent_app() -> App {
             (Field::PlayerCharacterPoints1, 0, 99),
         ])),
     ));
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     app
 }
 
 #[test]
 fn talent_packet_repaints_open_page_and_learns_next_rank_without_tab_switch() {
     let mut app = talent_app();
-    let script = app.world_mut().non_send_resource_mut::<UiScript>();
+    let script = app.world_mut().non_send_mut::<UiScript>();
     script.run("paints=0; local f=CreateFrame('Frame'); f:RegisterEvent('PLAYER_TALENT_UPDATE'); f:SetScript('OnEvent', function() paints=paints+1; local _,_,_,_,rank=GetTalentInfo(1,1); paintedRank=rank; paintedPoints=GetUnspentTalentPoints() end)").unwrap();
     // Keep the real feed's Local memo/change ticks between runs without running the net ladder.
     let mut schedule = Schedule::default();
@@ -86,7 +86,7 @@ fn talent_packet_repaints_open_page_and_learns_next_rank_without_tab_switch() {
     packet(&mut app, 1, &[(10, 0)]);
     schedule.run(app.world_mut());
     {
-        let script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let script = app.world_mut().non_send_mut::<UiScript>();
         assert_eq!(
             script
                 .eval::<(u32, u32, u32)>("return paintedRank,paintedPoints,paints")
@@ -113,7 +113,7 @@ fn talent_packet_repaints_open_page_and_learns_next_rank_without_tab_switch() {
     schedule.run(app.world_mut());
     assert_eq!(
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .eval::<u32>("return paints")
             .unwrap(),
         2,
@@ -123,7 +123,7 @@ fn talent_packet_repaints_open_page_and_learns_next_rank_without_tab_switch() {
     schedule.run(app.world_mut());
     assert_eq!(
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .eval::<(u32, u32)>("return paintedRank,paintedPoints")
             .unwrap(),
         (0, 2)
@@ -200,11 +200,11 @@ fn the_talents_packet_sets_the_group_count_and_active_group() {
     app.add_plugins(crate::net::NetPlugin { connect: false });
     app.init_resource::<PlayerActions>()
         .init_resource::<LastTalentGroups>();
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     let mut schedule = Schedule::default();
     schedule.add_systems(feed_talents);
     let groups = |app: &mut App| {
-        let script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let script = app.world_mut().non_send_mut::<UiScript>();
         script
             .eval::<(u32, u32)>("return GetNumTalentGroups(), GetActiveTalentGroup()")
             .unwrap()
@@ -234,10 +234,10 @@ fn a_new_active_group_fires_active_talent_group_changed() {
                  f:SetScript('OnEvent', function(_, _, new, old) seen[#seen + 1] = new .. ':' .. old end)",
             )
             .unwrap();
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
     };
     let seen = |app: &mut App| {
-        let mut script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let mut script = app.world_mut().non_send_mut::<UiScript>();
         script.tick(0.0);
         script
             .eval::<String>("return table.concat(seen, ' ')")
@@ -280,7 +280,7 @@ fn the_inactive_group_answers_its_own_ranks_and_points() {
     let mut schedule = Schedule::default();
     schedule.add_systems(feed_talents);
     let read = |app: &mut App| {
-        let script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let script = app.world_mut().non_send_mut::<UiScript>();
         script
             .eval::<(u32, u32, u32, u32)>(
                 "local _,_,_,_,a = GetTalentInfo(1, 1) local _,_,_,_,o = GetTalentInfo(1, 1, false, \
@@ -302,7 +302,7 @@ fn the_inactive_group_answers_its_own_ranks_and_points() {
         (3, 3, 2, 2),
         "group 2 active: the default reads it"
     );
-    let script = app.world_mut().non_send_resource_mut::<UiScript>();
+    let script = app.world_mut().non_send_mut::<UiScript>();
     assert_eq!(
         script
             .eval::<(u32, u32)>(

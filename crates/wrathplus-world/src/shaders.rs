@@ -120,7 +120,7 @@ pub(crate) mod tests {
         _: &(),
         source: bevy::shader::ShaderCacheSource<'_>,
         _: &bevy::shader::ValidateShader,
-    ) -> Result<(), bevy::shader::PipelineCacheError> {
+    ) -> Result<(), bevy::shader::ShaderCacheError> {
         use bevy::shader::ShaderCacheSource;
         let module = match source {
             ShaderCacheSource::Naga(module) => module,

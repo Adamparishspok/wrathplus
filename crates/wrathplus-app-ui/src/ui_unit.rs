@@ -2009,7 +2009,7 @@ mod tests {
                      .. school end)",
                 )
                 .unwrap();
-            app.insert_non_send_resource(script);
+            app.insert_non_send(script);
             let (member_entity, _) = resolve(&mut app, "party1").expect("party1");
             let (pet_entity, _) = resolve(&mut app, "partypet1").expect("partypet1");
             app.world_mut().write_message(UnitCombatFeedback {
@@ -2029,7 +2029,7 @@ mod tests {
             app.world_mut().run_system_once(fire_unit_combat).unwrap();
             let seen: Vec<String> = app
                 .world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval("return SEEN")
                 .unwrap();
             assert_eq!(seen, ["party1:WOUND:CRITICAL:42:0", "partypet1:HEAL::7:0"]);
@@ -2235,9 +2235,9 @@ mod tests {
                 .insert(Transform::from_xyz(15.0, 0.0, 0.0));
             app.init_resource::<Reputations>();
             app.insert_resource(Selection::default());
-            app.insert_non_send_resource(UiScript::new().unwrap());
+            app.insert_non_send(UiScript::new().unwrap());
             app.world_mut()
-                .non_send_resource_mut::<UiScript>()
+                .non_send_mut::<UiScript>()
                 .set_unit_guids(&wrathplus_ui::script::UnitGuids {
                     player: ME,
                     party: [member(1), 0, 0, 0],
@@ -2248,7 +2248,7 @@ mod tests {
             app.world_mut().run_system_once(feed_unit_reach).unwrap();
             let answer = |app: &App, expr: &str| {
                 app.world()
-                    .non_send_resource::<UiScript>()
+                    .non_send::<UiScript>()
                     .eval::<bool>(expr)
                     .unwrap()
             };
@@ -2574,7 +2574,7 @@ mod tests {
                 Update,
                 feed_unit_reach.after(crate::app_core::schedule::AuraEvents),
             );
-        app.insert_non_send_resource(UiScript::new().unwrap());
+        app.insert_non_send(UiScript::new().unwrap());
 
         // We at the origin, party1 (`A`) 5 yards off with a pet 15 yards off, the mob 20 yards
         // off, and `B` 3 yards off. We and `A` target the mob, the mob targets `B`, the pet
@@ -2630,7 +2630,7 @@ mod tests {
 
         let answers = |app: &App, expr: &str| {
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<bool>(&format!("return {expr} ~= nil"))
                 .unwrap()
         };
@@ -2890,7 +2890,7 @@ mod tests {
             "#,
             )
             .unwrap();
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
         let me = app
             .world_mut()
             .spawn((
@@ -2901,7 +2901,7 @@ mod tests {
             .id();
         let seen = |app: &mut App| -> Vec<String> {
             app.update();
-            let mut s = app.world_mut().non_send_resource_mut::<UiScript>();
+            let mut s = app.world_mut().non_send_mut::<UiScript>();
             s.resolve();
             let out = s.eval::<Vec<String>>("return SEEN").unwrap();
             s.run("SEEN = {}").unwrap();
@@ -3150,7 +3150,7 @@ mod tests {
             "#,
             )
             .unwrap();
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
         let me = app
             .world_mut()
             .spawn((
@@ -3175,7 +3175,7 @@ mod tests {
                     flags,
                 )]));
             app.world_mut().run_system_once(feed_units).unwrap();
-            let mut s = app.world_mut().non_send_resource_mut::<UiScript>();
+            let mut s = app.world_mut().non_send_mut::<UiScript>();
             s.resolve();
             let out = s.eval::<Vec<String>>("return SEEN").unwrap();
             s.run("SEEN = {}").unwrap();
@@ -3250,7 +3250,7 @@ mod tests {
             let mut app = App::new();
             app.init_resource::<crate::app_core::group::GroupState>()
                 .init_resource::<Reputations>();
-            app.insert_non_send_resource(UiScript::new().unwrap());
+            app.insert_non_send(UiScript::new().unwrap());
 
             let me = app
                 .world_mut()
@@ -3280,7 +3280,7 @@ mod tests {
             });
             // The resolver's inputs the aura feed would push: us and the target, both held.
             app.world_mut()
-                .non_send_resource_mut::<UiScript>()
+                .non_send_mut::<UiScript>()
                 .set_unit_guids(&wrathplus_ui::script::UnitGuids {
                     player: ME,
                     target: guid,
@@ -3290,7 +3290,7 @@ mod tests {
 
             app.world_mut().run_system_once(feed_unit_reach).unwrap();
             app.world_mut()
-                .non_send_resource_mut::<UiScript>()
+                .non_send_mut::<UiScript>()
                 .eval::<bool>(expr)
                 .unwrap()
         }
@@ -3663,7 +3663,7 @@ mod tests {
         app.add_message::<FieldChanged>();
         let (tx, _rx) = crossbeam_channel::unbounded();
         app.insert_resource(NetCommands(tx));
-        app.insert_non_send_resource(UiScript::new().unwrap());
+        app.insert_non_send(UiScript::new().unwrap());
         app.add_systems(Update, feed_units);
         // Two vendors, told apart by level alone.
         let mut vendor = |level: u32| {
@@ -3678,7 +3678,7 @@ mod tests {
         let dobbins = vendor(9);
         let eval = |app: &mut App, expr: &str| -> i64 {
             app.world_mut()
-                .non_send_resource_mut::<UiScript>()
+                .non_send_mut::<UiScript>()
                 .eval::<i64>(expr)
                 .unwrap()
         };
@@ -3734,7 +3734,7 @@ mod tests {
         app.add_message::<FieldChanged>();
         let (tx, _rx) = crossbeam_channel::unbounded();
         app.insert_resource(NetCommands(tx));
-        app.insert_non_send_resource(UiScript::new().expect("Wrath VM"));
+        app.insert_non_send(UiScript::new().expect("Wrath VM"));
         crate::test_guids::with_aura_feed(&mut app, feed_units);
 
         let player = app
@@ -3753,7 +3753,7 @@ mod tests {
             .id();
         let is_nil = |app: &mut App| {
             app.world_mut()
-                .non_send_resource_mut::<UiScript>()
+                .non_send_mut::<UiScript>()
                 .eval::<bool>(r#"return UnitIsUnit("player", "target") == nil"#)
                 .expect("UnitIsUnit result")
         };
@@ -3766,7 +3766,7 @@ mod tests {
         app.update();
         assert_eq!(
             app.world_mut()
-                .non_send_resource_mut::<UiScript>()
+                .non_send_mut::<UiScript>()
                 .eval::<i64>(r#"return UnitIsUnit("player", "target")"#)
                 .expect("matching UnitIsUnit result"),
             1,
@@ -3839,7 +3839,7 @@ mod tests {
         app.add_message::<FieldChanged>();
         let (tx, _rx) = crossbeam_channel::unbounded();
         app.insert_resource(NetCommands(tx));
-        app.insert_non_send_resource(UiScript::new().unwrap());
+        app.insert_non_send(UiScript::new().unwrap());
         let mut names = NameCache::default();
         names.insert_creature(69, Some(record("Wolf", 1)));
         names.insert_creature(70, Some(record("Druid", 7)));
@@ -3877,7 +3877,7 @@ mod tests {
         let druid = creature(70);
         let creature_type = |app: &mut App, token: &str| -> Option<String> {
             app.world_mut()
-                .non_send_resource_mut::<UiScript>()
+                .non_send_mut::<UiScript>()
                 .eval::<Option<String>>(&format!(r#"return UnitCreatureType("{token}")"#))
                 .unwrap()
         };
@@ -3950,9 +3950,9 @@ mod tests {
         app.add_message::<crate::net::WorldportMessage>()
             .init_resource::<crate::ui_script::LeavingWorldArmed>()
             .add_systems(Update, fire_leaving_world_on_worldport);
-        app.insert_non_send_resource(UiScript::new().expect("VM"));
+        app.insert_non_send(UiScript::new().expect("VM"));
         app.world_mut()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "Left = 0 \
                  local f = CreateFrame(\"Frame\") \
@@ -3962,7 +3962,7 @@ mod tests {
             .expect("probe frame");
         let left = |app: &mut App| -> i64 {
             app.world_mut()
-                .non_send_resource_mut::<UiScript>()
+                .non_send_mut::<UiScript>()
                 .eval::<i64>("return Left")
                 .unwrap()
         };
@@ -4039,7 +4039,7 @@ mod tests {
         script
             .run("SEEN = 0 local f = CreateFrame('Frame') f:RegisterEvent('PLAYER_FOCUS_CHANGED') f:SetScript('OnEvent', function() SEEN = SEEN + 1 end)")
             .unwrap();
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
         app.add_systems(Update, feed_units);
         let mob = app
             .world_mut()
@@ -4057,7 +4057,7 @@ mod tests {
             .insert(MOB, mob);
         let eval = |app: &mut App, expr: &str| -> i64 {
             app.world_mut()
-                .non_send_resource_mut::<UiScript>()
+                .non_send_mut::<UiScript>()
                 .eval::<i64>(expr)
                 .unwrap()
         };

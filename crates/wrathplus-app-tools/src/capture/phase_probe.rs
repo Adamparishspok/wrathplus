@@ -264,7 +264,7 @@ fn report_phases(
     if watch.particles {
         if let Some(phase) = transparent.values().max_by_key(|p| p.items.len()) {
             let n = phase.items.len();
-            for (i, item) in phase.items.iter().enumerate().skip(n.saturating_sub(25)) {
+            for (i, item) in phase.items.values().enumerate().skip(n.saturating_sub(25)) {
                 info!(
                     "phase#{frame} tail @{i} {:?} dist {:.3}",
                     item.entity.1, item.distance
@@ -286,7 +286,7 @@ fn report_phases(
             };
             let tex = match gpu_images.get(tex_id) {
                 None => "gpu_tex MISSING".to_string(),
-                Some(img) => format!("gpu_tex {:?}", img.texture_format),
+                Some(img) => format!("gpu_tex {:?}", img.texture_descriptor.format),
             };
             format!("{mesh} {tex}")
         });
@@ -300,7 +300,7 @@ fn report_phases(
             found.push(format!("AlphaMask3d @{pos}"));
         }
         for phase in transparent.values() {
-            if let Some(pos) = phase.items.iter().position(|item| item.entity.1 == main) {
+            if let Some(pos) = phase.items.values().position(|item| item.entity.1 == main) {
                 // The sort key too: view-space z plus the material's depth bias, ascending =
                 // farthest first (`wrathplus_world::sky_order`).
                 found.push(format!(
@@ -327,25 +327,14 @@ fn binned_position<BPI>(phases: &ViewBinnedRenderPhases<BPI>, main: MainEntity) 
 where
     BPI: bevy::render::render_phase::BinnedPhaseItem,
 {
+    // Bevy 0.19 keeps multidrawable bins private: only batchable bins are walked.
     let phase = phases.values().max_by_key(|p| {
-        p.multidrawable_meshes
-            .values()
-            .map(|bins| bins.values().map(|b| b.entities().len()).sum::<usize>())
-            .sum::<usize>()
-            + p.batchable_meshes
+        p.batchable_meshes
                 .values()
                 .map(|b| b.entities().len())
                 .sum::<usize>()
     })?;
     let mut n = 0usize;
-    for bins in phase.multidrawable_meshes.values() {
-        for bin in bins.values() {
-            if let Some(i) = bin.entities().get_index_of(&main) {
-                return Some(n + i);
-            }
-            n += bin.entities().len();
-        }
-    }
     for bin in phase.batchable_meshes.values() {
         if let Some(i) = bin.entities().get_index_of(&main) {
             return Some(n + i);
@@ -360,12 +349,9 @@ fn binned_total<BPI>(phases: &ViewBinnedRenderPhases<BPI>) -> usize
 where
     BPI: bevy::render::render_phase::BinnedPhaseItem,
 {
+    // Multidrawable bins are private since Bevy 0.19: batchable bins only.
     let count = |p: &bevy::render::render_phase::BinnedRenderPhase<BPI>| {
-        p.multidrawable_meshes
-            .values()
-            .map(|bins| bins.values().map(|b| b.entities().len()).sum::<usize>())
-            .sum::<usize>()
-            + p.batchable_meshes
+        p.batchable_meshes
                 .values()
                 .map(|b| b.entities().len())
                 .sum::<usize>()

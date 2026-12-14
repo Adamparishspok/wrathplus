@@ -212,7 +212,8 @@ pub fn mip_custom_models(
             continue; // ours already, or authored
         }
         let cutoff = cutoff_for(id, &mats);
-        let Some(img) = images.get_mut(id) else { continue };
+        let Some(mut img) = images.get_mut(id) else { continue };
+        let img = &mut *img;
         let (w, h) = (img.texture_descriptor.size.width, img.texture_descriptor.size.height);
         match try_add_mips(img, cutoff) {
             Ok(()) => {
@@ -239,7 +240,7 @@ pub fn mip_custom_models(
         .map(|(id, _)| id)
         .collect();
     for id in users {
-        let _ = mats.get_mut(id); // marks it modified: the bind group is rebuilt on the mipped image
+        let _ = mats.get_mut(id).map(bevy::asset::AssetMut::into_inner); // marks it modified: the bind group is rebuilt on the mipped image
     }
 }
 

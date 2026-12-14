@@ -183,10 +183,10 @@ mod tests {
         world.insert_resource(crate::names::NameCache::default());
         let (tx, _) = crossbeam_channel::unbounded();
         world.insert_resource(crate::net::NetCommands(tx));
-        world.insert_non_send_resource(script);
+        world.insert_non_send(script);
         world.run_system_once(feed).unwrap();
         world
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("SetSelectedDisplayChannel(4)")
             .unwrap();
         world
@@ -223,7 +223,7 @@ mod tests {
         let mut world = world();
         receipt(&mut world, 1);
         assert_eq!(world.resource::<NativeRosterFeed>().pending.len(), 1);
-        world.insert_non_send_resource(UiScript::new().unwrap());
+        world.insert_non_send(UiScript::new().unwrap());
         receipt(&mut world, 1);
         assert!(world.resource::<NativeRosterFeed>().pending.is_empty());
         assert!(world.resource::<NativeChannelRosters>().0.is_empty());

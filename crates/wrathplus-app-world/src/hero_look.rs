@@ -28,7 +28,7 @@ use bevy::gltf::{GltfAssetLabel, GltfMaterialName};
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
-use bevy::scene::SceneInstanceReady;
+use bevy::world_serialization::WorldInstanceReady;
 
 /// The joint the eyelids and bone-less features hang under.
 const HEAD_BONE: &str = "mixamorig:Head";
@@ -565,7 +565,7 @@ fn keep_faces(
 pub struct LookSet;
 
 fn srgb_view(images: &mut Assets<Image>, h: &Handle<Image>) -> bool {
-    let Some(img) = images.get_mut(h) else {
+    let Some(mut img) = images.get_mut(h) else {
         return false;
     };
     if img.texture_descriptor.format == TextureFormat::Rgba8UnormSrgb {
@@ -756,7 +756,7 @@ pub fn apply_looks(
             let Some(h) = own_material(e, &mut mats, &mut materials, &mut private) else {
                 continue;
             };
-            if let Some(m) = materials.get_mut(&h) {
+            if let Some(mut m) = materials.get_mut(&h) {
                 m.base_color = col;
                 if !waiting && (skin_tex.is_some() || !layers.is_empty()) {
                     m.base_color_texture = tex.clone();
@@ -814,7 +814,7 @@ pub fn apply_looks(
             let Some(h) = own_material(e, &mut mats, &mut materials, &mut private) else {
                 continue;
             };
-            if let Some(m) = materials.get_mut(&h) {
+            if let Some(mut m) = materials.get_mut(&h) {
                 match &face_tex {
                     Some(t) => {
                         m.base_color = orig_col;
@@ -839,7 +839,7 @@ pub fn apply_looks(
                             owner: root,
                             body: first,
                         },
-                        SceneRoot(
+                        WorldAssetRoot(
                             assets
                                 .load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{f}"))),
                         ),
@@ -894,7 +894,7 @@ pub fn apply_looks(
             let Some(h) = own_material(e, &mut mats, &mut materials, &mut private) else {
                 continue;
             };
-            if let Some(m) = materials.get_mut(&h) {
+            if let Some(mut m) = materials.get_mut(&h) {
                 m.base_color = rgb(hair_tint);
                 if let (Some(t), false) = (&hair_tex, waiting) {
                     m.base_color_texture = Some(t.clone());
@@ -921,7 +921,7 @@ pub fn apply_looks(
                                     owner: root,
                                     hair: false,
                                 },
-                                SceneRoot(assets.load(
+                                WorldAssetRoot(assets.load(
                                     GltfAssetLabel::Scene(0).from_asset(format!("custom://{f}")),
                                 )),
                                 Transform::IDENTITY,
@@ -945,7 +945,7 @@ pub fn apply_looks(
                     .collect();
                 waiting |= ms.is_empty();
                 for e in ms {
-                    if let Some(m) = own_material(e, &mut mats, &mut materials, &mut private)
+                    if let Some(mut m) = own_material(e, &mut mats, &mut materials, &mut private)
                         .and_then(|h| materials.get_mut(&h))
                     {
                         m.base_color = rgb(hair_tint);
@@ -970,7 +970,7 @@ pub fn apply_looks(
                                     owner: root,
                                     hair: false,
                                 },
-                                SceneRoot(assets.load(
+                                WorldAssetRoot(assets.load(
                                     GltfAssetLabel::Scene(0).from_asset(format!("custom://{f}")),
                                 )),
                                 Transform::IDENTITY,
@@ -992,7 +992,7 @@ pub fn apply_looks(
                 .collect();
             waiting |= ms.is_empty();
             for e in ms {
-                let Some(m) = own_material(e, &mut mats, &mut materials, &mut private)
+                let Some(mut m) = own_material(e, &mut mats, &mut materials, &mut private)
                     .and_then(|h| materials.get_mut(&h))
                 else {
                     continue;
@@ -1170,7 +1170,7 @@ fn despawn_parts(
 /// A hair file's scene is only a carrier: copy its meshes onto siblings of the owner's body mesh
 /// wearing the body's `SkinnedMesh` (same skeleton, joints by the shared rig), then drop it.
 fn adopt_hair(
-    ready: On<SceneInstanceReady>,
+    ready: On<WorldInstanceReady>,
     mut commands: Commands,
     pending: Query<&PendingHair>,
     children: Query<&Children>,

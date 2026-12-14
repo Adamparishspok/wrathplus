@@ -194,7 +194,7 @@ fn update_shadows(
     let mut n_undrawn = 0u32;
     let surface_count = decals.receiver_count();
     // With a shadow-casting sun the blob is only a contact shadow: tighter and softer (`LAB_CONTACT=0` hides it again).
-    let contact = suns.iter().any(|s| s.shadows_enabled);
+    let contact = suns.iter().any(|s| s.shadow_maps_enabled);
     let (box_k, alpha_k) = if !contact {
         (1.0, 1.0)
     } else if std::env::var("LAB_CONTACT").as_deref() == Ok("0") {

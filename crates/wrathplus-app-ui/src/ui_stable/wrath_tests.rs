@@ -102,7 +102,7 @@ fn test_app() -> (App, crossbeam_channel::Receiver<crate::net::ClientCommand>) {
                 Vec::new(),
             ),
         })
-        .insert_non_send_resource(wrathplus_ui::script::UiScript::new().unwrap())
+        .insert_non_send(wrathplus_ui::script::UiScript::new().unwrap())
         .add_systems(
             Update,
             (super::super::feed_stable, super::super::drain_stable).chain(),
@@ -172,7 +172,7 @@ fn dispatch(app: &mut App, opcode: u16, body: &[u8]) {
 
 fn lua(app: &App, code: &str) {
     app.world()
-        .non_send_resource::<wrathplus_ui::script::UiScript>()
+        .non_send::<wrathplus_ui::script::UiScript>()
         .run(code)
         .unwrap();
 }

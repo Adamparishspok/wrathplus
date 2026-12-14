@@ -458,15 +458,15 @@ fn a_held_bank_item_fires_the_lock_on_pickup_and_release() {
     });
     s.run("n = 0 local f = CreateFrame('Frame') f:RegisterEvent('GUILDBANK_ITEM_LOCK_CHANGED') f:SetScript('OnEvent', function() n = n + 1 end)")
         .unwrap();
-    app.insert_non_send_resource(s);
+    app.insert_non_send(s);
     let after = |app: &mut App, lua: &str| {
-        let s = app.world_mut().non_send_resource_mut::<UiScript>();
+        let s = app.world_mut().non_send_mut::<UiScript>();
         s.run(lua).unwrap();
         app.update();
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .tick(0.0);
-        let s = app.world().non_send_resource::<UiScript>();
+        let s = app.world().non_send::<UiScript>();
         s.eval::<i64>("return n").unwrap()
     };
     assert_eq!(after(&mut app, ""), 0);

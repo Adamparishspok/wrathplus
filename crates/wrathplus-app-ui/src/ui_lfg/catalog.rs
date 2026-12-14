@@ -220,7 +220,7 @@ mod tests {
     }
     fn min_level(app: &App) -> Option<i32> {
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .lua()
             .load("local _,_,v=GetLFGDungeonInfo(7); return v")
             .eval()
@@ -239,7 +239,7 @@ mod tests {
         };
         app.insert_resource(Catalog(Arc::new(rows)))
             .init_resource::<NativeAccountExpansion>()
-            .insert_non_send_resource(script())
+            .insert_non_send(script())
             .add_systems(Update, feed);
         app
     }
@@ -254,7 +254,7 @@ mod tests {
         app.world_mut().resource_mut::<NativeAccountExpansion>().0 = Some(2);
         app.update();
         assert_eq!(min_level(&app), Some(40));
-        app.world_mut().insert_non_send_resource(script());
+        app.world_mut().insert_non_send(script());
         app.update();
         assert_eq!(min_level(&app), Some(40));
         // Exercise the actual sole auth owner's disconnect path, not a synthetic replay.

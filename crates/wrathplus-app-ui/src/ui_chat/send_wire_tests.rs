@@ -45,7 +45,7 @@ fn chat_vm() -> UiScript {
 /// The drain's world, holding `vm`.
 fn world(vm: UiScript) -> (World, crossbeam_channel::Receiver<ClientCommand>) {
     let mut world = World::new();
-    world.insert_non_send_resource(vm);
+    world.insert_non_send(vm);
     let (tx, rx) = crossbeam_channel::unbounded();
     world.insert_resource(NetCommands(tx));
     world.init_resource::<super::feed::ChatLog>();
@@ -57,7 +57,7 @@ fn world(vm: UiScript) -> (World, crossbeam_channel::Receiver<ClientCommand>) {
 
 /// One line typed into the box the ENTER binding opens.
 fn type_line(world: &mut World, line: &str) {
-    let mut s = world.non_send_resource_mut::<UiScript>();
+    let mut s = world.non_send_mut::<UiScript>();
     s.run(r#"ChatFrame_OpenChat("")"#).unwrap();
     assert!(s.has_keyboard_focus(), "the binding opens the box");
     s.char_input(line);
@@ -143,7 +143,7 @@ fn typed_lines_reach_the_wire_per_chat_type() {
         ("CHANNEL", 0x11, Some("General - Orgrimmar"), "lfg"),
     ] {
         if line == "CHANNEL" {
-            let s = world.non_send_resource::<UiScript>();
+            let s = world.non_send::<UiScript>();
             s.run(r#"SendChatMessage("lfg", "CHANNEL", "Orcish", "1")"#)
                 .unwrap();
         } else {
@@ -220,7 +220,7 @@ fn general_zone_handoffs_keep_typed_channel_one_after_reload() {
             .push_back(decode_notify(&packet).unwrap());
         world.run_system_once(super::feed::feed_chat).unwrap();
         let slot: i64 = world
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval(&format!("return GetChannelName('{name}')"))
             .unwrap();
         assert_eq!(slot, 1, "{zone}: replacement must preserve /1");
@@ -236,7 +236,7 @@ fn general_zone_handoffs_keep_typed_channel_one_after_reload() {
             1
         );
     }
-    world.insert_non_send_resource(chat_vm());
+    world.insert_non_send(chat_vm());
     world
         .run_system_once(super::channels::seed_channels)
         .unwrap();

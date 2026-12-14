@@ -31,7 +31,7 @@ fn reopen_app() -> (App, crossbeam_channel::Receiver<ClientCommand>) {
         .init_resource::<InteractNpc>()
         .init_resource::<crate::names::NameCache>()
         .init_resource::<crate::app_core::state::WorldStates>()
-        .insert_non_send_resource(UiScript::new().unwrap())
+        .insert_non_send(UiScript::new().unwrap())
         .add_systems(
             Update,
             (
@@ -67,7 +67,7 @@ fn receive(app: &mut App, event: SessionEvent) {
 
 fn lua(app: &mut App, code: &str) {
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .run(code)
         .unwrap();
     app.update();

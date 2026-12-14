@@ -85,7 +85,7 @@ pub fn unit_world(distance: f32) -> (World, Receiver<ClientCommand>, Entity) {
     });
     let mut script = UiScript::new().expect("a VM");
     script.set_spell_targeting(true);
-    world.insert_non_send_resource(script);
+    world.insert_non_send(script);
     (world, rx, ally)
 }
 
@@ -120,14 +120,14 @@ pub fn publish_guids(world: &mut World) {
         guids.held.insert(guid, 0);
     }
     world
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_unit_guids(&guids);
 }
 
 /// Queue `SpellTargetUnit(token)` in the VM, then apply it.
 pub fn spell_target_unit(world: &mut World, token: &str) {
     world
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run(&format!("SpellTargetUnit({token:?})"))
         .expect("a known token");
     world

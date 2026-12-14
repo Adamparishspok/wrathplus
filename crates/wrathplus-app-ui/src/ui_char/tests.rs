@@ -63,7 +63,7 @@ fn wrath_equipped_random_enchants_reach_inventory_tooltip() {
         app.world_mut().run_system_once(feed_char).unwrap();
         app.world_mut()
             .resource_scope(|world, mut state: Mut<CharFeedState>| {
-                let memo = state.vm.get(world.non_send_resource::<UiScript>());
+                let memo = state.vm.get(world.non_send::<UiScript>());
                 let slot = memo.last_inv.as_ref().unwrap()[17].as_ref().unwrap();
                 assert_eq!(
                     slot.enchants
@@ -78,7 +78,7 @@ fn wrath_equipped_random_enchants_reach_inventory_tooltip() {
                     .iter()
                     .all(|e| e.remaining_ms.is_none() && e.charges == 3));
             });
-        let mut vm = app.world_mut().non_send_resource_mut::<UiScript>();
+        let mut vm = app.world_mut().non_send_mut::<UiScript>();
         vm.set_item_template(
             15969,
             wrathplus_ui::script::ItemTemplateView {
@@ -207,12 +207,12 @@ fn ranged_damage_feed_uses_visible_entry_and_keeps_zero_attack_time() {
         app.world_mut().run_system_once(feed_char).unwrap();
         // The guid table the aura feed seats beside the stats, which the resolver reads.
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .set_unit_guids(&wrathplus_ui::script::UnitGuids {
                 player: 1,
                 ..Default::default()
             });
-        let vm = app.world().non_send_resource::<UiScript>();
+        let vm = app.world().non_send::<UiScript>();
         assert_eq!(
             vm.eval::<(f64, f64, f64, i32, i32, f64)>("return UnitRangedDamage('player')")
                 .unwrap(),
@@ -289,7 +289,7 @@ fn world_with_bank_bag(bag: Option<u64>) -> App {
         "#,
         )
         .unwrap();
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     app
 }
 
@@ -311,13 +311,13 @@ fn bank_bag_lock_identity_follows_descriptor_geometry() {
         app.world_mut().run_system_once(feed_char).unwrap();
         app.world_mut()
             .resource_scope(|world, mut state: Mut<CharFeedState>| {
-                let memo = state.vm.get(world.non_send_resource::<UiScript>());
+                let memo = state.vm.get(world.non_send::<UiScript>());
                 let bags = memo.last_bank_bags.as_ref().unwrap();
                 assert!(bags[slot].as_ref().unwrap().locked);
             });
         assert!(app
             .world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<bool>(&format!(
                 "return IsInventoryItemLocked({live}) and true or false"
             ))
@@ -328,7 +328,7 @@ fn bank_bag_lock_identity_follows_descriptor_geometry() {
         app.world_mut().run_system_once(feed_char).unwrap();
         assert!(!app
             .world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<bool>(&format!(
                 "return IsInventoryItemLocked({live}) and true or false"
             ))
@@ -337,7 +337,7 @@ fn bank_bag_lock_identity_follows_descriptor_geometry() {
 }
 
 fn seen(app: &mut App) -> Vec<String> {
-    let script = app.world_mut().non_send_resource_mut::<UiScript>();
+    let script = app.world_mut().non_send_mut::<UiScript>();
     let out = script.eval::<Vec<String>>("return SEEN").unwrap();
     script.run("SEEN = {}").unwrap();
     out
@@ -463,7 +463,7 @@ fn the_frame_a_lock_clears_still_repushes_the_slot() {
     let _ = seen(&mut app);
     assert!(
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .eval::<bool>(r#"return IsInventoryItemLocked(68) and true or false"#)
             .unwrap(),
         "in flight, the slot reads locked"
@@ -478,7 +478,7 @@ fn the_frame_a_lock_clears_still_repushes_the_slot() {
     app.world_mut().run_system_once(feed_char).unwrap();
     assert!(
         !app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .eval::<bool>(r#"return IsInventoryItemLocked(68) and true or false"#)
             .unwrap(),
         "the unlock has to reach the VM in the same frame it happened"

@@ -352,7 +352,7 @@ pub(super) fn tend_flames(
                                 intensity: s.def.intensity,
                                 color: Color::srgb(c[0], c[1], c[2]),
                                 range: s.def.range,
-                                shadows_enabled: false,
+                                shadow_maps_enabled: false,
                                 ..default()
                             },
                             // The same light for the M2 shader (characters, NPCs), which reads only `WorldPointLight`s.
@@ -446,10 +446,10 @@ pub(super) fn animate_far(
     let ft = crate::tuning::WorldTuning::get(&tuning).flames;
     let lamp = lamp_k(l.celestial_dir.y, super::glow::rain_dark_lamps(painted.as_deref()));
     let lamp_win = lamp_k(l.celestial_dir.y, super::glow::rain_dark(painted.as_deref()));
-    if let Some(m) = materials.get_mut(&fa.core) {
+    if let Some(mut m) = materials.get_mut(&fa.core) {
         m.base_color = Color::linear_rgba(2.6, 1.5, 0.6, lamp.min(1.0));
     }
-    if let Some(m) = materials.get_mut(&fa.halo) {
+    if let Some(mut m) = materials.get_mut(&fa.halo) {
         m.base_color = Color::linear_rgba(1.0, 0.45, 0.12, 0.55 * lamp.min(1.0));
     }
     let (eye, t) = (cam.translation(), time.elapsed_secs() * ft.flicker_speed);

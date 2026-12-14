@@ -101,7 +101,7 @@ fn press_in(
     }]);
     prep(world);
     script.run(lua).expect("the script runs");
-    world.insert_non_send_resource(script);
+    world.insert_non_send(script);
     let sent = apply(&mut app, &rx);
     (sent, app, rx)
 }
@@ -305,7 +305,7 @@ fn the_active_forms_cancel_is_predicted() {
         assert_eq!(p.form_byte(FORM), 0, "{lua}");
         assert_eq!(p.display(), Some(55), "{lua}: the native display");
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .run(lua)
             .expect("the script runs");
         let again = apply(&mut app, &rx);

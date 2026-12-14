@@ -24,7 +24,7 @@ fn vm() -> UiScript {
 }
 
 fn lines(app: &mut App) -> i64 {
-    let mut s = app.world_mut().non_send_resource_mut::<UiScript>();
+    let mut s = app.world_mut().non_send_mut::<UiScript>();
     assert!(s.take_errors().is_empty());
     s.eval("return TT:NumLines()").unwrap()
 }
@@ -37,7 +37,7 @@ fn looter_feed_resolves_once_republishes_on_name_arrival_and_vm_replacement_and_
         .init_resource::<crate::net::wrath_notices::WrathProgress>()
         .insert_resource(NetCommands(tx))
         .add_systems(Update, feed_unit_looters)
-        .insert_non_send_resource(vm());
+        .insert_non_send(vm());
     app.world_mut()
         .resource_mut::<crate::net::wrath_notices::WrathProgress>()
         .loot_owners
@@ -58,7 +58,7 @@ fn looter_feed_resolves_once_republishes_on_name_arrival_and_vm_replacement_and_
     app.update();
     assert_eq!(lines(&mut app), 3);
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run(
             r#"
         assert(TTTextLeft2:GetText() == "[master]: Alice")
@@ -66,7 +66,7 @@ fn looter_feed_resolves_once_republishes_on_name_arrival_and_vm_replacement_and_
     "#,
         )
         .unwrap();
-    app.insert_non_send_resource(vm());
+    app.insert_non_send(vm());
     app.update();
     assert_eq!(
         lines(&mut app),

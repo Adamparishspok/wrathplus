@@ -177,7 +177,7 @@ mod tests {
             )
             .unwrap();
         let mut app = App::new();
-        app.insert_non_send_resource(script)
+        app.insert_non_send(script)
             .init_resource::<crate::net::GuidIndex>()
             .init_resource::<crate::app_core::group::GroupState>()
             .init_resource::<Frame>()
@@ -205,7 +205,7 @@ mod tests {
         .add_systems(Update, tick.in_set(UiInput));
         let log = |app: &mut App| {
             app.update();
-            let s = app.world().non_send_resource::<UiScript>();
+            let s = app.world().non_send::<UiScript>();
             let log = s.eval::<String>("local l = table.concat(LOG, ' ') LOG = {} return l");
             log.unwrap()
         };

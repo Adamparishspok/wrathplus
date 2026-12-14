@@ -114,7 +114,7 @@ fn apply(img: &mut Image, out: CapOut) {
 }
 
 // ── Off the main thread (2026-12-07) ─────────────────────────────────────────────────────────────
-// A village of props capped inside one `SceneInstanceReady` flush froze the client for 8 to 9 s on every map entry
+// A village of props capped inside one `WorldInstanceReady` flush froze the client for 8 to 9 s on every map entry
 // (docs/proof-1206/map-swap-freeze-1 in the lab repo). `queue` takes the image's bytes (no copy; the GPU texture is
 // created empty), builds on the compute pool, and `finish` puts the result back a few images a frame. A prop whose
 // textures are still out is hidden by `hold` and shown again once they are all back. `WRATHPLUS_TEX_ASYNC=0`: inline.
@@ -197,13 +197,13 @@ pub(crate) fn finish(
         };
         let (id, _) = jobs.tasks.swap_remove(i);
         jobs.pending.remove(&id);
-        if let Some(img) = images.get_mut(id) {
+        if let Some(mut img) = images.get_mut(id) {
             if let Some(out) = out {
-                apply(img, out);
+                apply(&mut *img, out);
             }
         }
         for m in jobs.users.remove(&id).unwrap_or_default() {
-            let _ = materials.get_mut(m);
+            let _ = materials.get_mut(m).map(bevy::asset::AssetMut::into_inner);
         }
         back.push(id);
         done += 1;
@@ -223,7 +223,7 @@ pub(crate) fn finish(
             .map(|(id, _)| id)
             .collect();
         for id in hit {
-            let _ = materials.get_mut(id);
+            let _ = materials.get_mut(id).map(bevy::asset::AssetMut::into_inner);
         }
     }
     if let (Some(mut cover), false) = (cover_mats, back.is_empty()) {
@@ -239,7 +239,7 @@ pub(crate) fn finish(
             .map(|(id, _)| id)
             .collect();
         for id in hit {
-            let _ = cover.get_mut(id);
+            let _ = cover.get_mut(id).map(bevy::asset::AssetMut::into_inner);
         }
     }
     let pending = &jobs.pending;

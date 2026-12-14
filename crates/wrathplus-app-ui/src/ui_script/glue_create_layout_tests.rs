@@ -13,7 +13,7 @@ fn create_screen_buttons_and_panes_sit_at_their_stock_anchors() {
         eprintln!("skipped: no installed client");
         return;
     };
-    let mut script = app.world_mut().non_send_resource_mut::<UiScript>();
+    let mut script = app.world_mut().non_send_mut::<UiScript>();
     script
         .run("CharacterSelect_SelectCharacter(CharacterSelect.createIndex)")
         .unwrap();

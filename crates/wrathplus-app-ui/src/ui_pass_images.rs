@@ -33,7 +33,7 @@ pub(super) fn sync_cached_images(
     for (key, material) in cache.iter() {
         if changed.contains(&key.0) || key.7.is_some_and(|mask| changed.contains(&mask)) {
             // `get_mut` marks the material modified: bevy re-prepares its bind group.
-            let _ = materials.get_mut(material);
+            let _ = materials.get_mut(material).map(bevy::asset::AssetMut::into_inner);
         }
     }
 }

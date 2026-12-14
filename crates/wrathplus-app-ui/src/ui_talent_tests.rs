@@ -62,7 +62,7 @@ fn a_learned_preview_sends_its_pairs() {
     script
         .run("AddPreviewTalentPoints(1, 1, 2) LearnPreviewTalents()")
         .expect("lua");
-    world.insert_non_send_resource(script);
+    world.insert_non_send(script);
     let (tx, rx) = crossbeam_channel::unbounded();
     world.insert_resource(NetCommands(tx));
     world.init_resource::<PlayerActions>();

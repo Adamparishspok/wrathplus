@@ -37,13 +37,13 @@ pub(super) fn app() -> (App, crossbeam_channel::Receiver<crate::net::LoginReques
         .add_message::<AppExit>()
         .add_message::<crate::net::CharListMessage>()
         .add_systems(Update, stock_glue);
-    app.insert_non_send_resource(vm());
+    app.insert_non_send(vm());
     (app, rx)
 }
 
 fn log(app: &mut App) -> String {
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .eval::<String>("local l = LOG or '' LOG = nil return l")
         .unwrap()
 }
@@ -54,7 +54,7 @@ fn log(app: &mut App) -> String {
 fn the_stock_login_drives_the_attempt_and_the_stock_status_dialog() {
     let (mut app, rx) = app();
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("DefaultServerLogin('Bob', 'hunter2')")
         .unwrap();
     app.update();
@@ -78,7 +78,7 @@ fn the_stock_login_drives_the_attempt_and_the_stock_status_dialog() {
     assert_eq!(log(&mut app), "UPDATE_STATUS_DIALOG:Authenticating:nil;");
 
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("StatusDialogClick()")
         .unwrap();
     app.update();
@@ -91,7 +91,7 @@ fn the_stock_login_drives_the_attempt_and_the_stock_status_dialog() {
 
     // An empty box asks for it instead of dialing.
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("DefaultServerLogin('Bob', '')")
         .unwrap();
     app.update();
@@ -107,7 +107,7 @@ fn the_stock_realm_list_is_fed_and_answers_the_park() {
     let (mut app, _rx) = app();
     app.insert_resource(crate::net::RealmChoice(realm_tx));
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run(
             "local f = CreateFrame('Frame') f:RegisterEvent('OPEN_REALM_LIST') \
              f:SetScript('OnEvent', function() OPENED = (OPENED or 0) + 1 end)",
@@ -134,7 +134,7 @@ fn the_stock_realm_list_is_fed_and_answers_the_park() {
     }
     app.update();
     let (opened, second) = {
-        let s = app.world_mut().non_send_resource_mut::<UiScript>();
+        let s = app.world_mut().non_send_mut::<UiScript>();
         (
             s.eval::<i64>("return OPENED or 0").unwrap(),
             s.eval::<String>("return (GetRealmInfo(1, 2))").unwrap(),
@@ -145,14 +145,14 @@ fn the_stock_realm_list_is_fed_and_answers_the_park() {
     app.update();
     assert_eq!(
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .eval::<i64>("return OPENED")
             .unwrap(),
         1,
         "an unchanged list does not reopen"
     );
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("ChangeRealm(1, 2)")
         .unwrap();
     app.update();
@@ -174,7 +174,7 @@ fn the_stock_realm_list_is_fed_and_answers_the_park() {
 fn the_realmlist_button_sets_the_session_address() {
     let (mut app, _rx) = app();
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("WrathPlusSetRealmlist('logon.example.org:3725')")
         .unwrap();
     app.update();
@@ -186,13 +186,13 @@ fn the_realmlist_button_sets_the_session_address() {
     );
     assert_eq!(
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .eval::<String>("return (WrathPlusGetRealmlist())")
             .unwrap(),
         "logon.example.org:3725"
     );
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("WrathPlusSetRealmlist('two words')")
         .unwrap();
     app.update();
@@ -217,7 +217,7 @@ fn the_stock_character_select_drives_the_roster_pick_and_booth() {
     app.insert_resource(crate::net::CharPick(pick_tx));
     app.insert_state(ClientState::CharSelect);
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run(
             "local f = CreateFrame('Frame') \
              for _, e in ipairs({'CHARACTER_LIST_UPDATE', 'UPDATE_SELECTED_CHARACTER'}) do f:RegisterEvent(e) end \
@@ -236,7 +236,7 @@ fn the_stock_character_select_drives_the_roster_pick_and_booth() {
     });
     app.update();
     let (sel, second) = {
-        let s = app.world_mut().non_send_resource_mut::<UiScript>();
+        let s = app.world_mut().non_send_mut::<UiScript>();
         (
             s.eval::<String>("local l = SEL or '' SEL = nil return l")
                 .unwrap(),
@@ -250,7 +250,7 @@ fn the_stock_character_select_drives_the_roster_pick_and_booth() {
     );
     assert_eq!(second, "Second");
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run(
             "SelectCharacter(2) \
              SetCharSelectBackground('Interface\\\\Glues\\\\Models\\\\UI_Human\\\\UI_Human.m2') \
@@ -268,7 +268,7 @@ fn the_stock_character_select_drives_the_roster_pick_and_booth() {
     );
     // A background naming no known stage leaves the booth's scene as it was.
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("SetCharSelectBackground('Interface\\\\Custom\\\\UI_Nowhere.m2')")
         .unwrap();
     app.update();
@@ -281,7 +281,7 @@ fn the_stock_character_select_drives_the_roster_pick_and_booth() {
         sent.len()
     );
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("DisconnectFromServer()")
         .unwrap();
     app.update();
@@ -320,7 +320,7 @@ fn show_realm_list(app: &mut App) {
 
 fn count_realm_list_opens(app: &mut App) {
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run(
             "local f = CreateFrame('Frame') f:RegisterEvent('OPEN_REALM_LIST') \
              f:SetScript('OnEvent', function() OPENED = (OPENED or 0) + 1 end)",
@@ -330,7 +330,7 @@ fn count_realm_list_opens(app: &mut App) {
 
 fn realm_list_opens(app: &mut App) -> i64 {
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .eval::<i64>("return OPENED or 0")
         .unwrap()
 }
@@ -345,13 +345,13 @@ fn a_realm_list_raised_before_the_glue_vm_is_shown_on_it() {
     app.update();
     assert_eq!(realm_list_opens(&mut app), 1);
     // The glue VM replaces the one the list went to; nothing about the list changes.
-    app.insert_non_send_resource(vm());
+    app.insert_non_send(vm());
     count_realm_list_opens(&mut app);
     app.update();
     assert_eq!(realm_list_opens(&mut app), 1, "shown on the new VM");
     assert_eq!(
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .eval::<String>("return (GetRealmInfo(1, 2))")
             .unwrap(),
         "Second",
@@ -375,7 +375,7 @@ fn world_entry_takes_down_a_realm_list_a_script_left_open() {
     };
     let lua = |app: &mut App, code: &str| {
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .run(code)
             .unwrap();
         app.update();

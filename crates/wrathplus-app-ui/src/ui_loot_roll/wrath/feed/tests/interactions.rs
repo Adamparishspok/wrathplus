@@ -6,7 +6,7 @@ fn queued_native_outcomes_reach_chatlog_in_order_once() {
     let (mut app, rx) = app();
     // The three templates the lines fill, as build 12340's `GlobalStrings.lua` ships them.
     app.world_mut()
-        .non_send_resource_mut::<wrathplus_ui::script::UiScript>()
+        .non_send_mut::<wrathplus_ui::script::UiScript>()
         .run(
             r#"LOOT_ROLL_NEED_SELF = "You have selected Need for: %s"
                LOOT_ROLL_YOU_WON = "You won: %s"
@@ -95,25 +95,25 @@ fn app_confirmation_events_round_trip_to_guarded_native_vote() {
             .resource_mut::<Items>()
             .insert_template(2589, Some(template));
         app.update();
-        app.world().non_send_resource::<UiScript>().run(
+        app.world().non_send::<UiScript>().run(
             "EVENTS=''; local f=CreateFrame('Frame'); f:RegisterEvent('CONFIRM_LOOT_ROLL'); f:RegisterEvent('CONFIRM_DISENCHANT_ROLL'); f:SetScript('OnEvent',function(self,event,id,vote) EVENTS=EVENTS..event; EVENT_ID=id; EVENT_VOTE=vote; ConfirmLootRoll(id,vote) end)"
         ).unwrap();
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(&format!("RollOnLoot(1,{vote})"))
             .unwrap();
         app.world_mut()
             .resource_scope(|world, mut p: Mut<Presentation>| {
                 let commands = world.resource::<NetCommands>().clone();
                 drain(
-                    &mut world.non_send_resource_mut::<UiScript>(),
+                    &mut world.non_send_mut::<UiScript>(),
                     &mut p,
                     &commands,
                 );
             });
         assert_eq!(
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<String>("return EVENTS")
                 .unwrap(),
             event

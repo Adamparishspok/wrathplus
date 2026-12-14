@@ -88,7 +88,7 @@ fn summoned_pet() -> ObjectStore {
 fn ui(rig: &mut Rig) -> bevy::ecs::change_detection::Mut<'_, wrathplus_ui::script::UiScript> {
     rig.app
         .world_mut()
-        .non_send_resource_mut::<wrathplus_ui::script::UiScript>()
+        .non_send_mut::<wrathplus_ui::script::UiScript>()
 }
 
 /// Claw as the pet book lists it: named, iconed, and with the ordinary pet GCD.
@@ -345,7 +345,7 @@ fn a_new_vm_is_not_flushed_for_a_list_that_already_moved() {
     assert_eq!(rig.frame(), FLUSH);
 
     // The interface reloads: a new VM, the bar pushed into it afresh.
-    rig.app.world_mut().insert_non_send_resource(listening_vm());
+    rig.app.world_mut().insert_non_send(listening_vm());
     assert_eq!(rig.frame(), ["PET_BAR_UPDATE"], "the bar, and no flush");
 
     rig.receive(vec![go(PET, GROWL)]);
@@ -385,7 +385,7 @@ fn a_pet_gcd_sweeps_the_spellbooks_pet_tab_button() {
     let (script, failures) = super::ui_pet_press_tests::stock_session_ui();
     assert!(failures.is_empty(), "load failures: {failures:?}");
     listen(&script);
-    rig.app.world_mut().insert_non_send_resource(script);
+    rig.app.world_mut().insert_non_send(script);
 
     // The book arrives, and the window opens on its pet tab.
     rig.frame();

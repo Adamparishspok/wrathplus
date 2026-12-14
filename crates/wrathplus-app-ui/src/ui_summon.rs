@@ -508,12 +508,12 @@ mod tests {
                  f:SetScript('OnEvent', function(_, e, a) seen[#seen+1] = e .. ':' .. tostring(a) end)",
             )
             .unwrap();
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
         let frame = |app: &mut App, events: Vec<E>| {
             crate::net::handlers::dispatch(app.world_mut(), events);
             app.world_mut().run_system_once(feed_summon).unwrap();
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<String>("local out = table.concat(seen, ' ') seen = {} return out")
                 .unwrap()
         };
@@ -564,7 +564,7 @@ mod tests {
             "a new valid question must remain shown after an earlier cancel"
         );
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "local f = CreateFrame('Frame') f:RegisterEvent('CONFIRM_SUMMON') \
              f:SetScript('OnEvent', function() \
@@ -604,7 +604,7 @@ mod tests {
             "each callback answers its own request"
         );
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "local f = CreateFrame('Frame') f:RegisterEvent('CONFIRM_SUMMON') \
              f:SetScript('OnEvent', function() \

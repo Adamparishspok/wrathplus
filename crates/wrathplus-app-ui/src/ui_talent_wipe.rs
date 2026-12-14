@@ -253,12 +253,12 @@ mod tests {
                  f:SetScript('OnEvent', function(_, e, a) seen[#seen+1] = type(a) .. ':' .. tostring(a) end)",
             )
             .unwrap();
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
         let frame = |app: &mut App, events: Vec<E>| {
             crate::net::handlers::dispatch(app.world_mut(), events);
             app.world_mut().run_system_once(feed_talent_wipe).unwrap();
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<String>("local out = table.concat(seen, ' ') seen = {} return out")
                 .unwrap()
         };

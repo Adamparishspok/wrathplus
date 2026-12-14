@@ -173,7 +173,7 @@ pub(super) fn retune(
     if *applied == Some(want) {
         return;
     }
-    if let Some(m) = mats.get_mut(h) {
+    if let Some(mut m) = mats.get_mut(h) {
         m.extension.params = want[0];
         m.extension.ambient = want[1];
         m.extension.diffuse = want[2];
@@ -196,7 +196,7 @@ pub(super) fn retune_terrain(
     wrathplus_assets::ground_pbr::set_steep(want);
     let ids: Vec<_> = mats.ids().collect();
     for id in ids {
-        if let Some(m) = mats.get_mut(id) {
+        if let Some(mut m) = mats.get_mut(id) {
             m.extension.tune2.y = want[0];
             m.extension.tune2.z = want[1];
             m.extension.tune2.w = want[2];

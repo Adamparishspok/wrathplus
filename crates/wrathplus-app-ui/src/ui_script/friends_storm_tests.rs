@@ -61,7 +61,7 @@ fn storm_app(script: UiScript) -> (App, crossbeam_channel::Receiver<ClientComman
         .init_resource::<crate::names::NameCache>()
         .init_resource::<crate::app_core::chat::ChatLog>()
         .init_resource::<crate::sound::MessageSounds>()
-        .insert_non_send_resource(script)
+        .insert_non_send(script)
         .add_systems(
             Update,
             (
@@ -117,7 +117,7 @@ fn a_contact_list_reply_never_asks_again() {
     let (mut app, rx) = storm_app(script);
     assert_eq!(run(&mut app, &rx, 10), 0, "nothing asks unprompted");
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .run("MBStorm.refresh()")
         .unwrap();
     assert_eq!(
@@ -127,7 +127,7 @@ fn a_contact_list_reply_never_asks_again() {
     );
     let rebuilds = app
         .world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval::<i64>("return MBStorm.rebuilds")
         .unwrap();
     assert!(
@@ -137,7 +137,7 @@ fn a_contact_list_reply_never_asks_again() {
     // A list naming the mutes (AC's login `SOCIAL_FLAG_ALL`, 7) fires `MUTELIST_UPDATE` once
     // (`0x6b8247`); past the seed, the flag-1 replies above and the idle frames after fire none.
     let mutes = |app: &App| {
-        let vm = app.world().non_send_resource::<UiScript>();
+        let vm = app.world().non_send::<UiScript>();
         vm.eval::<i64>("return MUTES").unwrap()
     };
     assert_eq!(mutes(&app), 1);
@@ -165,7 +165,7 @@ fn the_stock_friends_frame_and_multibot_ask_only_when_told() {
     let (mut app, rx) = storm_app(script);
     let lua = |app: &mut App, code: &str| {
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(code)
             .unwrap()
     };

@@ -99,13 +99,13 @@ fn trade_app() -> (App, crossbeam_channel::Receiver<ClientCommand>) {
             end)"#,
         )
         .unwrap();
-    world.insert_non_send_resource(script);
+    world.insert_non_send(script);
     (app, rx)
 }
 
 fn lua(app: &mut App, code: &str) {
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run(code)
         .unwrap();
 }
@@ -113,7 +113,7 @@ fn lua(app: &mut App, code: &str) {
 /// The events since the last call.
 fn heard(app: &mut App) -> String {
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .eval("local s = table.concat(HEARD, ' ') HEARD = {} return s")
         .unwrap()
 }
@@ -202,7 +202,7 @@ fn an_azerothcore_trade_runs_from_initiate_to_complete() {
     );
     let ours: String = app
         .world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .eval("return (GetTradePlayerItemInfo(1))")
         .unwrap();
     assert_eq!(ours, "Worn Shortsword", "our own column, filled locally");
@@ -229,7 +229,7 @@ fn an_azerothcore_trade_runs_from_initiate_to_complete() {
     );
     let (theirs, count): (String, i64) = app
         .world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .eval("local n, _, c = GetTradeTargetItemInfo(1) return n, c")
         .unwrap();
     assert_eq!((theirs.as_str(), count), ("Linen Cloth", 5));

@@ -202,7 +202,7 @@ fn describe(desc: &PipelineDescriptor) -> String {
                 |ds| {
                     (
                         ds.bias.constant,
-                        ds.depth_write_enabled,
+                        ds.depth_write_enabled.unwrap_or(false),
                         format!("{:?}", ds.depth_compare),
                     )
                 },
@@ -581,7 +581,7 @@ type ViewCamQuery<'w, 's> = Query<
         Option<&'static Name>,
         Option<&'static Projection>,
         Option<&'static Msaa>,
-        Has<bevy::render::view::Hdr>,
+        Has<bevy::camera::Hdr>,
     ),
     With<Camera3d>,
 >;
@@ -629,7 +629,7 @@ type AnchorViewQuery<'w, 's> = Query<
         Entity,
         Option<&'static Projection>,
         Option<&'static Msaa>,
-        Has<bevy::render::view::Hdr>,
+        Has<bevy::camera::Hdr>,
     ),
     With<Camera3d>,
 >;

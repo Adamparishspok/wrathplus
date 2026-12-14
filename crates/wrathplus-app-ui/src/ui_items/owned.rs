@@ -282,7 +282,7 @@ mod tests {
         world.insert_resource(GuidIndex(HashMap::from([(1, entity)])));
         let mut state = SystemState::<Objects>::new(&mut world);
         let counts = |state: &mut SystemState<Objects>, world: &World, p: &ObjectFields| {
-            let objects = state.get(world);
+            let objects = state.get(world).expect("object query");
             (
                 owned_entry_count(p, &objects, 42),
                 owned_category_count(p, &objects, 7, |_| Some(7)),

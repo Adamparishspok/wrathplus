@@ -20,7 +20,7 @@ const FIREBALL: u32 = 133;
 #[test]
 fn esc_spends_one_press_on_queued_auto_repeat_without_cancelling_the_pending_cast() {
     let (mut app, rx) = harness(HashMap::new());
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     app.world_mut().resource_mut::<AutoRepeatActive>().1.queued = Some(75);
     app.world_mut()
         .resource_mut::<PendingCast>()
@@ -28,7 +28,7 @@ fn esc_spends_one_press_on_queued_auto_repeat_without_cancelling_the_pending_cas
     app.world_mut().run_system_once(push_casting_flag).unwrap();
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<Option<i64>>("return SpellStopCasting()")
             .unwrap(),
         Some(1)
@@ -59,7 +59,7 @@ fn apply_stops(app: &mut App) {
 #[test]
 fn esc_cannot_stop_a_channel() {
     let (mut app, rx) = harness(HashMap::new());
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     let now = Instant::now();
     app.world_mut()
         .resource_mut::<ActiveChannel>()
@@ -68,7 +68,7 @@ fn esc_cannot_stop_a_channel() {
     app.world_mut().run_system_once(push_casting_flag).unwrap();
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<Option<i64>>("return SpellStopCasting()")
             .unwrap(),
         None,
@@ -90,7 +90,7 @@ fn esc_cannot_stop_a_channel() {
 fn esc_cancels_the_auto_repeat_first_and_the_cast_on_the_next_press() {
     const AUTO_SHOT: u32 = 75;
     let (mut app, rx) = harness(HashMap::new());
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     app.world_mut().resource_mut::<AutoRepeatActive>().0 = Some(AUTO_SHOT);
     app.world_mut()
         .resource_mut::<PendingCast>()
@@ -101,7 +101,7 @@ fn esc_cancels_the_auto_repeat_first_and_the_cast_on_the_next_press() {
     app.world_mut().run_system_once(push_casting_flag).unwrap();
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<Option<i64>>("return SpellStopCasting()")
             .unwrap(),
         Some(1)
@@ -127,7 +127,7 @@ fn esc_cancels_the_auto_repeat_first_and_the_cast_on_the_next_press() {
     app.world_mut().run_system_once(push_casting_flag).unwrap();
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<Option<i64>>("return SpellStopCasting()")
             .unwrap(),
         Some(1)
@@ -154,7 +154,7 @@ fn esc_unqueues_a_strike_and_eats_the_press() {
             ..Default::default()
         },
     )]));
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     app.world_mut()
         .resource_mut::<QueuedMeleeSpell>()
         .arm(HEROIC_STRIKE);
@@ -162,7 +162,7 @@ fn esc_unqueues_a_strike_and_eats_the_press() {
     app.world_mut().run_system_once(push_casting_flag).unwrap();
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<Option<i64>>("return SpellStopCasting()")
             .unwrap(),
         Some(1),
@@ -191,7 +191,7 @@ fn esc_unqueues_a_strike_and_eats_the_press() {
 #[test]
 fn esc_takes_the_cast_first_and_the_strike_on_the_next_press() {
     let (mut app, rx) = harness(HashMap::new());
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     app.world_mut()
         .resource_mut::<QueuedMeleeSpell>()
         .arm(HEROIC_STRIKE);
@@ -203,7 +203,7 @@ fn esc_takes_the_cast_first_and_the_strike_on_the_next_press() {
     app.world_mut().run_system_once(push_casting_flag).unwrap();
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<Option<i64>>("return SpellStopCasting()")
             .unwrap(),
         Some(1)
@@ -227,7 +227,7 @@ fn esc_takes_the_cast_first_and_the_strike_on_the_next_press() {
     app.world_mut().run_system_once(push_casting_flag).unwrap();
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<Option<i64>>("return SpellStopCasting()")
             .unwrap(),
         Some(1),

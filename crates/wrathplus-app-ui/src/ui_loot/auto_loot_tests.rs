@@ -26,7 +26,7 @@ fn row(slot: u8, item_id: u32) -> LootItem {
 
 /// The loot window's frames shown, and what the VM has recorded.
 fn shown(app: &mut App) -> (bool, [bool; 3], String) {
-    let s = app.world_mut().non_send_resource_mut::<UiScript>();
+    let s = app.world_mut().non_send_mut::<UiScript>();
     let (frame, b1, b2, b3, events) = s
         .eval::<(bool, bool, bool, bool, String)>(
             "local function v(f) return f:IsShown() == 1 end \
@@ -92,7 +92,7 @@ fn auto_loot_shows_the_window_and_empties_it_one_answer_at_a_time() {
          f:SetScript('OnEvent', function(_, e, a) tinsert(EVENTS, e .. (a and ('(' .. a .. ')') or '')) end)",
     )
     .unwrap();
-    app.insert_non_send_resource(s);
+    app.insert_non_send(s);
     {
         let mut loot = app.world_mut().resource_mut::<LootState>();
         assert!(loot.wrath.begin(CORPSE));
@@ -160,6 +160,6 @@ fn auto_loot_shows_the_window_and_empties_it_one_answer_at_a_time() {
             assert_eq!(shown(&mut app), (false, rows, events.clone()), "and closes");
         }
     }
-    let s = app.world_mut().non_send_resource_mut::<UiScript>();
+    let s = app.world_mut().non_send_mut::<UiScript>();
     assert!(s.errors().is_empty(), "script errors: {:?}", s.errors());
 }

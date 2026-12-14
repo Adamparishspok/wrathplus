@@ -78,7 +78,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let view_z = dot(vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), in.world_position);
     for (var i: u32 = 0u; i < lights.n_directional_lights; i = i + 1u) {
         if (lights.directional_lights[i].flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
-            shadow = min(shadow, shadows::fetch_directional_shadow(i, in.world_position, n, view_z));
+            shadow = min(shadow, shadows::fetch_directional_shadow(i, in.world_position, n, view_z, in.position.xy));
         }
     }
     // The terrain's own sum (terrain.wgsl): ambient + sun N.L clamped, a steep face lit at least by the sky fill,

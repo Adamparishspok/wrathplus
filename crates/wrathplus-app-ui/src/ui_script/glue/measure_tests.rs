@@ -32,7 +32,7 @@ fn the_glue_vm_waits_for_the_text_measure_and_the_change_realm_button_spans_its_
     let mut world = windowed_login();
     enter_stock_login(&mut world);
     assert!(
-        world.get_non_send_resource::<UiScript>().is_none(),
+        world.get_non_send::<UiScript>().is_none(),
         "no glue VM is built before the text measure exists"
     );
     assert_eq!(
@@ -43,7 +43,7 @@ fn the_glue_vm_waits_for_the_text_measure_and_the_change_realm_button_spans_its_
     world.insert_resource(crate::ui_text::UiFontAtlas::for_test(1.0).expect("the client faces"));
     finish_deferred_entry(&mut world);
     assert_eq!(world.resource::<DeferredGlueEntry>().0, None);
-    let mut script = world.non_send_resource_mut::<UiScript>();
+    let mut script = world.non_send_mut::<UiScript>();
     script.resolve();
     let (width, text, art_l, art_r, btn_l, btn_r): (f32, f32, f32, f32, f32, f32) = script
         .eval(
@@ -91,6 +91,6 @@ fn a_windowless_world_builds_the_glue_vm_at_once() {
         world.despawn(w);
     }
     enter_stock_login(&mut world);
-    assert!(world.get_non_send_resource::<UiScript>().is_some());
+    assert!(world.get_non_send::<UiScript>().is_some());
     assert_eq!(world.resource::<DeferredGlueEntry>().0, None);
 }

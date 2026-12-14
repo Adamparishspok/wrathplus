@@ -322,7 +322,7 @@ pub(in crate::ui_party) mod tests {
                 "#,
             )
             .unwrap();
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
         app.add_systems(Update, super::super::feed::feed_party);
         app
     }
@@ -415,7 +415,7 @@ pub(in crate::ui_party) mod tests {
     pub(in crate::ui_party) fn frame(app: &mut App) -> Vec<String> {
         crate::test_guids::seat_group(app, ME);
         app.update();
-        let mut s = app.world_mut().non_send_resource_mut::<UiScript>();
+        let mut s = app.world_mut().non_send_mut::<UiScript>();
         s.resolve();
         let seen: Vec<String> = s.eval("return SEEN").unwrap();
         s.run("SEEN = {}").unwrap();
@@ -427,7 +427,7 @@ pub(in crate::ui_party) mod tests {
     /// A number the VM answers, for the getters.
     fn num(app: &mut App, code: &str) -> f64 {
         app.world_mut()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval(&format!("return {code}"))
             .unwrap()
     }
@@ -435,7 +435,7 @@ pub(in crate::ui_party) mod tests {
     /// A string or nil the VM answers.
     fn text(app: &mut App, code: &str) -> Option<String> {
         app.world_mut()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval(&format!("return {code}"))
             .unwrap()
     }
@@ -443,7 +443,7 @@ pub(in crate::ui_party) mod tests {
     /// A predicate answers the number 1 or nil, never a boolean.
     pub(in crate::ui_party) fn flag(app: &mut App, code: &str) -> Option<f64> {
         app.world_mut()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval(&format!("return {code}"))
             .unwrap()
     }
@@ -891,7 +891,7 @@ pub(in crate::ui_party) mod tests {
             "and no other slot's"
         );
         // The frame's portrait binds the token the portrait booths bake for it.
-        let mut script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let mut script = app.world_mut().non_send_mut::<UiScript>();
         script.resolve();
         let bound: Vec<String> = script
             .extract()
@@ -920,7 +920,7 @@ pub(in crate::ui_party) mod tests {
             .pet_guid = None;
         frame(&mut app);
         assert_eq!(flag(&mut app, "PartyMemberFrame1PetFrame:IsShown()"), None);
-        let errors = app.world().non_send_resource::<UiScript>().errors();
+        let errors = app.world().non_send::<UiScript>().errors();
         assert!(errors.is_empty(), "script errors: {errors:?}");
     }
 

@@ -25,7 +25,7 @@ fn append_late<M: Material>(
     let Some(mut pending) = pending else { return };
     // Independent change detection from Bevy's earlier collector intentionally allows
     // duplicates: extraction overwrites the same entity tick and does not queue extra draws.
-    pending.extend(changed.iter());
+    pending.changed.extend(changed.iter());
 }
 
 pub(crate) fn plugin(app: &mut App) {

@@ -307,7 +307,7 @@ mod tests {
                  f:SetScript('OnEvent', function() seen = seen + 1 end)",
             )
             .unwrap();
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
         let mut frame = |edges: &[(u64, Field)]| {
             for &(guid, field) in edges {
                 app.world_mut().write_message(FieldChanged {
@@ -322,7 +322,7 @@ mod tests {
             }
             app.update();
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<i64>("local n = seen seen = 0 return n")
                 .unwrap()
         };

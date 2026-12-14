@@ -494,7 +494,7 @@ pub(super) fn mesh_touch(
         ))
     });
     // `get_mut` writes `AssetEvent::Modified`, bumping the tick every `AssetChanged` filter reads.
-    let _ = meshes.get_mut(&*handle);
+    let _ = meshes.get_mut(&*handle).map(bevy::asset::AssetMut::into_inner);
 }
 
 /// When [`mesh_touch`] starts touching (seconds of `Time<Real>`).

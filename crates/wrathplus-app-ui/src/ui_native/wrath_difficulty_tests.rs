@@ -69,7 +69,7 @@ fn the_feed_answers_the_getters_solo_and_leaves_other_receipts() {
     world.insert_resource(NativeInstanceControlPackets(
         [dungeon(1, 0), Packet::Reset { map: 33 }].into(),
     ));
-    world.insert_non_send_resource(UiScript::new().unwrap());
+    world.insert_non_send(UiScript::new().unwrap());
     world.run_system_once(feed_difficulty).unwrap();
 
     assert_eq!(
@@ -79,7 +79,7 @@ fn the_feed_answers_the_getters_solo_and_leaves_other_receipts() {
     let errors = &world.resource::<UiErrorKeys>().0;
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].key, "ERR_DUNGEON_DIFFICULTY_CHANGED_S");
-    let script = world.non_send_resource::<UiScript>();
+    let script = world.non_send::<UiScript>();
     assert_eq!(
         script
             .eval::<(u8, u8)>("return GetDungeonDifficulty(), GetRaidDifficulty()")

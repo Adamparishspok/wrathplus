@@ -1098,10 +1098,10 @@ mod tests {
             .init_resource::<crate::app_core::chat::ChatLog>()
             .init_resource::<crate::sound::MessageSounds>()
             .init_resource::<crate::guild::GuildState>()
-            .insert_non_send_resource(s);
+            .insert_non_send(s);
         crate::ui_unit::add_unit_feed(&mut app);
         let shown = |app: &mut App| -> String {
-            let s = app.world().non_send_resource::<UiScript>();
+            let s = app.world().non_send::<UiScript>();
             assert!(!s.errors().iter().any(|e| e.contains("TargetFrame")));
             s.eval("return TargetFrame:IsShown() and TargetFrame.name:GetText() or ''")
                 .expect("the target frame's name")

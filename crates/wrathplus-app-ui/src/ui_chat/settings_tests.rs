@@ -503,7 +503,7 @@ fn a_custom_channel_survives_a_logout() {
     // The server confirms the re-join (`YOU_JOINED`) through the real feed arm.
     world.resource_scope(
         |world, mut channels: Mut<super::super::edit::ChannelState>| {
-            let mut script = world.non_send_resource_mut::<UiScript>();
+            let mut script = world.non_send_mut::<UiScript>();
             let mut windows = super::super::frames::ChatWindows::default();
             let mut e = super::super::event::ChatEvent::text_only(
                 super::super::event::ChatEventKind::ChannelNotice,

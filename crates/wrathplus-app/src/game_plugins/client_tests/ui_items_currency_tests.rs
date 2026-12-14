@@ -12,7 +12,7 @@ use wrathplus_ui::script::UiScript;
 #[test]
 fn real_feed_preserves_optional_native_balances_and_clears_logout() {
     let mut app = crate::game_plugins::schedule_tests::headless_client();
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     let mut schedule = Schedule::default();
     schedule.add_systems(feed);
     let entity = app
@@ -26,19 +26,19 @@ fn real_feed_preserves_optional_native_balances_and_clears_logout() {
         ))
         .id();
     schedule.run(app.world_mut());
-    let script = app.world().non_send_resource::<UiScript>();
+    let script = app.world().non_send::<UiScript>();
     script.run("local h,hcap=GetHonorCurrency(); local a,acap=GetArenaCurrency(); assert(h==0 and hcap==75000 and a==4294967295 and acap==10000)").unwrap();
     // An identical source must seed a new VM, not be hidden by the previous VM's memo.
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     schedule.run(app.world_mut());
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .run("assert(GetArenaCurrency()==4294967295)")
         .unwrap();
     app.world_mut().despawn(entity);
     schedule.run(app.world_mut());
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .run("assert(GetHonorCurrency()==0 and GetArenaCurrency()==0 and GetCurrencyListSize()==0)")
         .unwrap();
 }

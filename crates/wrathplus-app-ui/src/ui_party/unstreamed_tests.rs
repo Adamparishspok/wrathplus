@@ -59,7 +59,7 @@ fn seated(raid: bool) -> App {
 
 fn eval(app: &App, lua: &str) -> String {
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval::<Option<String>>(lua)
         .unwrap()
         .unwrap_or_else(|| "nil".into())
@@ -90,7 +90,7 @@ fn an_unstreamed_party_member_answers_off_the_roster_and_the_name_cache() {
         "Ally|Druid|DRUID|Night Elf|NightElf|3|1"
     );
     // The stock dungeon-finder pane names every member through `UnitName("party"..i)`.
-    let script = app.world().non_send_resource::<UiScript>();
+    let script = app.world().non_send::<UiScript>();
     script
         .run("LFDQueueFrameRandomCooldownFrame_Update()")
         .expect("the cooldown pane formats every member");

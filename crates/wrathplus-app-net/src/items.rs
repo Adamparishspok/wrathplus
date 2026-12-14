@@ -571,7 +571,7 @@ impl TestDeps {
     pub fn with_objects<R>(&mut self, f: impl FnOnce(&Objects, &Items, &NetCommands) -> R) -> R {
         let (world, items, commands) = (&mut self.world, &self.items, &self.commands);
         let mut state = bevy::ecs::system::SystemState::<Objects>::new(world);
-        let objects = state.get(world);
+        let objects = state.get(world).expect("object query");
         f(&objects, items, commands)
     }
 

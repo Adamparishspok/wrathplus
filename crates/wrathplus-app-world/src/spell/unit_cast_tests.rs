@@ -62,7 +62,7 @@ fn app() -> (App, Receiver<crate::net::ClientCommand>) {
                end end)",
         )
         .unwrap();
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     (app, rx)
 }
 
@@ -73,7 +73,7 @@ fn edges(app: &mut App, edges: impl IntoIterator<Item = CastEdge>) {
 
 fn seen(app: &App) -> Vec<String> {
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval::<Vec<String>>("local out = SEEN SEEN = {} return out")
         .unwrap()
 }
@@ -84,7 +84,7 @@ fn seen(app: &App) -> Vec<String> {
 fn a_cast_starts_for_every_token_then_succeeds_and_stops() {
     let (mut app, _rx) = app();
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run(
             "CAST = nil local f = CreateFrame('Frame') f:RegisterEvent('UNIT_SPELLCAST_START') \
              f:SetScript('OnEvent', function(_, _, u) if u == 'target' then CAST = UnitCastingInfo(u) end end)",
@@ -108,7 +108,7 @@ fn a_cast_starts_for_every_token_then_succeeds_and_stops() {
     );
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<Option<String>>("return CAST")
             .unwrap()
             .as_deref(),

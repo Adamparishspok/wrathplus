@@ -11,7 +11,7 @@ const GHOST: u8 = member_status::ONLINE | member_status::GHOST;
 
 /// A frame that counts the `RAID_ROSTER_UPDATE`s the VM is told of; [`fired`] takes them.
 fn watch(app: &mut App) {
-    let script = app.world_mut().non_send_resource_mut::<UiScript>();
+    let script = app.world_mut().non_send_mut::<UiScript>();
     script
         .run(
             r#"
@@ -27,7 +27,7 @@ fn watch(app: &mut App) {
 /// Run a frame and count the `RAID_ROSTER_UPDATE`s it fired.
 fn fired(app: &mut App) -> u32 {
     frame(app);
-    let script = app.world_mut().non_send_resource_mut::<UiScript>();
+    let script = app.world_mut().non_send_mut::<UiScript>();
     let fired: f64 = script.eval("return ROSTER").unwrap();
     script.run("ROSTER = 0").unwrap();
     fired as u32
@@ -68,7 +68,7 @@ fn all_zero(app: &mut App) {
 
 /// `GetNumRaidMembers()`, the rows the VM reads.
 fn rows(app: &mut App) -> f64 {
-    let script = app.world_mut().non_send_resource::<UiScript>();
+    let script = app.world_mut().non_send::<UiScript>();
     script.eval("return GetNumRaidMembers()").unwrap()
 }
 
@@ -323,7 +323,7 @@ fn the_stock_raid_ui_repaints_a_member_who_dies_out_of_view() {
     let colour = |app: &mut App, call: &str| {
         let (r, g, b): (f32, f32, f32) = app
             .world_mut()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval(&format!("return {call}"))
             .unwrap();
         [r, g, b].map(|c| (c * 100.0).round() as i32)
@@ -337,7 +337,7 @@ fn the_stock_raid_ui_repaints_a_member_who_dies_out_of_view() {
     raid(&mut app, &[ON, ON]);
     frame(&mut app);
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("RaidPullout_GeneratePulloutFrame(RaidGroup1:GetID())")
         .unwrap();
     assert_eq!(text_colour(&mut app), warrior, "the grid's row");
@@ -352,7 +352,7 @@ fn the_stock_raid_ui_repaints_a_member_who_dies_out_of_view() {
     frame(&mut app);
     assert_eq!(text_colour(&mut app), warrior);
     assert_eq!(pullout_colour(&mut app), warrior);
-    let errors = app.world().non_send_resource::<UiScript>().errors();
+    let errors = app.world().non_send::<UiScript>().errors();
     assert!(errors.is_empty(), "script errors: {errors:?}");
 }
 
@@ -364,7 +364,7 @@ fn an_lfg_list_signals_its_lfg_events_and_feeds_the_lfg_getters() {
     use wrathplus_protocol::wrath_group::{Member, Roster};
     let mut app = app();
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run(
             r#"
             LFG = {}
@@ -403,7 +403,7 @@ fn an_lfg_list_signals_its_lfg_events_and_feeds_the_lfg_getters() {
     };
     let seen = |app: &mut App, code: &str| -> String {
         frame(app);
-        let script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let script = app.world_mut().non_send_mut::<UiScript>();
         let out = script.eval(code).unwrap();
         script.run("LFG = {}").unwrap();
         out

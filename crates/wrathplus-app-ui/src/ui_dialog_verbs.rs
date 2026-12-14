@@ -829,7 +829,7 @@ mod tests {
             .init_resource::<crate::sound::MessageSounds>()
             .add_message::<MeetingStoneUse>()
             .add_systems(Update, drain_meeting_stone_joins);
-        app.insert_non_send_resource(UiScript::new().expect("VM"));
+        app.insert_non_send(UiScript::new().expect("VM"));
         app.world_mut().spawn((
             SelfPlayer,
             ObjectStore(wrathplus_protocol::ObjectFields::from_pairs(&[(

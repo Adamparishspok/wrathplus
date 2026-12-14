@@ -15,6 +15,43 @@ use bevy::render::render_resource::{
 };
 use bevy::render::view::ViewTarget;
 
+/// Bevy 0.19 gives a `CameraOutputMode::Skip` camera no output attachment, and drops the view
+/// target of a camera that has none and clears. Both of ours depend on it: the world camera (a
+/// `Skip` camera whose main texture the UI camera reads) would stop rendering, and the UI camera's
+/// final pass writes the window directly. This adds the attachment back for `Skip` targets, as
+/// Bevy 0.18 did, between `prepare_view_attachments` and `prepare_view_targets`.
+pub fn attach_skip_outputs(
+    windows: bevy::prelude::Res<bevy::render::view::ExtractedWindows>,
+    images: bevy::prelude::Res<bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>>,
+    manual: bevy::prelude::Res<bevy::render::texture::ManualTextureViews>,
+    cameras: bevy::prelude::Query<&ExtractedCamera>,
+    mut attachments: bevy::prelude::ResMut<bevy::render::view::ViewTargetAttachments>,
+) {
+    use bevy::render::camera::NormalizedRenderTargetExt as _;
+    for camera in &cameras {
+        if !matches!(camera.output_mode, CameraOutputMode::Skip) {
+            continue;
+        }
+        let Some(target) = &camera.target else {
+            continue;
+        };
+        if attachments.contains_key(target) {
+            continue;
+        }
+        let Some((view, format)) = target
+            .get_texture_view(&windows, &images, &manual)
+            .cloned()
+            .zip(target.get_texture_view_format(&windows, &images, &manual))
+        else {
+            continue;
+        };
+        attachments.insert(
+            target.clone(),
+            bevy::render::texture::OutputColorAttachment::new(view, format),
+        );
+    }
+}
+
 /// One final pass's source and destination for one view: [`Self::format`] at prepare for the
 /// pipeline, [`Self::resolve`] in the node for the pass.
 pub struct FinalPassTarget<'a> {
@@ -30,7 +67,9 @@ impl<'a> FinalPassTarget<'a> {
     /// The format the final pass renders in, which its pipeline is specialised on.
     pub fn format(output_mode: &CameraOutputMode, target: &ViewTarget) -> TextureFormat {
         match output_mode {
-            CameraOutputMode::Skip => target.out_texture_view_format(),
+            CameraOutputMode::Skip => target
+                .out_texture_view_format()
+                .unwrap_or_else(|| target.main_texture_format()),
             CameraOutputMode::Write { .. } => target.main_texture_format(),
         }
     }
@@ -41,7 +80,9 @@ impl<'a> FinalPassTarget<'a> {
         match camera.output_mode {
             CameraOutputMode::Skip => Self {
                 source: target.main_texture_view(),
-                destination: target.out_texture_color_attachment(Some(LinearRgba::NONE)),
+                destination: target
+                    .out_texture_color_attachment(Some(LinearRgba::NONE))
+                    .expect("a Skip camera writes its window or image target"),
                 scissor: camera.viewport.as_ref(),
             },
             CameraOutputMode::Write { .. } => {

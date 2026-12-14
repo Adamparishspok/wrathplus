@@ -14,7 +14,7 @@
 
 use bevy::light::PointLight;
 use bevy::prelude::*;
-use bevy::scene::SceneInstanceReady;
+use bevy::world_serialization::WorldInstanceReady;
 use wrathplus_world::view::WorldCamera;
 
 /// Real-light reach of an interior source, yd from the eye (nearer than the lantern pool's 60: a room light is small).
@@ -38,7 +38,7 @@ pub(super) struct InteriorLight {
 
 /// Observer on every `building` prop: tag the glb's KHR point lights, set their real strength and range.
 pub(super) fn tag_interior(
-    ready: On<SceneInstanceReady>,
+    ready: On<WorldInstanceReady>,
     children: Query<&Children>,
     homes: Query<&HomeFlag>,
     mut lights: Query<(&mut PointLight, Option<&Name>)>,
@@ -52,7 +52,7 @@ pub(super) fn tag_interior(
         let Ok((mut l, name)) = lights.get_mut(e) else { continue };
         let hearth = name.is_some_and(|n| n.as_str().contains("hearth"));
         let church_altar = name.is_some_and(|n| n.as_str().contains("altar") || n.as_str().contains("nave") || n.as_str().contains("porch"));
-        l.shadows_enabled = false;
+        l.shadow_maps_enabled = false;
         l.intensity = if hearth { HEARTH_LM } else { ROOM_LM };
         l.range = if hearth { HEARTH_RANGE } else { ROOM_RANGE };
         l.color = if hearth { Color::srgb(1.0, 0.62, 0.30) } else { Color::srgb(1.0, 0.78, 0.5) };

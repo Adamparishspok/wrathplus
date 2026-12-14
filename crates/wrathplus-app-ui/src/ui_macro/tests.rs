@@ -363,7 +363,7 @@ fn a_setter_pair_rebinds_the_bar_until_the_body_changes() {
     let mut app = App::new();
     app.init_resource::<MacroBoundSpells>()
         .add_systems(Update, super::rebind_macro_spells);
-    app.insert_non_send_resource(s);
+    app.insert_non_send(s);
     let bound = |app: &App| {
         app.world()
             .resource::<MacroBoundSpells>()
@@ -388,7 +388,7 @@ fn a_setter_pair_rebinds_the_bar_until_the_body_changes() {
             .into(),
     };
     fn vm(app: &mut App) -> Mut<'_, UiScript> {
-        app.world_mut().non_send_resource_mut::<UiScript>()
+        app.world_mut().non_send_mut::<UiScript>()
     }
     vm(&mut app).set_spellbook(book);
     app.update();

@@ -22,7 +22,7 @@ fn fixture(floor: Option<f32>, feet: f32) -> (App, Entity) {
         MinimalPlugins,
         bevy::transform::TransformPlugin,
         bevy::asset::AssetPlugin::default(),
-        bevy::scene::ScenePlugin,
+        bevy::world_serialization::WorldSerializationPlugin,
         PhysicsPlugins::new(PostUpdate),
     ));
     app.init_asset::<Mesh>().init_resource::<ColliderEpoch>();

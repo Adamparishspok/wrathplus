@@ -61,7 +61,7 @@ use bevy::gltf::GltfAssetLabel;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
-use bevy::scene::SceneInstanceReady;
+use bevy::world_serialization::WorldInstanceReady;
 
 use wrathplus_world::view::WorldCamera;
 
@@ -520,6 +520,7 @@ pub struct LayoutReload {
 pub struct SpawnProp(pub serde_json::Value);
 
 impl Command for SpawnProp {
+    type Out = ();
     fn apply(self, world: &mut World) {
         let p: Prop = match serde_json::from_value(self.0) {
             Ok(p) => p,
@@ -709,7 +710,7 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
     };
     let mut e = commands.spawn((PlacedProp, CustomModel, key, tf, Visibility::default()));
     if !p.model.is_empty() {
-        e.insert(SceneRoot(
+        e.insert(WorldAssetRoot(
             assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", p.model))),
         ));
     }
@@ -777,7 +778,7 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
                     intensity: 50_000.0,
                     color: Color::srgb(1.0, 0.55, 0.25),
                     range: 14.0,
-                    shadows_enabled: false,
+                    shadow_maps_enabled: false,
                     ..default()
                 },
                 Transform::from_xyz(1.68, 1.4, -2.5),
@@ -787,7 +788,7 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
                     intensity: 30_000.0,
                     color: Color::srgb(1.0, 0.85, 0.65),
                     range: 14.0,
-                    shadows_enabled: false,
+                    shadow_maps_enabled: false,
                     ..default()
                 },
                 Transform::from_xyz(0.0, 3.0, -0.4),
@@ -845,7 +846,7 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
 struct AmbientClip(Handle<AnimationClip>, f32);
 
 fn loop_ambient_clip(
-    ready: On<SceneInstanceReady>,
+    ready: On<WorldInstanceReady>,
     clips: Query<&AmbientClip>,
     children: Query<&Children>,
     mut players: Query<&mut AnimationPlayer>,
@@ -1016,7 +1017,7 @@ fn spawn_once(
     commands
         .spawn((
             CustomModel,
-            SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{name}")))),
+            WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{name}")))),
             // Face back toward the player (glTF models face +Z).
             Transform::from_translation(at).looking_to(forward, Vec3::Y),
         ))
@@ -1034,7 +1035,7 @@ fn spawn_once(
 /// too saturated), so they are switched to the `Unorm` view of the same bytes here; the lighting
 /// then multiplies those raw gamma values, as the WoW shaders do.
 pub(crate) fn make_unlit(
-    ready: On<SceneInstanceReady>,
+    ready: On<WorldInstanceReady>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<StandardMaterial>>,
     (gains, prop_glow, mut capped, mut cap_jobs, root_vis, mut glass_set, mut glass_kit, rock_flag, mut rock_kit, mut rock_mats, covers, mut cover_cache, mut cover_meshes, mesh3ds): (Query<&PropGain>, Query<&glow::PropGlow>, Local<std::collections::HashSet<AssetId<Image>>>, ResMut<texcap::CapJobs>, Query<&Visibility>, ResMut<glass::GlassPending>, ResMut<glass::GlassKit>, Query<(), With<terrain_rock::TerrainRock>>, ResMut<terrain_rock::TerrainRockKit>, ResMut<Assets<terrain_rock::TerrainRockMaterial>>, Query<&CoverLook>, Local<CoverCache>, ResMut<Assets<Mesh>>, Query<&Mesh3d>),
@@ -1049,7 +1050,7 @@ pub(crate) fn make_unlit(
     swirl_params: Res<swirl::SwirlParams>,
     mut swirl_set: ResMut<swirl::SwirlSet>,
     mat_names: Query<&bevy::gltf::GltfMaterialName>,
-    roots: Query<&SceneRoot>,
+    roots: Query<&WorldAssetRoot>,
     assets: Res<AssetServer>,
 ) {
     let mut glow_meshes = Vec::new();
@@ -1077,7 +1078,7 @@ pub(crate) fn make_unlit(
     let mut cap_wait: Vec<AssetId<Image>> = Vec::new();
     for e in children.iter_descendants(ready.entity) {
         if let Ok(h) = handles.get(e) {
-            if let Some(m) = materials.get_mut(&h.0) {
+            if let Some(mut m) = materials.get_mut(&h.0) {
                 m.unlit = !lit;
                 // Matte painted surfaces: no plastic sheen from a sun this bright.
                 m.metallic = 0.0;
@@ -1092,13 +1093,13 @@ pub(crate) fn make_unlit(
                 }
                 lit_set.0.insert(h.0.id());
                 let mname = mat_names.get(e).ok().map(|n| n.0.as_str());
-                let swirled = swirl_params.enabled && swirl::claim(&mut swirl_set, &h.0, m, mname, &assets);
+                let swirled = swirl_params.enabled && swirl::claim(&mut swirl_set, &h.0, &mut *m, mname, &assets);
                 if swirled {
                     swirl_meshes.push(e);
                 }
                 if !swirled && glass::enabled() {
                     if mname.is_some_and(glass::is_glass_name) {
-                        glass::whole(m, &mut glass_kit, &mut images);
+                        glass::whole(&mut *m, &mut glass_kit, &mut images);
                     } else if m.metallic_roughness_texture.is_some() {
                         m.metallic = 1.0; // baked glass map (the matte reset above would zero its metal)
                     } else if let Some(gm) = glass::mask_for(&h.0, &assets) {
@@ -1111,7 +1112,7 @@ pub(crate) fn make_unlit(
                 if mask.is_some() {
                     m.emissive_texture = mask;
                 }
-                if glow_params.enabled && !swirled && glow::register(&mut glow_set, h.0.id(), m, mname, masked) {
+                if glow_params.enabled && !swirled && glow::register(&mut glow_set, h.0.id(), &mut *m, mname, masked) {
                     glow_meshes.push(e);
                     if glow_factor < 0.999 {
                         // The material is shared by every instance of the model: this instance gets its own copy, painted at its factor.
@@ -1120,7 +1121,7 @@ pub(crate) fn make_unlit(
                         }
                     }
                 }
-                if let Some(img) = m
+                if let Some(mut img) = m
                     .base_color_texture
                     .as_ref()
                     .and_then(|t| images.get_mut(t))
@@ -1133,7 +1134,7 @@ pub(crate) fn make_unlit(
                 let cap = texcap::tex_max();
                 for t in [&m.base_color_texture, &m.normal_map_texture, &m.metallic_roughness_texture, &m.emissive_texture, &m.occlusion_texture].into_iter().flatten() {
                     if cap > 0 && !capped.contains(&t.id()) {
-                        if let Some(img) = images.get_mut(t) {
+                        if let Some(mut img) = images.get_mut(t) {
                             capped.insert(t.id());
                             // alpha-tested base colour (grass, leaves): keep its coverage down the mip chain
                             let cutout = match m.alpha_mode {
@@ -1141,9 +1142,9 @@ pub(crate) fn make_unlit(
                                 _ => None,
                             };
                             if texcap::async_on() {
-                                cap_jobs.queue(t.id(), img, cap, cutout);
+                                cap_jobs.queue(t.id(), &mut *img, cap, cutout);
                             } else {
-                                texcap::cap_image_cutout(img, cap, cutout);
+                                texcap::cap_image_cutout(&mut *img, cap, cutout);
                             }
                         }
                     }
@@ -1199,8 +1200,8 @@ pub(crate) fn make_unlit(
             }
             if let Ok(mh) = mesh3ds.get(e) {
                 if cover_cache.meshes.insert(mh.0.id()) {
-                    if let Some(mesh) = cover_meshes.get_mut(&mh.0) {
-                        shape_cover_mesh(mesh);
+                    if let Some(mut mesh) = cover_meshes.get_mut(&mh.0) {
+                        shape_cover_mesh(&mut *mesh);
                     }
                 }
             }
@@ -1251,7 +1252,7 @@ fn cliff_look_on() -> bool {
 /// Weld by position, sum angle-weighted face normals (faces within ~60 deg of each other only), and write them back.
 /// Then tint the instance's material toward sky blue by its distance from the camera (aerial perspective).
 fn cliff_look(
-    ready: On<SceneInstanceReady>,
+    ready: On<WorldInstanceReady>,
     children: Query<&Children>,
     meshes_q: Query<&Mesh3d>,
     mats_q: Query<&MeshMaterial3d<StandardMaterial>>,
@@ -1275,7 +1276,7 @@ fn cliff_look(
     for e in children.iter_descendants(ready.entity) {
         if let Ok(Mesh3d(h)) = meshes_q.get(e) {
             if done.insert(h.id()) {
-                if let Some(m) = meshes.get_mut(h) {
+                if let Some(mut m) = meshes.get_mut(h) {
                     let pos: Vec<[f32; 3]> = match m.attribute(Mesh::ATTRIBUTE_POSITION) {
                         Some(V::Float32x3(v)) => v.clone(),
                         _ => continue,
@@ -1418,7 +1419,7 @@ fn sync_model_light(
     if (wet_k - *last_wet).abs() > 0.02 || (wet_k == 0.0 && *last_wet != 0.0) {
         *last_wet = wet_k;
         for id in &set.0 {
-            if let Some(m) = materials.get_mut(*id) {
+            if let Some(mut m) = materials.get_mut(*id) {
                 let (r0, f0) = *dry.entry(*id).or_insert((m.perceptual_roughness, m.reflectance));
                 // Only the fully matte painted surfaces take the wet gloss; weapons, glass and metals keep their own values.
                 if r0 >= 0.95 {
@@ -1435,7 +1436,7 @@ fn sync_model_light(
     if *last != Some(t.lit) {
         *last = Some(t.lit);
         for id in &set.0 {
-            if let Some(m) = materials.get_mut(*id) {
+            if let Some(mut m) = materials.get_mut(*id) {
                 m.unlit = !t.lit;
             }
         }
@@ -1447,7 +1448,7 @@ fn sync_model_light(
         }
         if !t.lit {
             for mut sun in &mut shadow_suns {
-                if sun.shadows_enabled {
+                if sun.shadow_maps_enabled {
                     sun.illuminance = 0.0;
                 }
             }
@@ -1471,7 +1472,7 @@ fn sync_model_light(
         * wet;
     let mut shadow_sun = false;
     for mut sun in &mut shadow_suns {
-        if sun.shadows_enabled {
+        if sun.shadow_maps_enabled {
             shadow_sun = true;
             sun.illuminance = lux;
             sun.color = color(l.diffuse, 1.0);
@@ -1493,7 +1494,7 @@ fn sync_model_light(
             DirectionalLight {
                 illuminance: lux,
                 color: color(l.diffuse, 1.0),
-                shadows_enabled: false,
+                shadow_maps_enabled: false,
                 ..default()
             },
             Transform::from_rotation(rot),
@@ -1597,7 +1598,7 @@ fn sync_doll(
                 left_arm: Vec::new(),
                 step: None,
             },
-            SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(real.src.clone()))),
+            WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(real.src.clone()))),
             Transform::default(),
         ))
         .observe(make_unlit)
@@ -1723,9 +1724,10 @@ impl ClipGraph {
             return Some(node);
         }
         let clip = self.clips.get(name)?.clone();
-        let g = graphs.get_mut(&self.graph)?;
+        let mut g = graphs.get_mut(&self.graph)?;
         let mask = if nl { 1 << LOWER | 1 << LEFT_ARM } else { 1 << LOWER };
-        let node = g.add_clip_with_mask(clip, mask, 1.0, g.root);
+        let root = g.root;
+        let node = g.add_clip_with_mask(clip, mask, 1.0, root);
         map.insert(name.to_string(), node);
         Some(node)
     }
@@ -1820,7 +1822,7 @@ fn dress_units(
                     left_arm: Vec::new(),
                 step: None,
                 },
-                SceneRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(src))),
+                WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(src))),
                 Transform::default(),
             ))
             .observe(make_unlit)
@@ -2179,7 +2181,7 @@ fn hide_dressed_m2(
 }
 
 fn hide_spares_and_find_player(
-    ready: On<SceneInstanceReady>,
+    ready: On<WorldInstanceReady>,
     children: Query<&Children>,
     mut names: Query<(&Name, &mut Visibility)>,
     players: Query<(), With<AnimationPlayer>>,
@@ -2557,7 +2559,7 @@ fn drive_clips(
         let Some(cg) = graph.as_mut() else { continue };
         // The mask group needs the scene's joints, known once one follower of this file is ready.
         if !cg.masked && !f.lower.is_empty() {
-            if let Some(g) = graphs.get_mut(&cg.graph) {
+            if let Some(mut g) = graphs.get_mut(&cg.graph) {
                 for &t in &f.lower {
                     g.add_target_to_mask_group(t, LOWER);
                 }
@@ -2565,7 +2567,7 @@ fn drive_clips(
             }
         }
         if !cg.left_masked && !f.left_arm.is_empty() {
-            if let Some(g) = graphs.get_mut(&cg.graph) {
+            if let Some(mut g) = graphs.get_mut(&cg.graph) {
                 for &t in &f.left_arm {
                     g.add_target_to_mask_group(t, LEFT_ARM);
                 }
@@ -3065,7 +3067,7 @@ fn sync_gear(
             // A skin item's first part is its layer; any further part is a skinned mesh (a robe's skirt).
             let skip = usize::from(item.kind.as_deref() == Some("skin"));
             for part in item.parts.iter().skip(skip) {
-                let scene = SceneRoot(
+                let scene = WorldAssetRoot(
                     assets.load(
                         GltfAssetLabel::Scene(0)
                             .from_asset(format!("custom://{}", part.file_for(&f.src))),
@@ -3420,7 +3422,7 @@ fn hair_look(
             }
             // Only on a change: `get_mut` marks the material for re-upload.
             if materials.get(&h.0).is_some_and(|m| m.base_color != tint) {
-                if let Some(m) = materials.get_mut(&h.0) {
+                if let Some(mut m) = materials.get_mut(&h.0) {
                     m.base_color = tint;
                 }
             }
@@ -3643,7 +3645,7 @@ fn paint_skins(
             composite_tinted(&mut images, &base, picked.iter(), t)
         };
         let painted = !s.layers.is_empty() && tex.is_some();
-        if let (Some(tex), Some(m)) = (tex, s.mat.as_ref().and_then(|h| materials.get_mut(h))) {
+        if let (Some(tex), Some(mut m)) = (tex, s.mat.as_ref().and_then(|h| materials.get_mut(h))) {
             let a = m.base_color.to_linear().alpha;
             if painted {
                 m.base_color = Color::linear_rgba(1.0, 1.0, 1.0, a);
@@ -3735,7 +3737,7 @@ pub fn composite_tinted<'a>(
 /// body mesh wearing the body's `SkinnedMesh` (same joints and inverse binds), then drop it.
 #[allow(clippy::type_complexity)]
 fn adopt_skinned_mesh(
-    ready: On<SceneInstanceReady>,
+    ready: On<WorldInstanceReady>,
     mut commands: Commands,
     pending: Query<&PendingSkin>,
     children: Query<&Children>,

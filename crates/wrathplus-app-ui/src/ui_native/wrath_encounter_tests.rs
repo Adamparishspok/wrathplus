@@ -77,7 +77,7 @@ fn send(app: &mut App, kind: u32, guid: Option<u64>, parameters: Vec<u8>) {
 /// Run a frame; the boss events it fired, then `UnitExists`/`UnitHealth` of `boss1` and `boss2`.
 fn frame(app: &mut App) -> String {
     app.update();
-    let script = app.world_mut().non_send_resource_mut::<UiScript>();
+    let script = app.world_mut().non_send_mut::<UiScript>();
     script
         .eval(
             "local s = table.concat(SEEN, ' ') SEEN = {} return s .. ' | ' .. \
@@ -112,7 +112,7 @@ fn the_feed_pushes_the_boss_tokens_before_the_event() {
              or tostring(UnitExists('boss1')) end)",
         )
         .unwrap();
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     let me = spawn(&mut app, ME, creature());
     app.world_mut().entity_mut(me).insert(SelfPlayer);
     spawn(&mut app, BOSS, creature());
@@ -141,7 +141,7 @@ fn the_feed_pushes_the_boss_tokens_before_the_event() {
     send(&mut app, 0, Some(ADD), vec![2]);
     frame(&mut app);
     app.world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .run(
             "SWAPS = {} local f = CreateFrame('Frame') f:RegisterEvent('UNIT_HEALTH') \
          f:SetScript('OnEvent', function() SWAPS[#SWAPS+1] = \
@@ -152,7 +152,7 @@ fn the_feed_pushes_the_boss_tokens_before_the_event() {
     frame(&mut app);
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<String>("return table.concat(SWAPS, ',')")
             .unwrap(),
         "400:900,400:900"
@@ -170,6 +170,6 @@ fn the_feed_pushes_the_boss_tokens_before_the_event() {
         " | nil 0 nil",
         "out of the world: freed, silently"
     );
-    let script = app.world_mut().non_send_resource::<UiScript>();
+    let script = app.world_mut().non_send::<UiScript>();
     assert!(script.errors().is_empty(), "{:?}", script.errors());
 }

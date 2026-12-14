@@ -71,13 +71,13 @@ fn real_handlers_clear_capture_and_pending_receipts_before_fresh_feed() {
         .init_resource::<crate::app_core::chat::ChatLog>()
         .init_resource::<crate::sound::MessageSounds>()
         .insert_resource(NetCommands(tx))
-        .insert_non_send_resource(UiScript::new().unwrap())
+        .insert_non_send(UiScript::new().unwrap())
         .add_systems(
             Update,
             (crate::ui_social::native_who::drain, feed_social).chain(),
         );
     cpu.update();
-    let script = cpu.world().non_send_resource::<UiScript>();
+    let script = cpu.world().non_send::<UiScript>();
     let name: String = script.lua().load("return GetWhoInfo(1)").eval().unwrap();
     assert_eq!(name, "Fresh");
     let social = cpu.world_mut().remove_resource::<SocialState>().unwrap();

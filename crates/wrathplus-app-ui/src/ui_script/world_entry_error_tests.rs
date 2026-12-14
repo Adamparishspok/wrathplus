@@ -59,7 +59,7 @@ fn an_addon_error_while_entering_world_reports_on_screen_and_the_sibling_loads()
 
     // The app's per-frame drain runs the dispatch; the test runs the same call.
     let mut script = world
-        .remove_non_send_resource::<wrathplus_ui::script::UiScript>()
+        .remove_non_send::<wrathplus_ui::script::UiScript>()
         .expect("VM");
     script.dispatch_script_errors_to_handler();
     assert_eq!(
@@ -95,7 +95,7 @@ fn a_looping_addon_cannot_freeze_world_entry() {
     );
     // The budget raise reaches the handler queue, so the dialog names the loop.
     let mut script = world
-        .remove_non_send_resource::<wrathplus_ui::script::UiScript>()
+        .remove_non_send::<wrathplus_ui::script::UiScript>()
         .expect("VM");
     script.dispatch_script_errors_to_handler();
     let shown = shown_script_error(&script);

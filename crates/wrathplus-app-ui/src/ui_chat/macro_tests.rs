@@ -33,7 +33,7 @@ fn monster_line(chat_type: u8, text: &str, gender: u8) -> Vec<String> {
     world.init_resource::<WorldStates>();
     let script = super::tests::chat_vm();
     script.run(PRINTED).unwrap();
-    world.insert_non_send_resource(script);
+    world.insert_non_send(script);
     let msg = Message {
         gm: false,
         chat_type,
@@ -83,7 +83,7 @@ fn monster_line(chat_type: u8, text: &str, gender: u8) -> Vec<String> {
         )
         .expect("deliver");
     assert!(delivered, "the receiver's name is known, so nothing parks");
-    let script = world.non_send_resource::<UiScript>();
+    let script = world.non_send::<UiScript>();
     assert!(script.errors().is_empty(), "{:?}", script.errors());
     printed(script)
 }

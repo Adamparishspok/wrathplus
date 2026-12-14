@@ -32,7 +32,7 @@ fn app() -> (App, crossbeam_channel::Receiver<ClientCommand>) {
         "#,
         )
         .unwrap();
-    app.world_mut().insert_non_send_resource(script);
+    app.world_mut().insert_non_send(script);
     (app, rx)
 }
 
@@ -56,7 +56,7 @@ fn a_known_movie_plays_and_its_finish_completes_it_once() {
     app.update();
     let played: Vec<String> = app
         .world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval("return played")
         .unwrap();
     assert_eq!(played, ["Interface\\Cinematics\\WOW_Intro@100"]);
@@ -75,7 +75,7 @@ fn an_unknown_movie_finishes_without_playing() {
     app.update();
     let played: Vec<String> = app
         .world()
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval("return played")
         .unwrap();
     assert!(played.is_empty());
@@ -124,14 +124,14 @@ fn the_wrath_movies_take_the_stock_fallback_and_complete_once() {
         "#,
         )
         .unwrap();
-    app.world_mut().insert_non_send_resource(script);
+    app.world_mut().insert_non_send(script);
 
     for id in [14, 16] {
         trigger(&mut app, id);
         app.update();
         app.update();
         assert_eq!(completes(&rx), 1, "movie {id} completes once");
-        let script = app.world().non_send_resource::<UiScript>();
+        let script = app.world().non_send::<UiScript>();
         assert!(
             !script.eval::<bool>("return MovieFrame:IsShown()").unwrap(),
             "movie {id}: the stock fallback hides the frame"

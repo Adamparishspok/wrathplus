@@ -456,7 +456,7 @@ mod caret_tests {
             ))
             .unwrap();
         let mut app = App::new();
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
         app.insert_resource(UiFontAtlas::for_test(1.0).expect("the client faces open"));
         app.init_resource::<UiQuads>();
         app.init_resource::<crate::ui_script::UiPassState>();

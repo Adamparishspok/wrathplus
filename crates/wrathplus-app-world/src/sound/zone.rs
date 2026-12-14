@@ -1140,7 +1140,7 @@ fn report_stream_voices(zone: NonSend<ZoneAudio>, mut out: NonSendMut<super::Sou
 }
 
 pub(super) fn plugin(app: &mut App) {
-    app.insert_non_send_resource(ZoneAudio::default())
+    app.insert_non_send(ZoneAudio::default())
         .add_systems(Startup, load_area_sounds.after(AssetSet::Open))
         .add_systems(
             Update,

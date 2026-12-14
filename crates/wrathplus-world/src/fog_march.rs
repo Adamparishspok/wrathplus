@@ -17,7 +17,7 @@
 //! texture gains `TEXTURE_BINDING` while the component is present. With no shadow-casting sun in
 //! the view the fog is marched unshadowed. Shader: `shaders/fog_march.wgsl`.
 
-use bevy::core_pipeline::core_3d::graph::{Core3d, Node3d};
+use bevy::core_pipeline::{Core3d, Core3dSystems};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::ecs::query::QueryItem;
 use bevy::pbr::{
@@ -25,11 +25,9 @@ use bevy::pbr::{
     MAX_CASCADES_PER_LIGHT, MAX_DIRECTIONAL_LIGHTS,
 };
 use bevy::prelude::*;
+use crate::view_pass::{view_pass, NodeRunError, ViewPass};
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
-use bevy::render::render_graph::{
-    NodeRunError, RenderGraphContext, RenderGraphExt, RenderLabel, ViewNode, ViewNodeRunner,
-};
 use bevy::render::render_resource::binding_types::{
     sampler, texture_2d, texture_2d_array, texture_3d, texture_depth_2d,
     texture_depth_2d_multisampled, uniform_buffer, uniform_buffer_sized,
@@ -263,7 +261,7 @@ fn noise_texels() -> Vec<u8> {
     data
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
+#[derive(Debug, Hash, PartialEq, Eq, Clone)]
 struct FogMarchLabel;
 
 #[derive(Resource)]
@@ -577,7 +575,7 @@ fn prepare_views(
 #[derive(Default)]
 struct FogMarchNode;
 
-impl ViewNode for FogMarchNode {
+impl ViewPass for FogMarchNode {
     type ViewQuery = (
         &'static ViewTarget,
         &'static ViewDepthTexture,
@@ -587,12 +585,11 @@ impl ViewNode for FogMarchNode {
         &'static FogMarchView,
     );
 
-    fn run<'w>(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext<'w>,
-        (target, depth, view_offset, lights_offset, shadows, fog): QueryItem<'w, '_, Self::ViewQuery>,
-        world: &'w World,
+    fn run(
+        render_context: &mut RenderContext<'_, '_>,
+        _view_entity: Entity,
+        (target, depth, view_offset, lights_offset, shadows, fog): QueryItem<'_, '_, Self::ViewQuery>,
+        world: &World,
     ) -> Result<(), NodeRunError> {
         let pipelines = world.resource::<FogMarchPipelines>();
         let pipeline_cache = world.resource::<PipelineCache>();
@@ -620,6 +617,7 @@ impl ViewNode for FogMarchNode {
         });
         let render_device = render_context.render_device().clone();
         let diagnostics = render_context.diagnostic_recorder();
+        let diagnostics = diagnostics.as_deref();
         let offsets = [view_offset.offset, lights_offset.offset];
 
         let march_key = FogMarchKey {
@@ -663,6 +661,7 @@ impl ViewNode for FogMarchNode {
                     depth_stencil_attachment: None,
                     timestamp_writes: None,
                     occlusion_query_set: None,
+                    multiview_mask: None,
                 });
             let span = diagnostics.pass_span(&mut pass, "fog_march");
             pass.set_pipeline(march);
@@ -702,6 +701,7 @@ impl ViewNode for FogMarchNode {
                     depth_stencil_attachment: None,
                     timestamp_writes: None,
                     occlusion_query_set: None,
+                    multiview_mask: None,
                 });
             let span = diagnostics.pass_span(&mut pass, "fog_march_resolve");
             pass.set_pipeline(resolve);
@@ -741,6 +741,7 @@ impl ViewNode for FogMarchNode {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
         let span = diagnostics.pass_span(&mut pass, "fog_march_composite");
         pass.set_pipeline(composite);
@@ -774,14 +775,11 @@ impl Plugin for FogMarchPlugin {
             .init_resource::<SpecializedRenderPipelines<FogMarchPipelines>>()
             .add_systems(RenderStartup, init_pipelines)
             .add_systems(Render, prepare_views.in_set(RenderSystems::PrepareResources))
-            .add_render_graph_node::<ViewNodeRunner<FogMarchNode>>(Core3d, FogMarchLabel)
-            .add_render_graph_edges(
+            .add_systems(
                 Core3d,
-                (
-                    Node3d::StartMainPassPostProcessing,
-                    FogMarchLabel,
-                    crate::ffx_glow::FfxGlowLabel,
-                ),
+                view_pass::<FogMarchNode>
+                    .after(Core3dSystems::MainPass)
+                    .before(crate::ffx_glow::FfxGlowSet),
             );
     }
 }

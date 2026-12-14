@@ -157,7 +157,7 @@ fn character_select_enters_the_clicked_character() {
         .add_message::<AppExit>()
         .add_message::<crate::net::CharListMessage>()
         .add_systems(Update, stock_glue);
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     {
         let mut roster = app.world_mut().resource_mut::<Roster>();
         roster.chars = vec![
@@ -170,7 +170,7 @@ fn character_select_enters_the_clicked_character() {
         for _ in 0..n {
             app.update();
             app.world_mut()
-                .non_send_resource_mut::<UiScript>()
+                .non_send_mut::<UiScript>()
                 .tick(0.1);
         }
     };
@@ -181,7 +181,7 @@ fn character_select_enters_the_clicked_character() {
         });
     };
     frames(&mut app, 2);
-    show_stock_select(&mut app.world_mut().non_send_resource_mut::<UiScript>());
+    show_stock_select(&mut app.world_mut().non_send_mut::<UiScript>());
     frames(&mut app, 20);
     // The list `CharacterSelect_OnShow` asked for lands.
     list_arrives(&mut app);
@@ -190,14 +190,14 @@ fn character_select_enters_the_clicked_character() {
 
     // The row click, as the stock button runs it.
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("CharacterSelectButton_OnClick(CharSelectCharacterButton2)")
         .unwrap();
     frames(&mut app, 6);
     assert_eq!(app.world().resource::<Roster>().selected(), Some(1));
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<i64>("return CharacterSelect.selectedIndex")
             .unwrap(),
         2,
@@ -210,14 +210,14 @@ fn character_select_enters_the_clicked_character() {
     assert_eq!(app.world().resource::<Roster>().selected(), Some(1));
     assert_eq!(
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<i64>("return CharacterSelect.selectedIndex")
             .unwrap(),
         2,
         "and across a list update"
     );
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("CharacterSelect_EnterWorld()")
         .unwrap();
     frames(&mut app, 2);
@@ -227,7 +227,7 @@ fn character_select_enters_the_clicked_character() {
         "{} requests, not one Enter(102)",
         sent.len()
     );
-    let script = app.world().non_send_resource::<UiScript>();
+    let script = app.world().non_send::<UiScript>();
     assert!(
         script.errors().is_empty(),
         "script errors: {:?}",

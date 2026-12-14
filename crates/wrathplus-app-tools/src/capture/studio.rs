@@ -458,7 +458,7 @@ fn drive(
                         color: Color::srgb(1.0, 0.72, 0.4),
                         intensity: 400_000.0,
                         range: 14.0,
-                        shadows_enabled: true,
+                        shadow_maps_enabled: true,
                         ..default()
                     },
                     Transform::from_translation(at + Vec3::new(1.6, 1.6, 1.4)),

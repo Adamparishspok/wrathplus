@@ -4,7 +4,7 @@ use avian3d::prelude::*;
 use bevy::camera::{CameraOutputMode, PerspectiveProjection, Projection};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
-use bevy::render::view::Hdr;
+use bevy::camera::Hdr;
 
 use wrathplus_assets::coords::wow_to_bevy;
 
@@ -138,7 +138,8 @@ pub(super) fn setup_player(
     // their torches) read Bevy's clustered `PointLight`s, and with `ClusterConfig::None` none reach
     // them. `WOW_NO_CLUSTERS=1` turns it off for an A/B (`Clusters` stays, so the bind group builds).
     if std::env::var_os("WOW_NO_CLUSTERS").is_some() {
-        world_cam.insert(bevy::light::cluster::ClusterConfig::None);
+        // `Single`, not `None`: Bevy 0.19's GPU clustering fails on a 0x0 cluster grid.
+        world_cam.insert(bevy::light::cluster::ClusterConfig::Single);
     }
 }
 

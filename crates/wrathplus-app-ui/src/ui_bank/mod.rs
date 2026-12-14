@@ -208,9 +208,9 @@ mod tests {
                   f:SetScript('OnEvent', function() OPENED = OPENED + 1 end)",
             )
             .unwrap();
-        app.world_mut().insert_non_send_resource(script);
+        app.world_mut().insert_non_send(script);
         app.world_mut().run_system_once(feed_bank).unwrap();
-        let script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let script = app.world_mut().non_send_mut::<UiScript>();
         assert_eq!(
             script
                 .eval::<(i64, i64)>("return (GetNumBankSlots()), OPENED")

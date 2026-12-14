@@ -9,22 +9,19 @@
 //! Bevy UI (the glue and loading screens) converts in its own shaders ([`use_gamma_ui_shaders`])
 //! and lands on this camera, which [`crate::ui_pass`] makes `IsDefaultUiCamera`.
 
-use bevy::core_pipeline::core_2d::graph::{Core2d, Node2d};
+use bevy::core_pipeline::{Core2d, Core2dSystems};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::ecs::query::QueryItem;
 use bevy::prelude::*;
+use wrathplus_world::view_pass::{view_pass, NodeRunError, ViewPass};
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
-use bevy::render::render_graph::{
-    NodeRunError, RenderGraphContext, RenderGraphExt, RenderLabel, ViewNode, ViewNodeRunner,
-};
 use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer_sized};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::view::ViewTarget;
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
-use bevy::ui_render::graph::NodeUi;
 use bevy::ui_render::ui_texture_slice_pipeline::{
     init_ui_texture_slice_pipeline, UiTextureSlicePipeline,
 };
@@ -85,7 +82,7 @@ fn stamp_lane_gamma(gamma: Res<DisplayGamma>, mut lanes: Query<&mut UiGammaLane>
     }
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
+#[derive(Debug, Hash, PartialEq, Eq, Clone)]
 struct UiGammaLabel;
 
 /// The decode's shared parts; the pipeline is specialised per view ([`ViewUiGammaPipeline`]).
@@ -188,7 +185,7 @@ fn init_pipeline(
 #[derive(Default)]
 struct UiGammaNode;
 
-impl ViewNode for UiGammaNode {
+impl ViewPass for UiGammaNode {
     type ViewQuery = (
         &'static ViewTarget,
         &'static UiGammaLane,
@@ -196,12 +193,11 @@ impl ViewNode for UiGammaNode {
         &'static ViewUiGammaPipeline,
     );
 
-    fn run<'w>(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext<'w>,
-        (view_target, lane, camera, pipeline): QueryItem<'w, '_, Self::ViewQuery>,
-        world: &'w World,
+    fn run(
+        render_context: &mut RenderContext<'_, '_>,
+        _view_entity: Entity,
+        (view_target, lane, camera, pipeline): QueryItem<'_, '_, Self::ViewQuery>,
+        world: &World,
     ) -> Result<(), NodeRunError> {
         let pipelines = world.resource::<UiGammaPipeline>();
         let pipeline_cache = world.resource::<PipelineCache>();
@@ -229,6 +225,7 @@ impl ViewNode for UiGammaNode {
         );
         // The perf journal buckets this span's name into `gpu_ui`.
         let diagnostics = render_context.diagnostic_recorder();
+        let diagnostics = diagnostics.as_deref();
         let scissor = out.scissor_rect();
         let mut pass = render_context
             .command_encoder()
@@ -238,6 +235,7 @@ impl ViewNode for UiGammaNode {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
         if let Some((x, y, w, h)) = scissor {
             pass.set_scissor_rect(x, y, w, h);
@@ -320,15 +318,14 @@ impl Plugin for UiGammaPlugin {
                     .after(init_ui_pipeline)
                     .after(init_ui_texture_slice_pipeline),
             )
-            .add_render_graph_node::<ViewNodeRunner<UiGammaNode>>(Core2d, UiGammaLabel)
-            // After the quads, before the output blit, which a `Skip` camera skips: the decode is
-            // the output write.
-            .add_render_graph_edges(
+            .add_systems(
                 Core2d,
-                (Node2d::EndMainPass, UiGammaLabel, Node2d::Upscaling),
-            )
-            // And after Bevy UI, which writes gamma into the same target: upstream orders `UiPass`
-            // only against `EndMainPass` and `Upscaling`, leaving it unordered against the decode.
-            .add_render_graph_edge(Core2d, NodeUi::UiPass, UiGammaLabel);
+                // After the quads, before the output blit, which a `Skip` camera skips: the decode
+                // is the output write. And after Bevy UI, which writes gamma into the same target.
+                view_pass::<UiGammaNode>
+                    .after(Core2dSystems::MainPass)
+                    .after(bevy::ui_render::ui_pass)
+                    .before(bevy::core_pipeline::upscaling::upscaling),
+            );
     }
 }

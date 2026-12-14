@@ -353,7 +353,7 @@ mod tests {
 
     fn drawn(app: &mut App) -> Vec<String> {
         use wrathplus_ui::script::UnitState;
-        let mut s = app.world_mut().non_send_resource_mut::<UiScript>();
+        let mut s = app.world_mut().non_send_mut::<UiScript>();
         s.set_unit(
             "mouseover",
             Some(UnitState {
@@ -387,12 +387,12 @@ mod tests {
             false,
             vec![(Some(0), "Kobolds: 3/10".into())],
         )];
-        app.insert_non_send_resource(tooltip_script());
+        app.insert_non_send(tooltip_script());
         app.add_systems(Update, publish);
         app.update();
         assert!(drawn(&mut app).contains(&" - Kobolds: 3/10".into()));
         // No intervening absent-VM frame: the exact old map must seed the replacement too.
-        app.insert_non_send_resource(tooltip_script());
+        app.insert_non_send(tooltip_script());
         app.update();
         assert!(drawn(&mut app).contains(&" - Kobolds: 3/10".into()));
         app.world_mut()

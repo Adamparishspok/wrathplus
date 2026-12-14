@@ -12,7 +12,7 @@ fn overlapping_world(broad_phase: bool) -> App {
         MinimalPlugins,
         bevy::transform::TransformPlugin,
         bevy::asset::AssetPlugin::default(),
-        bevy::scene::ScenePlugin,
+        bevy::world_serialization::WorldSerializationPlugin,
     ));
     if broad_phase {
         app.add_plugins(physics);

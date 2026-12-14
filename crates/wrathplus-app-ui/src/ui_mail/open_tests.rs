@@ -51,7 +51,7 @@ fn fixture() -> (App, crossbeam_channel::Receiver<ClientCommand>) {
     "#,
         )
         .unwrap();
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     (app, rx)
 }
 
@@ -84,7 +84,7 @@ fn attachment(guid_low: u32) -> wrathplus_protocol::wrath_mail::Attachment {
 
 fn number(app: &mut App, expression: &str) -> i64 {
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .eval(expression)
         .unwrap()
 }
@@ -125,7 +125,7 @@ fn server_mailbox_open_dispatches_through_feed_list_read_and_close() {
     app.update();
     assert_eq!(number(&mut app, "return updates"), 1);
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run(r#"assert(GetInboxNumItems() == 1); assert(GetInboxText(1) == "inline letter")"#)
         .unwrap();
     app.update();
@@ -289,7 +289,7 @@ fn server_mailbox_open_dispatches_through_feed_list_read_and_close() {
         app.update();
         let seen: String = app
             .world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .eval("local s = seen; seen = ''; return s")
             .unwrap();
         assert_eq!(seen, want, "mail {id} action {action}");
@@ -308,7 +308,7 @@ fn server_mailbox_open_dispatches_through_feed_list_read_and_close() {
     let equip = &app.world().resource::<crate::ui_items::EquipErrors>().0;
     assert_eq!(equip.iter().map(|e| e.reason).collect::<Vec<_>>(), [50]);
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("CloseMail()")
         .unwrap();
     app.update();

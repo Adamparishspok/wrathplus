@@ -844,12 +844,12 @@ fn a_held_pet_reads_connected_and_its_stock_power_bar_shows_its_power() {
         .resource_mut::<crate::net::GuidIndex>()
         .0
         .insert(PET, pet);
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
 
     app.update();
     let mut script = app
         .world_mut()
-        .non_send_resource_mut::<wrathplus_ui::script::UiScript>();
+        .non_send_mut::<wrathplus_ui::script::UiScript>();
     script.resolve();
     let (connected, shown, value, max, r, g, b) = script
         .eval::<(Option<f64>, Option<f64>, f64, f64, f64, f64, f64)>(

@@ -41,12 +41,12 @@ fn a_cooldown_alone_is_pushed_with_no_event_from_the_bar_feed() {
         "#,
         )
         .unwrap();
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     let seen = |app: &mut App| -> Vec<String> {
         app.update();
         let mut s = app
             .world_mut()
-            .non_send_resource_mut::<wrathplus_ui::script::UiScript>();
+            .non_send_mut::<wrathplus_ui::script::UiScript>();
         s.resolve();
         let out = s.eval::<Vec<String>>("return SEEN").unwrap();
         s.run("SEEN = {}").unwrap();
@@ -167,7 +167,7 @@ fn a_cooldown_alone_is_pushed_with_no_event_from_the_bar_feed() {
     );
     let (start, duration, enable): (f64, f64, i32) = app
         .world_mut()
-        .non_send_resource_mut::<wrathplus_ui::script::UiScript>()
+        .non_send_mut::<wrathplus_ui::script::UiScript>()
         .eval("return GetPetActionCooldown(4)")
         .unwrap();
     assert!(

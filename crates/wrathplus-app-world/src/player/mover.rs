@@ -1128,12 +1128,12 @@ mod tests {
         let mut app = App::new();
         // `WorldCollision` needs the mover's trace exclusions, which the world plugins insert.
         app.init_resource::<wrathplus_world::collision::MoverTraceExclusions>();
-        // avian's collider backend reads `Assets<Mesh>` and `SceneSpawner` even without meshes.
+        // avian's collider backend reads `Assets<Mesh>` and `WorldInstanceSpawner` even without meshes.
         app.add_plugins((
             MinimalPlugins,
             bevy::transform::TransformPlugin,
             bevy::asset::AssetPlugin::default(),
-            bevy::scene::ScenePlugin,
+            bevy::world_serialization::WorldSerializationPlugin,
             PhysicsPlugins::new(bevy::app::PostUpdate),
         ));
         app.init_asset::<Mesh>();

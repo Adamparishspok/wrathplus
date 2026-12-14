@@ -17,7 +17,7 @@ default = ["dev"]
 dev = ["wrathplus-formats/dev", "wrathplus-assets/dev", "bevy/debug"]
 
 [dependencies]
-avian3d = "0.6"
+avian3d = "0.7"
 wrathplus-assets = { path = "../wrathplus-assets", default-features = false }
 wrathplus-formats = { path = "../wrathplus-formats", default-features = false }
 # No `wrathplus-protocol`: the engine renders a world and does not speak the protocol.
@@ -47,7 +47,7 @@ objc2 = "0.5"
 
 [dev-dependencies]
 # Match Bevy 0.18's Naga module type for CPU-only shader validation.
-naga = { version = "27", features = ["wgsl-in"] }
+naga = { version = "29", features = ["wgsl-in"] }
 futures-lite = "2"
 # The clean-exit test's stand-in render thread, on Bevy's own channel type.
 async-channel = "2"

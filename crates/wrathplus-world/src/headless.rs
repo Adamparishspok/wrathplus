@@ -75,7 +75,7 @@ impl Plugin for HeadlessPlugin {
     fn build(&self, app: &mut App) {
         let size = size();
         let mut image =
-            Image::new_target_texture(size.x, size.y, TextureFormat::bevy_default(), None);
+            Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
         // Screenshots read the frame back.
         image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
         let handle = app.world_mut().resource_mut::<Assets<Image>>().add(image);

@@ -5,19 +5,17 @@
 //! the player-UI camera claims ([`FfxBackdrop`]) runs only the filter passes, and the UI camera
 //! draws its combine.
 
-use bevy::core_pipeline::core_2d::graph::{Core2d, Node2d};
+use bevy::core_pipeline::{Core2d, Core2dSystems};
 use bevy::core_pipeline::core_2d::Transparent2d;
-use bevy::core_pipeline::core_3d::graph::{Core3d, Node3d};
+use bevy::core_pipeline::{Core3d, Core3dSystems};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::ecs::query::QueryItem;
 use bevy::prelude::*;
+use crate::view_pass::{view_pass, NodeRunError, ViewPass};
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
-use bevy::render::render_graph::{
-    NodeRunError, RenderGraphContext, RenderGraphExt, RenderLabel, ViewNode, ViewNodeRunner,
-};
 use bevy::render::render_phase::{TrackedRenderPass, ViewSortedRenderPhases};
 use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer_sized};
 use bevy::render::render_resource::*;
@@ -391,8 +389,16 @@ fn ensure_ffx_glow(
 
 // ---------------------------------------------------------------- render world
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
+#[derive(Debug, Hash, PartialEq, Eq, Clone)]
 pub(crate) struct FfxGlowLabel;
+
+/// The world glow pass's set; the fog march orders before it.
+#[derive(SystemSet, Debug, Hash, PartialEq, Eq, Clone)]
+pub struct FfxGlowSet;
+
+/// Our transparent 2D pass's set: the opaque 2D pass orders before it.
+#[derive(SystemSet, Debug, Hash, PartialEq, Eq, Clone)]
+pub struct FfxTransparent2dSet;
 
 /// The layouts, samplers, wave LUT and pipelines, built once at startup.
 #[derive(Resource)]
@@ -483,8 +489,8 @@ impl SpecializedRenderPipeline for FfxCombinePipeline {
             // The 2D pass's depth attachment, never tested or written: the ground is under all.
             depth_stencil: key.inside_2d.map(|_| DepthStencilState {
                 format: bevy::core_pipeline::core_2d::CORE_2D_DEPTH_FORMAT,
-                depth_write_enabled: false,
-                depth_compare: CompareFunction::Always,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(CompareFunction::Always),
                 stencil: StencilState::default(),
                 bias: DepthBiasState::default(),
             }),
@@ -920,7 +926,7 @@ impl FfxPassState {
 #[derive(Default)]
 struct FfxGlowNode;
 
-impl ViewNode for FfxGlowNode {
+impl ViewPass for FfxGlowNode {
     type ViewQuery = (
         &'static ViewTarget,
         &'static FfxGlowTextures,
@@ -928,12 +934,11 @@ impl ViewNode for FfxGlowNode {
         &'static ExtractedCamera,
     );
 
-    fn run<'w>(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext<'w>,
-        (view_target, textures, glow, camera): QueryItem<'w, '_, Self::ViewQuery>,
-        world: &'w World,
+    fn run(
+        render_context: &mut RenderContext<'_, '_>,
+        _view_entity: Entity,
+        (view_target, textures, glow, camera): QueryItem<'_, '_, Self::ViewQuery>,
+        world: &World,
     ) -> Result<(), NodeRunError> {
         let pipelines = world.resource::<FfxGlowPipelines>();
         let pipeline_cache = world.resource::<PipelineCache>();
@@ -976,6 +981,7 @@ impl ViewNode for FfxGlowNode {
             .map_or(view_target.main_texture_view(), |(_, out)| out.source);
         let render_device = render_context.render_device().clone();
         let diagnostics = render_context.diagnostic_recorder();
+        let diagnostics = diagnostics.as_deref();
 
         // With both zero the filter passes are skipped, and the stale, finite ¼-res target is
         // multiplied by zero.
@@ -1025,6 +1031,7 @@ impl ViewNode for FfxGlowNode {
                             depth_stencil_attachment: None,
                             timestamp_writes: None,
                             occlusion_query_set: None,
+                            multiview_mask: None,
                         });
                 let span = diagnostics.pass_span(&mut pass, label);
                 pass.set_pipeline(pipeline);
@@ -1066,6 +1073,7 @@ impl ViewNode for FfxGlowNode {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
         if let Some((x, y, w, h)) = scissor {
             pass.set_scissor_rect(x, y, w, h);
@@ -1187,7 +1195,7 @@ fn prepare_backdrops(
 #[derive(Default)]
 struct FfxTransparent2dNode;
 
-impl ViewNode for FfxTransparent2dNode {
+impl ViewPass for FfxTransparent2dNode {
     type ViewQuery = (
         &'static ExtractedCamera,
         &'static ExtractedView,
@@ -1196,20 +1204,18 @@ impl ViewNode for FfxTransparent2dNode {
         Option<&'static FfxBackdropView>,
     );
 
-    fn run<'w>(
-        &self,
-        graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext<'w>,
-        (camera, view, target, depth, backdrop): QueryItem<'w, '_, Self::ViewQuery>,
-        world: &'w World,
+    fn run(
+        render_context: &mut RenderContext<'_, '_>,
+        view_entity: Entity,
+        (camera, view, target, depth, backdrop): QueryItem<'_, '_, Self::ViewQuery>,
+        world: &World,
     ) -> Result<(), NodeRunError> {
         let Some(transparent_phases) =
             world.get_resource::<ViewSortedRenderPhases<Transparent2d>>()
         else {
             return Ok(());
         };
-        let view_entity = graph.view_entity();
-        let Some(transparent_phase) = transparent_phases.get(&view.retained_view_entity) else {
+                let Some(transparent_phase) = transparent_phases.get(&view.retained_view_entity) else {
             return Ok(());
         };
 
@@ -1252,46 +1258,38 @@ impl ViewNode for FfxTransparent2dNode {
             });
 
         let diagnostics = render_context.diagnostic_recorder();
+
+        let diagnostics = diagnostics.as_deref();
         let color_attachments = [Some(target.get_color_attachment())];
         let depth_stencil_attachment = Some(depth.get_attachment(StoreOp::Store));
 
-        render_context.add_command_buffer_generation_task(move |render_device| {
-            let mut command_encoder =
-                render_device.create_command_encoder(&CommandEncoderDescriptor {
-                    label: Some("main_transparent_pass_2d_command_encoder"),
-                });
-            {
-                let render_pass = command_encoder.begin_render_pass(&RenderPassDescriptor {
-                    label: Some("main_transparent_pass_2d"),
-                    color_attachments: &color_attachments,
-                    depth_stencil_attachment,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                });
-                let mut render_pass = TrackedRenderPass::new(&render_device, render_pass);
-                let pass_span = diagnostics.pass_span(&mut render_pass, "main_transparent_pass_2d");
-                if let Some(viewport) = camera.viewport.as_ref() {
-                    render_pass.set_camera_viewport(viewport);
-                }
-                if let Some((combine, bind)) = ground.as_ref() {
-                    // No span of its own: a `pass_span` is also a pipeline-statistics query, wgpu
-                    // allows one active at a time, and Vulkan validation fails a nested one.
-                    render_pass.set_render_pipeline(combine);
-                    render_pass.set_bind_group(0, bind, &[]);
-                    render_pass.draw(0..3, 0..1);
-                }
-                if !transparent_phase.items.is_empty() {
-                    if let Err(err) = transparent_phase.render(&mut render_pass, world, view_entity)
-                    {
-                        error!(
-                            "Error encountered while rendering the transparent 2D phase {err:?}"
-                        );
-                    }
-                }
-                pass_span.end(&mut render_pass);
+        {
+            let mut render_pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
+                label: Some("main_transparent_pass_2d"),
+                color_attachments: &color_attachments,
+                depth_stencil_attachment,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            let pass_span = diagnostics.pass_span(&mut render_pass, "main_transparent_pass_2d");
+            if let Some(viewport) = camera.viewport.as_ref() {
+                render_pass.set_camera_viewport(viewport);
             }
-            command_encoder.finish()
-        });
+            if let Some((combine, bind)) = ground.as_ref() {
+                // No span of its own: a `pass_span` is also a pipeline-statistics query, wgpu
+                // allows one active at a time, and Vulkan validation fails a nested one.
+                render_pass.set_render_pipeline(combine);
+                render_pass.set_bind_group(0, bind, &[]);
+                render_pass.draw(0..3, 0..1);
+            }
+            if !transparent_phase.items.is_empty() {
+                if let Err(err) = transparent_phase.render(&mut render_pass, world, view_entity) {
+                    error!("Error encountered while rendering the transparent 2D phase {err:?}");
+                }
+            }
+            pass_span.end(&mut render_pass);
+        }
         Ok(())
     }
 }
@@ -1343,26 +1341,47 @@ impl Plugin for FfxGlowPlugin {
             .add_systems(RenderStartup, init_pipelines)
             .add_systems(
                 Render,
+                crate::final_pass::attach_skip_outputs
+                    .in_set(RenderSystems::PrepareViews)
+                    .after(bevy::render::view::prepare_view_attachments)
+                    .before(bevy::render::view::prepare_view_targets),
+            )
+            .add_systems(
+                Render,
                 // The claims first: a claimed world view builds no combine pair of its own.
                 (prepare_backdrops, prepare_textures)
                     .chain()
                     .in_set(RenderSystems::PrepareResources),
             )
-            .add_render_graph_node::<ViewNodeRunner<FfxGlowNode>>(Core3d, FfxGlowLabel)
-            .add_render_graph_edges(
+            .add_systems(
                 Core3d,
-                (
-                    Node3d::StartMainPassPostProcessing,
-                    FfxGlowLabel,
-                    Node3d::Bloom,
-                ),
+                view_pass::<FfxGlowNode>
+                    .in_set(FfxGlowSet)
+                    .after(Core3dSystems::MainPass)
+                    .before(Core3dSystems::EarlyPostProcess),
             )
-            // Bevy's transparent 2D node, replaced under its own label so the edges survive; the
-            // opaque node (`wrathplus_app::opaque2d`) skips when empty, leaving this pass the clear.
-            .add_render_graph_node::<ViewNodeRunner<FfxTransparent2dNode>>(
+            // Bevy's transparent 2D pass, replaced in `finish` (its system removed, this one in
+            // its place); the opaque pass (`wrathplus_app::opaque2d`) skips when empty, leaving
+            // this pass the clear.
+            .add_systems(
                 Core2d,
-                Node2d::MainTransparentPass,
+                view_pass::<FfxTransparent2dNode>
+                    .in_set(FfxTransparent2dSet)
+                    .in_set(Core2dSystems::MainPass),
             );
+    }
+
+    fn finish(&self, app: &mut App) {
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+            return;
+        };
+        render_app
+            .remove_systems_in_set(
+                Core2d,
+                bevy::core_pipeline::core_2d::main_transparent_pass_2d,
+                bevy::ecs::schedule::ScheduleCleanupPolicy::RemoveSystemsOnly,
+            )
+            .expect("bevy's transparent 2D pass is in Core2d");
     }
 }
 

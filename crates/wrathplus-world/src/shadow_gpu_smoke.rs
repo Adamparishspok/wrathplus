@@ -10,7 +10,7 @@ use bevy::render::renderer::{initialize_renderer, RenderDevice};
 use bevy::render::settings::{Backends, RenderCreation, WgpuSettings};
 use bevy::render::texture::FallbackImage;
 use bevy::render::{RenderApp, RenderPlugin, RenderStartup};
-use bevy::shader::{PipelineCacheError, ShaderCache, ShaderCacheSource, ShaderRef, ValidateShader};
+use bevy::shader::{ShaderCacheError, ShaderCache, ShaderCacheSource, ShaderRef, ValidateShader};
 use std::{any::TypeId, borrow::Cow, sync::Arc, time::Duration};
 use wrathplus_assets::materials::{WowModelExt, WowModelMaterial};
 
@@ -255,7 +255,7 @@ fn wow_shadowcaster_gpu_smoke() {
             material_key: material_key.clone(),
             specialize: Some(specialize_material),
             bindless: false,
-            shadows_enabled: true,
+            shadow_maps_enabled: true,
             prepass_enabled: true,
             ..default()
         };
@@ -293,7 +293,7 @@ fn wow_shadowcaster_gpu_smoke() {
         let unprepared = {
             let world = render.world_mut();
             let mut state = SystemState::<<WowModelMaterial as AsBindGroup>::Param>::new(world);
-            let mut param = state.get_mut(world);
+            let mut param = state.get_mut(world).expect("system state");
             material
                 .unprepared_bind_group(
                     &cache.get_bind_group_layout(&desc.layout[3]),

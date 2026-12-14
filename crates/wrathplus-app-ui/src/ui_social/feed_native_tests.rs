@@ -45,7 +45,7 @@ fn native_feed_publishes_each_receipt_before_its_event_and_clears_on_reset() {
     "#,
         )
         .unwrap();
-    app.insert_non_send_resource(script);
+    app.insert_non_send(script);
     app.world_mut().resource_mut::<SocialState>().who_to_ui = true;
     for (name, race, total) in [("First", 10, 123), ("Second", 11, 456)] {
         app.world_mut()
@@ -57,7 +57,7 @@ fn native_feed_publishes_each_receipt_before_its_event_and_clears_on_reset() {
             });
     }
     app.update();
-    let vm = app.world().non_send_resource::<UiScript>();
+    let vm = app.world().non_send::<UiScript>();
     let got: String = vm
         .lua()
         .load("return table.concat(received, '|')")
@@ -76,7 +76,7 @@ fn native_feed_publishes_each_receipt_before_its_event_and_clears_on_reset() {
         .resource_mut::<SocialState>()
         .clear_session();
     app.update();
-    let vm = app.world().non_send_resource::<UiScript>();
+    let vm = app.world().non_send::<UiScript>();
     let count: u32 = vm.lua().load("return GetNumWhoResults()").eval().unwrap();
     assert_eq!(count, 0);
 }

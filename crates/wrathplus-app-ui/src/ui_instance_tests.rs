@@ -351,9 +351,9 @@ fn the_walk_enters_a_battleground_only_on_a_battleground_or_arena_map() {
     let maps = wrathplus_formats::load_map_catalog(&mut chain).expect("Map.dbc");
     let mut app = App::new();
     app.insert_resource(wrathplus_assets::MapCatalogRes(maps))
-        .insert_non_send_resource(UiScript::new().unwrap())
+        .insert_non_send(UiScript::new().unwrap())
         .add_systems(Update, fire_entering_battleground);
-    let script = app.world_mut().non_send_resource_mut::<UiScript>();
+    let script = app.world_mut().non_send_mut::<UiScript>();
     let watch = r#"N = 0
         local f = CreateFrame("Frame")
         f:RegisterEvent("PLAYER_ENTERING_BATTLEGROUND")
@@ -367,7 +367,7 @@ fn the_walk_enters_a_battleground_only_on_a_battleground_or_arena_map() {
         app.update();
         app.world_mut().despawn(me);
         app.update();
-        let script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let script = app.world_mut().non_send_mut::<UiScript>();
         script.eval("local n = N; N = 0; return n").unwrap()
     };
     // Warsong Gulch (3), Nagrand Arena (4), Eastern Kingdoms (0).

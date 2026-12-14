@@ -133,14 +133,14 @@ mod tests {
         let mut app = App::new();
         let s = UiScript::new().unwrap();
         s.run("ChatFrame1=CreateFrame('ScrollingMessageFrame','ChatFrame1'); ChatFrame1:SetFont('stock.ttf',12,'')").unwrap();
-        app.insert_non_send_resource(s);
+        app.insert_non_send(s);
         let mut experience = Experience::default();
         experience.set_feature(Feature::ReadableText, true);
         app.insert_resource(experience)
             .add_systems(Update, sync_text);
         let height = |app: &App| {
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<f32>("local _,h=ChatFrame1:GetFont(); return h")
                 .unwrap()
         };
@@ -162,12 +162,12 @@ mod tests {
     fn options_bridge_syncs_and_applies_live_mutations() {
         let mut app = App::new();
         let s = UiScript::new().unwrap();
-        app.insert_non_send_resource(s);
+        app.insert_non_send(s);
         app.insert_resource(Experience::default())
             .add_systems(Update, sync_options);
 
         app.update();
-        let s = app.world().non_send_resource::<UiScript>();
+        let s = app.world().non_send::<UiScript>();
         let (is_plus, profile, _): (bool, String, i64) =
             s.eval("return WrathPlusGetExperience()").unwrap();
         assert!(!is_plus && profile == "classic");
@@ -185,7 +185,7 @@ mod tests {
         assert!(!exp.enabled(Feature::Bloom));
 
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("WrathPlusResetExperience()")
             .unwrap();
         app.update();
@@ -313,7 +313,7 @@ mod tests {
 
     fn load_shipped_wrathplus_video_app(experience: Experience) -> App {
         let mut app = App::new();
-        app.insert_non_send_resource(build_shipped_wrathplus_vm());
+        app.insert_non_send(build_shipped_wrathplus_vm());
         app.insert_resource(experience)
             .add_systems(Update, sync_options);
         app.update();
@@ -349,7 +349,7 @@ mod tests {
 
         let mut app = load_shipped_wrathplus_video_app(initial);
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "OptionsFrame_OpenToCategory(VideoOptionsFrame, 'WrathPlus') \
                  VideoOptionsFrame_SetCurrentToDefaults()",
@@ -369,7 +369,7 @@ mod tests {
         );
 
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("VideoOptionsFrameCancel_OnClick()")
             .unwrap();
         app.update();
@@ -383,7 +383,7 @@ mod tests {
         // 2) Category switch (hiding WrathPlusVideoPanel) must NOT break Cancel rollback.
         let mut app = load_shipped_wrathplus_video_app(Experience::default());
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "OptionsFrame_OpenToCategory(VideoOptionsFrame, 'WrathPlus') \
                  WrathPlusVideoEnablePlus:Click()",
@@ -396,7 +396,7 @@ mod tests {
         );
         // Switch away to Resolution (hides WrathPlusVideoPanel), back to WrathPlus, away again, then Cancel.
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "OptionsFrame_OpenToCategory(VideoOptionsFrame, 'Resolution') \
                  OptionsFrame_OpenToCategory(VideoOptionsFrame, 'WrathPlus') \
@@ -416,26 +416,26 @@ mod tests {
         let mut app = load_shipped_wrathplus_video_app(Experience::default());
         let apply_enabled = |app: &App| -> bool {
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<bool>("return VideoOptionsFrameApply:IsEnabled() == 1")
                 .unwrap()
         };
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("OptionsFrame_OpenToCategory(VideoOptionsFrame, 'WrathPlus')")
             .unwrap();
         app.update();
         assert!(!apply_enabled(&app), "Apply starts disabled on open");
 
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("WrathPlusVideoEnablePlus:Click()")
             .unwrap();
         app.update();
         assert!(apply_enabled(&app), "Plus toggle must enable Apply");
 
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("VideoOptionsFrameOkay_OnClick(true)")
             .unwrap();
         app.update();
@@ -445,7 +445,7 @@ mod tests {
 
         // Further edit (toggle Bloom off, feature index 4 in Feature::ALL), verify Apply re-enables, then Cancel.
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("WrathPlusVideoFeature4:Click()")
             .unwrap();
         app.update();
@@ -453,7 +453,7 @@ mod tests {
         assert!(!app.world().resource::<Experience>().enabled(Feature::Bloom));
 
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("VideoOptionsFrameCancel_OnClick()")
             .unwrap();
         app.update();
@@ -471,7 +471,7 @@ mod tests {
             .set_profile(Profile::Classic);
         app.update();
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "OptionsFrame_OpenToCategory(VideoOptionsFrame, 'Resolution') \
                  VideoOptionsFrameOkay_OnClick(false)",
@@ -511,14 +511,14 @@ mod tests {
         let mut app = load_shipped_wrathplus_video_app(initial);
         let apply_enabled = |app: &App| -> bool {
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<bool>("return VideoOptionsFrameApply:IsEnabled() == 1")
                 .unwrap()
         };
 
         // Current-category Defaults on unrelated Resolution leaves Apply disabled.
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "OptionsFrame_OpenToCategory(VideoOptionsFrame, 'Resolution') \
                  VideoOptionsFrame_SetCurrentToDefaults()",
@@ -530,7 +530,7 @@ mod tests {
         // Current-category Defaults on WrathPlus enables Apply AFTER the stock wrapper returns,
         // and clicking Apply persists Classic defaults to disk.
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "OptionsFrame_OpenToCategory(VideoOptionsFrame, 'WrathPlus') \
                  VideoOptionsFrame_SetCurrentToDefaults()",
@@ -542,7 +542,7 @@ mod tests {
             "SetCurrentToDefaults must leave Apply enabled for WrathPlus"
         );
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("VideoOptionsFrameApply:Click()")
             .unwrap();
         app.update();
@@ -553,7 +553,7 @@ mod tests {
 
         // Re-enable Plus, switch to Resolution, run SetAllToDefaults -> Apply must be enabled.
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "WrathPlusVideoEnablePlus:Click() \
                  VideoOptionsFrameApply:Click()",
@@ -565,7 +565,7 @@ mod tests {
             .contains("profile = \"plus\""));
 
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "OptionsFrame_OpenToCategory(VideoOptionsFrame, 'Resolution') \
                  VideoOptionsFrame_SetAllToDefaults()",
@@ -577,7 +577,7 @@ mod tests {
             "SetAllToDefaults must leave Apply enabled when WrathPlus resets"
         );
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("VideoOptionsFrameApply:Click()")
             .unwrap();
         app.update();
@@ -611,20 +611,20 @@ mod tests {
         let mut app = load_shipped_wrathplus_video_app(Experience::default());
         let apply_enabled = |app: &App| -> bool {
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<bool>("return VideoOptionsFrameApply:IsEnabled() == 1")
                 .unwrap()
         };
         let tx_state = |app: &App| -> (bool, Option<String>) {
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval("return WrathPlusGetExperienceTransaction()")
                 .unwrap()
         };
 
         // 1) Failed Apply keeps Apply enabled, surfaces error, and retries cleanly without a new edit.
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "OptionsFrame_OpenToCategory(VideoOptionsFrame, 'WrathPlus') \
                  WrathPlusVideoEnablePlus:Click() \
@@ -640,14 +640,14 @@ mod tests {
         );
         let note_text: String = app
             .world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval("return WrathPlusVideoPanelNote:GetText()")
             .unwrap();
         assert!(note_text.contains("Save failed:"), "note={note_text}");
 
         // Second failed Apply with identical error must still re-enable Apply.
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("VideoOptionsFrameApply:Click()")
             .unwrap();
         app.update();
@@ -656,7 +656,7 @@ mod tests {
         // Fix file and press Apply with NO further setting edit -> commits cleanly.
         std::fs::remove_file(&config_path).unwrap();
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("VideoOptionsFrameApply:Click()")
             .unwrap();
         app.update();
@@ -669,7 +669,7 @@ mod tests {
         // 2) Failed Okay hides the dialog, must NOT drop rollback baseline, and supports Cancel OR retry Okay.
         std::fs::write(&config_path, "[[[corrupt toml").unwrap();
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "WrathPlusVideoFeature4:Click() \
                  VideoOptionsFrameOkay_OnClick(false)",
@@ -685,7 +685,7 @@ mod tests {
 
         // Reopen -> Cancel must roll back to the post-Apply baseline (Bloom=true).
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("OptionsFrame_OpenToCategory(VideoOptionsFrame, 'WrathPlus')")
             .unwrap();
         assert!(
@@ -693,7 +693,7 @@ mod tests {
             "reopening after failed Okay enables Apply"
         );
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run("VideoOptionsFrameCancel_OnClick()")
             .unwrap();
         app.update();
@@ -705,7 +705,7 @@ mod tests {
 
         // Failed Okay -> fix file -> reopen -> Okay WITHOUT another edit must persist!
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "OptionsFrame_OpenToCategory(VideoOptionsFrame, 'WrathPlus') \
                  WrathPlusVideoFeature4:Click() \
@@ -717,7 +717,7 @@ mod tests {
 
         std::fs::remove_file(&config_path).unwrap();
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "OptionsFrame_OpenToCategory(VideoOptionsFrame, 'WrathPlus') \
                  VideoOptionsFrameOkay_OnClick(false)",
@@ -737,7 +737,7 @@ mod tests {
 
         // VM #1: Classic -> preview Plus (uncommitted).
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "OptionsFrame_OpenToCategory(VideoOptionsFrame, 'WrathPlus') \
                  WrathPlusVideoEnablePlus:Click()",
@@ -750,12 +750,12 @@ mod tests {
         );
 
         // Simulate /reload: replace UiScript in the SAME App.
-        app.insert_non_send_resource(build_shipped_wrathplus_vm());
+        app.insert_non_send(build_shipped_wrathplus_vm());
         app.update();
 
         // Untouched Cancel in VM #2 must NOT consume VM #1's dead Classic baseline.
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "OptionsFrame_OpenToCategory(VideoOptionsFrame, 'WrathPlus') \
                  VideoOptionsFrameCancel_OnClick()",
@@ -770,7 +770,7 @@ mod tests {
 
         // Edit a feature in VM #2 -> Cancel restores VM #2's baseline (Plus, Bloom=true), not VM #1's Classic.
         app.world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .run(
                 "OptionsFrame_OpenToCategory(VideoOptionsFrame, 'WrathPlus') \
                  WrathPlusVideoFeature4:Click() \

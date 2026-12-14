@@ -24,7 +24,7 @@ pub(super) fn install_boot_vm(world: &mut World) {
     let Some(script) = new_vm(world) else {
         return;
     };
-    world.insert_non_send_resource(script);
+    world.insert_non_send(script);
 }
 
 /// A fresh VM on the process clock with the addon asset probes wired, or `None` (the world's VM
@@ -35,7 +35,7 @@ pub(super) fn new_vm(world: &mut World) -> Option<UiScript> {
         Ok(s) => s,
         Err(e) => {
             error!("ui_script: VM init failed: {e}");
-            world.remove_non_send_resource::<UiScript>();
+            world.remove_non_send::<UiScript>();
             return None;
         }
     };
@@ -222,8 +222,8 @@ pub(crate) struct ParkedBootVm(UiScript);
 /// `OnEnter(InWorld)`: arm the deferred entry load and park the boot VM.
 pub(crate) fn arm_entry_ui_load(world: &mut World) {
     world.insert_resource(PendingEntryUiLoad);
-    if let Some(vm) = world.remove_non_send_resource::<UiScript>() {
-        world.insert_non_send_resource(ParkedBootVm(vm));
+    if let Some(vm) = world.remove_non_send::<UiScript>() {
+        world.insert_non_send(ParkedBootVm(vm));
     }
 }
 
@@ -236,14 +236,14 @@ pub(crate) fn arm_entry_ui_load(world: &mut World) {
 /// `GlobalStrings.lua` and `Fonts.xml` as its first rows, and `ChatFrame.lua` the emote tokens.
 fn mint_entry_vm(world: &mut World) {
     if let Some(script) = new_vm(world) {
-        world.insert_non_send_resource(script);
+        world.insert_non_send(script);
     }
 }
 
 /// Put the parked boot VM back into the world, if one is parked.
 fn unpark_boot_vm(world: &mut World) {
-    if let Some(ParkedBootVm(vm)) = world.remove_non_send_resource::<ParkedBootVm>() {
-        world.insert_non_send_resource(vm);
+    if let Some(ParkedBootVm(vm)) = world.remove_non_send::<ParkedBootVm>() {
+        world.insert_non_send(vm);
     }
 }
 
@@ -286,7 +286,7 @@ pub(crate) fn run_pending_entry_load(world: &mut World) {
         start.elapsed().as_secs_f32() * 1000.0,
         covering,
         world
-            .get_non_send_resource::<UiScript>()
+            .get_non_send::<UiScript>()
             .map_or(0, UiScript::session),
     );
 }
@@ -332,7 +332,7 @@ pub(crate) fn load_ingame_ui_on_world_entry(world: &mut World) {
         return;
     }
     mint_entry_vm(world);
-    let Some(mut script) = world.remove_non_send_resource::<UiScript>() else {
+    let Some(mut script) = world.remove_non_send::<UiScript>() else {
         warn!("ui_script: entering the world with no VM — the in-game UI will not load");
         return;
     };
@@ -471,7 +471,7 @@ pub(crate) fn load_ingame_ui_on_world_entry(world: &mut World) {
     world.insert_resource(crate::combat_text::read_damage_text_font(&script));
     // The load is over: disarm its instruction bound, so no handler is killed for being slow.
     script.clear_instruction_budget();
-    world.insert_non_send_resource(script);
+    world.insert_non_send(script);
     world.insert_resource(AddOnIdentity(identity));
     // Arm the world latch, the reference's `0x490168 call 0x4908c0`: a reload creates no entity
     // to re-arm it, so without this a second `/reload` would not fire `PLAYER_LEAVING_WORLD`. The
@@ -608,13 +608,13 @@ pub(crate) fn end_ui_session(world: &mut World) {
         .get_resource_mut::<LeavingWorldArmed>()
         .is_some_and(|mut l| l.spend());
     if !ui_never_loaded {
-        if let Some(mut script) = world.get_non_send_resource_mut::<UiScript>() {
+        if let Some(mut script) = world.get_non_send_mut::<UiScript>() {
             super::wrath_addons::shutdown(&mut script, identity.as_ref(), leaving_world);
         }
     }
     // Only tutorial history is persisted; generic CVar folding stays off.
     let history = world
-        .get_non_send_resource_mut::<UiScript>()
+        .get_non_send_mut::<UiScript>()
         .and_then(|mut script| script.persist_wrath_tutorial_history());
     if let (Some(history), Some(mut cvars)) =
         (history, world.get_resource_mut::<crate::cvars::Cvars>())
@@ -723,21 +723,21 @@ mod tests {
         let mut world = World::new();
         let boot = UiScript::new().unwrap();
         let session = boot.session();
-        world.insert_non_send_resource(boot);
+        world.insert_non_send(boot);
         arm_entry_ui_load(&mut world);
         assert!(
-            world.get_non_send_resource::<UiScript>().is_none(),
+            world.get_non_send::<UiScript>().is_none(),
             "no VM in the deferral window"
         );
         assert!(world.get_resource::<PendingEntryUiLoad>().is_some());
-        assert!(world.get_non_send_resource::<ParkedBootVm>().is_some());
+        assert!(world.get_non_send::<ParkedBootVm>().is_some());
         // Left the world before the load ran: the VM comes back, untouched.
         unpark_boot_vm(&mut world);
         let vm = world
-            .get_non_send_resource::<UiScript>()
+            .get_non_send::<UiScript>()
             .expect("the parked VM is back");
         assert_eq!(vm.session(), session, "the same VM, no session moved");
-        assert!(world.get_non_send_resource::<ParkedBootVm>().is_none());
+        assert!(world.get_non_send::<ParkedBootVm>().is_none());
     }
 
     /// The reference re-makes its Lua state inside `UI_Init` (`0x48fe97`).
@@ -746,12 +746,12 @@ mod tests {
         let mut world = World::new();
         let glue = UiScript::new().unwrap();
         let glue_session = glue.session();
-        world.insert_non_send_resource(glue);
+        world.insert_non_send(glue);
 
         mint_entry_vm(&mut world);
 
         let entry = world
-            .get_non_send_resource::<UiScript>()
+            .get_non_send::<UiScript>()
             .expect("the entry load has a VM to run on");
         assert_ne!(
             entry.session(),
@@ -766,22 +766,22 @@ mod tests {
     #[test]
     fn a_one_shot_spent_against_the_character_screens_vm_is_spent_again_after_the_entry() {
         let mut world = World::new();
-        world.insert_non_send_resource(UiScript::new().expect("a glue VM"));
+        world.insert_non_send(UiScript::new().expect("a glue VM"));
         let mut told: crate::app_core::vm_memo::VmMemo<bool> = Default::default();
 
         assert!(
-            told.claim(world.non_send_resource::<UiScript>()),
+            told.claim(world.non_send::<UiScript>()),
             "the window: a feed fires its login one-shot at the frameless character-screen VM"
         );
         assert!(
-            !told.claim(world.non_send_resource::<UiScript>()),
+            !told.claim(world.non_send::<UiScript>()),
             "and the memo has it as told — which is correct for THAT VM"
         );
 
         mint_entry_vm(&mut world);
 
         assert!(
-            told.claim(world.non_send_resource::<UiScript>()),
+            told.claim(world.non_send::<UiScript>()),
             "the VM the in-game UI loads onto has never been told, so the feed tells it again — \
              no run condition, no ordering edge, and nothing the feed had to know about"
         );
@@ -804,14 +804,14 @@ mod tests {
         world.insert_resource(time);
         let mut dying = UiScript::new().unwrap();
         dying.set_now(90.0);
-        world.insert_non_send_resource(dying);
+        world.insert_non_send(dying);
         // No in-game UI was loaded, so the shutdown tail and its file writes are skipped.
         world.init_resource::<PendingEntryUiLoad>();
 
         end_ui_session(&mut world);
 
         let vm = world
-            .get_non_send_resource::<UiScript>()
+            .get_non_send::<UiScript>()
             .expect("the session end installs a fresh boot VM");
         assert_eq!(
             vm.now(),

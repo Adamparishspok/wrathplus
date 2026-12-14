@@ -711,7 +711,7 @@ fn a_change_saves_after_one_quiet_second_with_no_exit() {
     let mut app = cvar_app();
     app.update();
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run(r#"SetCVar("Sound_MusicVolume", 0.75)"#)
         .unwrap();
     app.update();
@@ -757,7 +757,7 @@ fn a_lua_setcvar_lands_in_config_toml_end_to_end() {
     assert_eq!(app.world().resource::<SoundConfig>().music, 0.1);
     assert_eq!(
         app.world_mut()
-            .non_send_resource_mut::<UiScript>()
+            .non_send_mut::<UiScript>()
             .cvar("Sound_MusicVolume")
             .as_deref(),
         Some("0.1")
@@ -765,7 +765,7 @@ fn a_lua_setcvar_lands_in_config_toml_end_to_end() {
 
     // The Lua write (what a settings slider will do) reaches the knob on the next frame…
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run(r#"SetCVar("Sound_MusicVolume", 0.75)"#)
         .unwrap();
     app.update();
@@ -789,12 +789,12 @@ fn a_lua_setcvar_lands_in_config_toml_end_to_end() {
 fn wrath_cvar_mirror_tracks_host_sync_and_vm_replacement() {
     let mut app = cvar_app();
     app.world_mut()
-        .insert_non_send_resource(UiScript::new().unwrap());
+        .insert_non_send(UiScript::new().unwrap());
     app.update();
     app.world_mut().resource_mut::<Cvars>().set("gamma", "1.2");
     app.update();
     let check = |app: &mut App| {
-        let mut script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let mut script = app.world_mut().non_send_mut::<UiScript>();
         assert_eq!(
             script.eval::<String>("return GetCVar('GAMMA')").unwrap(),
             "1.2"
@@ -805,7 +805,7 @@ fn wrath_cvar_mirror_tracks_host_sync_and_vm_replacement() {
     check(&mut app);
     assert_eq!(res::<crate::ui_gamma::DisplayGamma>(&app).0, 1.2);
     app.world_mut()
-        .insert_non_send_resource(UiScript::new().unwrap());
+        .insert_non_send(UiScript::new().unwrap());
     app.update();
     check(&mut app);
 }
@@ -874,7 +874,7 @@ pub(super) fn cvar_app() -> App {
     for observer in ALL_OBSERVERS {
         observer(&mut app);
     }
-    app.insert_non_send_resource(UiScript::new().unwrap());
+    app.insert_non_send(UiScript::new().unwrap());
     app
 }
 
@@ -1075,7 +1075,7 @@ fn a_minimap_setzoom_reaches_the_knob_and_the_file() {
         (z.outdoor, z.inside)
     };
     {
-        let mut script = app.world_mut().non_send_resource_mut::<UiScript>();
+        let mut script = app.world_mut().non_send_mut::<UiScript>();
         assert_eq!(script.cvar("minimapZoom").as_deref(), Some("5"));
         // The widget is born first, then the persisted level is pushed into it: seeding a
         // widget that does not exist is a no-op.
@@ -1096,7 +1096,7 @@ fn a_minimap_setzoom_reaches_the_knob_and_the_file() {
     );
 
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .run("m:SetZoom(1)")
         .unwrap();
     app.update();
@@ -1496,11 +1496,11 @@ fn the_v_keys_move_the_plate_cvars_and_the_plates_follow() {
 
     let mut app = cvar_app();
     app.update();
-    crate::ui_script::load_stock_bindings(&mut app.world_mut().non_send_resource_mut::<UiScript>());
+    crate::ui_script::load_stock_bindings(&mut app.world_mut().non_send_mut::<UiScript>());
     let key = |app: &mut App, command: &str| {
         assert!(app
             .world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .execute_binding(command, true)
             .unwrap());
         app.update();

@@ -9,15 +9,13 @@ use bevy::image::Image;
 use bevy::mesh::VertexBufferLayout;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use crate::view_pass::{view_pass, NodeRunError, ViewPass};
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::mesh::allocator::MeshAllocator;
 use bevy::render::mesh::RenderMesh;
 use bevy::render::render_asset::RenderAssets;
-use bevy::render::render_graph::{
-    NodeRunError, RenderGraphContext, RenderGraphExt, RenderLabel, ViewNode, ViewNodeRunner,
-};
 use bevy::render::render_resource::binding_types::{
     sampler, storage_buffer_read_only_sized, texture_2d_array, uniform_buffer, uniform_buffer_sized,
 };
@@ -31,7 +29,7 @@ use bevy::render::{Render, RenderSystems};
 use bevy::shader::ShaderDefVal;
 use std::ops::Range;
 
-use bevy::core_pipeline::core_3d::graph::{Core3d, Node3d};
+use bevy::core_pipeline::{Core3d, Core3dSystems};
 use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
 
 /// One baked item's draw facts, in bake order: the vertex word's low bits index its record.
@@ -329,11 +327,7 @@ fn prepare_static_gx(
     let Some((view, msaa, _, _)) = views.iter().next() else {
         return;
     };
-    let format = if view.hdr {
-        ViewTarget::TEXTURE_FORMAT_HDR
-    } else {
-        TextureFormat::bevy_default()
-    };
+    let format = view.target_format;
     let key = (msaa.samples(), format);
     if pipes.specialized_for != Some(key) {
         let shader: Handle<Shader> =
@@ -374,8 +368,8 @@ fn prepare_static_gx(
                     },
                     depth_stencil: Some(DepthStencilState {
                         format: CORE_3D_DEPTH_FORMAT,
-                        depth_write_enabled: true,
-                        depth_compare: CompareFunction::GreaterEqual,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(CompareFunction::GreaterEqual),
                         stencil: StencilState::default(),
                         bias: DepthBiasState::default(),
                     }),
@@ -742,13 +736,13 @@ fn draw_regions<'w>(
     }
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
+#[derive(Debug, Hash, PartialEq, Eq, Clone)]
 struct StaticGxLabel;
 
 #[derive(Default)]
 struct StaticGxNode;
 
-impl ViewNode for StaticGxNode {
+impl ViewPass for StaticGxNode {
     type ViewQuery = (
         &'static ViewTarget,
         &'static ViewDepthTexture,
@@ -757,12 +751,11 @@ impl ViewNode for StaticGxNode {
         Option<&'static ao::GxAoBind>,
     );
 
-    fn run<'w>(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext<'w>,
-        (target, depth, view_offset, _marker, ao_bind): QueryItem<'w, '_, Self::ViewQuery>,
-        world: &'w World,
+    fn run(
+        render_context: &mut RenderContext<'_, '_>,
+        _view_entity: Entity,
+        (target, depth, view_offset, _marker, ao_bind): QueryItem<'_, '_, Self::ViewQuery>,
+        world: &World,
     ) -> Result<(), NodeRunError> {
         let _t = super::gx_perf_guard(4);
         let gx = world.resource::<GxWorld>();
@@ -804,12 +797,14 @@ impl ViewNode for StaticGxNode {
         let color_attachment = target.get_color_attachment();
         // `render/static_gx/elapsed_gpu` on Vulkan and DX12: the perf journal's `gpu_static`.
         let diagnostics = render_context.diagnostic_recorder();
+        let diagnostics = diagnostics.as_deref();
         let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("static_gx"),
             color_attachments: &[Some(color_attachment)],
             depth_stencil_attachment: Some(depth_attachment),
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         let span = diagnostics.pass_span(&mut pass, "static_gx");
         pass.set_bind_group(0, &view_bind.0, &[view_offset.offset]);
@@ -850,18 +845,19 @@ pub(super) fn build(app: &mut App) {
                 ao::prepare_bind_groups.in_set(RenderSystems::PrepareBindGroups),
             ),
         )
-        .add_render_graph_node::<ViewNodeRunner<ao::GxNormalNode>>(Core3d, ao::GxNormalLabel)
-        .add_render_graph_edges(
+        .add_systems(
             Core3d,
-            (Node3d::LatePrepass, ao::GxNormalLabel, Node3d::EndPrepasses),
-        )
-        .add_render_graph_node::<ViewNodeRunner<StaticGxNode>>(Core3d, StaticGxLabel)
-        // Before bevy's opaque pass, as early-z occluders for terrain. This pass takes the depth
-        // and colour clear (attachments clear on first use); with nothing visible it returns
-        // untouched and the opaque pass clears.
-        .add_render_graph_edges(
-            Core3d,
-            (Node3d::StartMainPass, StaticGxLabel, Node3d::MainOpaquePass),
+            (
+                view_pass::<ao::GxNormalNode>
+                    .after(bevy::core_pipeline::prepass::node::late_prepass)
+                    .in_set(Core3dSystems::Prepass),
+                // Before bevy's opaque pass, as early-z occluders for terrain. This pass takes the
+                // depth and colour clear (attachments clear on first use); with nothing visible it
+                // returns untouched and the opaque pass clears.
+                view_pass::<StaticGxNode>
+                    .before(bevy::core_pipeline::core_3d::main_opaque_pass_3d)
+                    .in_set(Core3dSystems::MainPass),
+            ),
         );
 }
 

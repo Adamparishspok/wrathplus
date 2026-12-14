@@ -873,11 +873,13 @@ pub fn new_target_image_sized(width: u32, height: u32) -> Image {
 pub fn booth_view_shape() -> impl Bundle {
     (
         Camera3d::default(),
-        bevy::render::view::Hdr,
+        bevy::camera::Hdr,
         Tonemapping::None,
         Msaa::Off,
-        // No Bevy light reaches a booth, so skip the per-view cluster rebuild.
-        bevy::light::cluster::ClusterConfig::None,
+        // No Bevy light reaches a booth, so one cluster. Not `ClusterConfig::None`: Bevy 0.19's GPU
+        // clustering sizes a viewport texture from the cluster grid, and a 0x0 grid is a wgpu
+        // validation error that quits the app.
+        bevy::light::cluster::ClusterConfig::Single,
     )
 }
 

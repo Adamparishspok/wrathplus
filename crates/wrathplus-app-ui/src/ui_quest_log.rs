@@ -1869,7 +1869,7 @@ mod tests {
             Guid(0x2A),
             SelfPlayer,
         ));
-        app.insert_non_send_resource(UiScript::new().unwrap());
+        app.insert_non_send(UiScript::new().unwrap());
         app.init_resource::<crate::ui_unit_quest_tooltip::CreatureQuestLinksCache>();
         app.add_systems(
             Update,
@@ -1883,7 +1883,7 @@ mod tests {
         );
         let run = |app: &mut App, lua: &str| {
             app.world_mut()
-                .non_send_resource_mut::<UiScript>()
+                .non_send_mut::<UiScript>()
                 .run(lua)
                 .unwrap();
         };
@@ -1892,7 +1892,7 @@ mod tests {
         assert_eq!(app.world().resource::<QuestLog>().tooltip_rows.len(), 3);
         let eval = |app: &App, lua: &str| {
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<i64>(lua)
                 .unwrap()
         };
@@ -1917,7 +1917,7 @@ mod tests {
         run(&mut app, "SelectQuestLogEntry(4); SetAbandonQuest()");
         assert_eq!(
             app.world()
-                .non_send_resource::<UiScript>()
+                .non_send::<UiScript>()
                 .eval::<String>("return GetAbandonQuestName()")
                 .unwrap(),
             "B"
@@ -1987,7 +1987,7 @@ mod tests {
                 SelfPlayer,
             ))
             .id();
-        app.insert_non_send_resource(UiScript::new().unwrap());
+        app.insert_non_send(UiScript::new().unwrap());
         app.add_systems(Update, feed_quest_log);
 
         app.update();
@@ -2009,7 +2009,7 @@ mod tests {
         );
         assert!(
             app.world_mut()
-                .non_send_resource_mut::<UiScript>()
+                .non_send_mut::<UiScript>()
                 .take_sounds()
                 .is_empty(),
             "the sound is the accept row's, played with its line"
@@ -2050,7 +2050,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        app.insert_non_send_resource(s);
+        app.insert_non_send(s);
         app.add_systems(Update, feed_quest_links);
 
         app.update();
@@ -2080,7 +2080,7 @@ mod tests {
         app.update();
         let lines: Vec<String> = app
             .world()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval(
                 "local t = {} for i = 1, TT:NumLines() do \
                  t[i] = _G['TTTextLeft' .. i]:GetText() or '' end return t",

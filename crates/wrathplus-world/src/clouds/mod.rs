@@ -139,7 +139,7 @@ fn tick_clouds(
     };
     if changed {
         if let Some(layer) = clock.as_ref() {
-            if let Some(image) = images.get_mut(&layer.image) {
+            if let Some(mut image) = images.get_mut(&layer.image) {
                 image
                     .data
                     .as_mut()
@@ -147,7 +147,7 @@ fn tick_clouds(
                     .copy_from_slice(cov.kernel.rgba().as_flattened());
                 // Touch the material: a modified Image gets a new GPU texture, and a stale bind
                 // group keeps sampling the first upload.
-                materials.get_mut(&layer.material);
+                let _ = materials.get_mut(&layer.material).map(bevy::asset::AssetMut::into_inner);
             }
         }
     }
@@ -170,7 +170,7 @@ fn sync_cloud_weather(
         return;
     };
     if march_moved {
-        materials.get_mut(&layer.material);
+        let _ = materials.get_mut(&layer.material).map(bevy::asset::AssetMut::into_inner);
     }
     let q = |v: f32| wrathplus_assets::quantize(v, 256.0);
     let (weather, tint, deck) = if painted.enabled {

@@ -213,10 +213,10 @@ mod tests {
             .id();
         let mut script = UiScript::new().unwrap();
         seed_spell_catalog(app.world(), &mut script);
-        app.insert_non_send_resource(script);
+        app.insert_non_send(script);
         let cost = |app: &mut App| -> i64 {
             app.update();
-            let script = app.world().non_send_resource::<UiScript>();
+            let script = app.world().non_send::<UiScript>();
             script
                 .eval("return (select(4, GetSpellInfo(133)))")
                 .unwrap()

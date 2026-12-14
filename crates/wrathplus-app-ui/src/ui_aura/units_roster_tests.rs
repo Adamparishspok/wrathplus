@@ -201,7 +201,7 @@
         assert_eq!(listed(&mut app, "raid5", true), [589, 11976]);
         let count = app
             .world_mut()
-            .non_send_resource::<UiScript>()
+            .non_send::<UiScript>()
             .eval::<i64>(r#"local _, _, _, count = UnitDebuff("raid5", 1) return count"#)
             .unwrap();
         assert_eq!(count, 1);
@@ -321,7 +321,7 @@
         let versions = |app: &mut App| {
             app.world_mut()
                 .resource_scope(|world, mut mem: Mut<super::super::AuraFeedMemory>| {
-                    let script = world.non_send_resource::<UiScript>();
+                    let script = world.non_send::<UiScript>();
                     mem.vm.get(script).units.versions
                 })
         };

@@ -20,7 +20,7 @@ fn the_table_waits_for_the_strings_then_wave_resolves_to_its_emote() {
     world.insert_resource(EmoteSounds(emotes));
     world.init_resource::<SlashCommands>();
 
-    world.insert_non_send_resource(wrathplus_ui::script::UiScript::new().expect("a VM"));
+    world.insert_non_send(wrathplus_ui::script::UiScript::new().expect("a VM"));
     world.run_system_once(build_slash_commands).unwrap();
     assert_eq!(
         world.resource::<SlashCommands>().lookup("wave"),
@@ -30,7 +30,7 @@ fn the_table_waits_for_the_strings_then_wave_resolves_to_its_emote() {
 
     let mut script = wrathplus_ui::script::UiScript::new().expect("a VM");
     let _failures = crate::ui_script::load_default_ui(&mut script);
-    world.insert_non_send_resource(script);
+    world.insert_non_send(script);
     world.run_system_once(build_slash_commands).unwrap();
     let want = world
         .resource::<EmoteSounds>()

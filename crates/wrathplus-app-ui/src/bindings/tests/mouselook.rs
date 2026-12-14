@@ -24,7 +24,7 @@ fn a_mouselook_override_runs_only_while_mouselooking() {
     assert_eq!(lua_count(&app, "PROBE_DOWN"), 0);
 
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_turn_or_action_held(true);
     press_key(&mut app, KeyCode::KeyJ);
     app.update();
@@ -35,7 +35,7 @@ fn a_mouselook_override_runs_only_while_mouselooking() {
     assert_eq!(lua_count(&app, "PROBE_EDGE"), 1);
 
     app.world_mut()
-        .non_send_resource_mut::<UiScript>()
+        .non_send_mut::<UiScript>()
         .set_turn_or_action_held(false);
     press_key(&mut app, KeyCode::KeyJ);
     app.update();

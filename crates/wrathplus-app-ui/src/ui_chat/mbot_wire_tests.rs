@@ -25,7 +25,7 @@ fn an_mbot_hello_leaves_as_a_lang_addon_whisper_to_self() {
     s.run("SendAddonMessage('MBOT', 'HELLO~4.0', 'WHISPER', 'Zed')")
         .unwrap();
     let mut world = World::new();
-    world.insert_non_send_resource(s);
+    world.insert_non_send(s);
     let (tx, rx) = crossbeam_channel::unbounded();
     world.insert_resource(NetCommands(tx));
     world

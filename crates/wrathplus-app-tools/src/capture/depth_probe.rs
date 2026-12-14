@@ -14,14 +14,12 @@
 //! MSAA must be off (`WOW_MSAA=off`): a multisampled depth texture cannot be copied and has no
 //! single depth per pixel, so the probe refuses.
 
-use bevy::core_pipeline::core_3d::graph::{Core3d, Node3d};
+use bevy::core_pipeline::{Core3d, Core3dSystems};
 use bevy::ecs::query::QueryItem;
 use bevy::prelude::*;
+use wrathplus_world::view_pass::{view_pass, NodeRunError, ViewPass};
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
-use bevy::render::render_graph::{
-    NodeRunError, RenderGraphContext, RenderGraphExt, RenderLabel, ViewNode, ViewNodeRunner,
-};
 use bevy::render::render_resource::{
     Buffer, BufferDescriptor, BufferUsages, Extent3d, MapMode, Origin3d, TexelCopyBufferInfo,
     TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect, TextureUsages,
@@ -92,27 +90,28 @@ impl Plugin for DepthProbePlugin {
                     read_depth.after(RenderSystems::Render),
                 ),
             )
-            .add_render_graph_node::<ViewNodeRunner<DepthReadbackNode>>(Core3d, DepthReadbackLabel)
-            // After the opaque pass (`Opaque3d` and `AlphaMask3d`), before the transmissive one.
-            // The retained static pass draws before the opaque pass, so its walls are in the read.
-            // `WOW_DEPTH_AFTER=1` copies after the transparent pass instead, to read the depth the
-            // transparent pass itself wrote.
-            .add_render_graph_edges(
+            ;
+        // After the opaque pass (`Opaque3d` and `AlphaMask3d`), before the transmissive one.
+        // The retained static pass draws before the opaque pass, so its walls are in the read.
+        // `WOW_DEPTH_AFTER=1` copies after the transparent pass instead, to read the depth the
+        // transparent pass itself wrote.
+        use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d};
+        if std::env::var_os("WOW_DEPTH_AFTER").is_some() {
+            render_app.add_systems(
                 Core3d,
-                if std::env::var_os("WOW_DEPTH_AFTER").is_some() {
-                    (
-                        Node3d::MainTransparentPass,
-                        DepthReadbackLabel,
-                        Node3d::EndMainPass,
-                    )
-                } else {
-                    (
-                        Node3d::MainOpaquePass,
-                        DepthReadbackLabel,
-                        Node3d::MainTransmissivePass,
-                    )
-                },
+                view_pass::<DepthReadbackNode>
+                    .after(main_transparent_pass_3d)
+                    .in_set(Core3dSystems::MainPass),
             );
+        } else {
+            render_app.add_systems(
+                Core3d,
+                view_pass::<DepthReadbackNode>
+                    .after(main_opaque_pass_3d)
+                    .before(bevy::pbr::main_transmissive_pass_3d)
+                    .in_set(Core3dSystems::MainPass),
+            );
+        }
     }
 }
 
@@ -322,7 +321,7 @@ fn prepare_staging(
     });
 }
 
-#[derive(RenderLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct DepthReadbackLabel;
 
 /// Copies the depth texture right after the opaque pass. Read at the end of the main pass instead,
@@ -330,14 +329,13 @@ struct DepthReadbackLabel;
 #[derive(Default)]
 struct DepthReadbackNode;
 
-impl ViewNode for DepthReadbackNode {
+impl ViewPass for DepthReadbackNode {
     type ViewQuery = (&'static ViewDepthTexture, &'static DepthProbeView);
 
     fn run(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext,
-        (depth, _): QueryItem<Self::ViewQuery>,
+        render_context: &mut RenderContext<'_, '_>,
+        _view_entity: Entity,
+        (depth, _): QueryItem<'_, '_, Self::ViewQuery>,
         world: &World,
     ) -> Result<(), NodeRunError> {
         let (Some(watch), Some(staging)) = (

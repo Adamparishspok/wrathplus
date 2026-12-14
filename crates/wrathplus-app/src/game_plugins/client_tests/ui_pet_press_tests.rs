@@ -66,7 +66,7 @@ pub(super) fn rig(
     for (i, &spell_id) in slots.iter().enumerate() {
         bar.spells.bar[i] = PetActionEntry::from(spell_id | (u32::from(PET_ACT_ENABLED) << 24));
     }
-    world.insert_non_send_resource(listening_vm());
+    world.insert_non_send(listening_vm());
     // The order the plugin gives them: the feeds that push a pet cooldown, then the flush.
     let mut feed = Schedule::default();
     feed.add_systems(
@@ -94,7 +94,7 @@ impl Rig {
         let mut script = self
             .app
             .world_mut()
-            .non_send_resource_mut::<wrathplus_ui::script::UiScript>();
+            .non_send_mut::<wrathplus_ui::script::UiScript>();
         script.resolve();
         let seen = script.eval::<Vec<String>>("return SEEN").unwrap();
         script.run("SEEN = {}").unwrap();
@@ -126,7 +126,7 @@ impl Rig {
     pub(super) fn cooldown(&mut self, slot: u32) -> (f64, f64, i32) {
         self.app
             .world_mut()
-            .non_send_resource_mut::<wrathplus_ui::script::UiScript>()
+            .non_send_mut::<wrathplus_ui::script::UiScript>()
             .eval(&format!("return GetPetActionCooldown({slot})"))
             .unwrap()
     }

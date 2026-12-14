@@ -24,8 +24,8 @@ fn login_world() -> World {
     let _ = script.take_glue_requests();
 
     let mut world = World::new();
-    world.insert_non_send_resource(script);
-    world.insert_non_send_resource(crate::textinput::HostClipboard::default());
+    world.insert_non_send(script);
+    world.insert_non_send(crate::textinput::HostClipboard::default());
     world.init_resource::<ButtonInput<MouseButton>>();
     world.init_resource::<ButtonInput<KeyCode>>();
     world.init_resource::<Messages<KeyboardInput>>();
@@ -55,7 +55,7 @@ fn a_real_click_on_the_login_exit_button_reaches_quit_game() {
     let mut world = login_world();
     // The button's centre in UI units (y-up), then in window px (y-down) on a 1:1 seam.
     let (x, y): (f32, f32) = world
-        .non_send_resource::<UiScript>()
+        .non_send::<UiScript>()
         .eval(
             "local x, y = AccountLoginExitButton:GetCenter() \
              local s = AccountLoginExitButton:GetEffectiveScale() return x * s, y * s",
@@ -85,7 +85,7 @@ fn a_real_click_on_the_login_exit_button_reaches_quit_game() {
     }
     frame(&mut world);
 
-    let mut script = world.non_send_resource_mut::<UiScript>();
+    let mut script = world.non_send_mut::<UiScript>();
     assert!(script.errors().is_empty(), "{:?}", script.errors());
     assert!(
         script.take_glue_requests().contains(&GlueRequest::Quit),
