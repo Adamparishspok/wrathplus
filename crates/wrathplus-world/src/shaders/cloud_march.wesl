@@ -440,16 +440,20 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
     return max(d, cut) + h * h * k * 0.25;
 }
 
-// Billows: inverted Worley (1 at a lump's middle) pushes the surface out into round lumps at two scales.
+// Advect two scales of turbulent air through the moving envelope. Vertical flow
+// lifts fine structure through the crown while shear pulls it away from the base.
 @if(MARCH) fn billow(a: i32, p: vec3<f32>, lod: f32) -> f32 {
-    let amp = sky.rows[2 + a * 2].w;
-    let q = p + sky.rows[0].yzw;
-    // Smoothstepped so a lump is a round dome, not a cone, and the creases between lumps stay shallow (no pitting).
-    var w1 = textureSampleLevel(noise3, noise_s, q / (amp * 34.0), lod).g;
-    var w2 = textureSampleLevel(noise3, noise_s, q / (amp * 15.0) + vec3<f32>(0.37), lod).b;
-    w1 = w1 * w1 * (3.0 - 2.0 * w1);
-    w2 = w2 * w2 * (3.0 - 2.0 * w2);
-    return -amp * (0.85 * w1 + 0.35 * w2 - 0.55);
+    let r = sky.rows[2 + a * 2];
+    let q = (p + sky.rows[0].yzw) / r.w;
+    let height = max(p.y - r.z, 0.0) / r.w;
+    let flow = vec3<f32>(0.020, 0.055, 0.009) * globals.time;
+    let broad = textureSampleLevel(noise3, noise_s, (q - flow) / 26.0, lod);
+    let warp = (broad.rgb - vec3<f32>(0.5)) * 2.2;
+    let fine = textureSampleLevel(noise3, noise_s,
+        (q + warp - flow * 1.55 - vec3<f32>(0.22, 0.0, 0.08) * height) / 12.0, lod);
+    let body = dot(broad.rgb, vec3<f32>(0.55, 0.29, 0.16));
+    let fringe = dot(fine.gba, vec3<f32>(0.54, 0.30, 0.16));
+    return r.w * clamp(2.1 * (0.47 - body) + 0.9 * (0.54 - fringe), -1.2, 1.2);
 }
 
 @if(MARCH) fn actor_full(a: i32, p: vec3<f32>, lod: f32) -> f32 {
@@ -457,7 +461,7 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
     if d > sky.rows[2 + a * 2].w * 1.6 {
         return d;
     }
-    return d + billow(a, p, lod);
+    return d + billow(a, p, lod) * (1.0 - smoothstep(1.2, 1.6, d / sky.rows[2 + a * 2].w));
 }
 
 @if(MARCH) fn march_actors(in: FullscreenVertexOutput, dir: vec3<f32>, duv: f32) -> vec4<f32> {
@@ -507,18 +511,22 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
                 break;
             }
         }
-        // Coverage: 1 on a hit, else from how close the ray passed (in pixels), so the silhouette is anti-aliased
-        // and a touch soft (a painted edge, not a cut-out).
-        // Edge softness varies (the references: firm lit crowns, wispy trailing bases): the width in pixels grows from
-        // the crown down to the base, broken by a slow noise, and each cloud has its own overall softness.
-        let pm = dir * t_min;
-        let hbm = clamp((pm.y - sky.rows[2 + a * 2].z) / max(c.w, 1.0), 0.0, 1.0);
-        let wisp_n = textureSampleLevel(weather_tex, noise_s, pm.xz * 0.00011 + vec2<f32>(0.37, 0.11), 0.0).r;
-        let soft_k = 0.7 + 0.6 * fract(c.w * 0.0137);
-        let edge_w = mix(7.0, 1.1, smoothstep(0.12, 0.55, hbm)) * mix(0.5, 1.4, wisp_n) * soft_k;
-        var alpha = select(1.0 - smoothstep(0.0, edge_w, min_px), 1.0, hit);
-        // Wisps are thin: they fade to a third rather than holding full cover across the soft band.
-        alpha *= select(mix(1.0, 0.55, smoothstep(1.1, 4.0, min_px)), 1.0, hit);
+        // Integrate the outer layer around the first crossing. Dense interiors
+        // saturate quickly while grazing rays transmit the sky through wisps.
+        let scale = sky.rows[2 + a * 2].w;
+        let surface = select(t_min, t, hit);
+        let feather = max(0.58 * scale, px * surface);
+        if !hit && min_px * px * surface >= feather {
+            continue;
+        }
+        var optical_depth = 0.0;
+        for (var j = 0; j < 6; j++) {
+            let along = surface + (f32(j) - 1.5) * feather * 0.85;
+            let sd = actor_full(a, dir * along, lod);
+            let density = 1.0 - smoothstep(-feather, feather, sd);
+            optical_depth += density * density;
+        }
+        var alpha = 1.0 - exp(-1.65 * optical_depth);
         let thin = 1.0 - clear_n * smoothstep(0.08, 0.14, fract(c.w * 0.0731 + 0.29));
         alpha *= thin * (1.0 - 0.25 * clear_n);
         let behind = front_px;
@@ -572,7 +580,7 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
         let top = smoothstep(0.05, 0.80, n.y) * mix(0.45, 1.0, sh) * smoothstep(0.18, 0.55, hb0) * (1.0 - 0.85 * nt);
         // The sun side as one broad mass: the ramp follows a normal blended toward the cloud's own centre-out
         // direction, so small billows shade a little and the big lit and shaded halves carry the form.
-        let nb = normalize(mix(n, normalize(p - c.xyz), 0.60));
+        let nb = normalize(mix(n, normalize(p - c.xyz), 0.24));
         let ramp = max(smoothstep(-0.15, 0.60, dot(nb, ln)) * mix(0.10, 1.0, sh), top * 0.55) * mix(0.20, 1.0, ao);
         let hb = clamp((p.y - sky.rows[2 + a * 2].z) / max(c.w, 1.0), 0.0, 1.0);
         let up = n.y * 0.5 + 0.5;
@@ -588,7 +596,7 @@ fn view_ray(uv: vec2<f32>) -> vec3<f32> {
         let shade_n = mix(shade_col, body_n, nt);
         var col = shade_n + params.sun.rgb * ramp * 0.48 * params.knob.x * (1.0 - 0.55 * nt);
         // Forward scatter at the silhouette toward the sun: a lit fringe that fades with the angle from the sun.
-        let fresnel = pow(1.0 - abs(dot(n, dir)), 3.0);
+        let fresnel = exp(-0.72 * optical_depth);
         col += params.sun.rgb * pow(max(cos_t, 0.0), 8.0) * fresnel * 0.35 * params.knob.w * (1.0 - smoothstep(0.0, 1.0, min_px)) * (1.0 - 0.9 * nt);
         // Moonlit silver (C19): the moon-facing edge of a cloud near the moon, none on the far side.
         let moon_side = pow(max(cos_t, 0.0), 2.0);

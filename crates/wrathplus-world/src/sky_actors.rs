@@ -8,8 +8,8 @@
 //! moon (`cloud_march.wesl` `march_actors`).
 //!
 //! Placement is procedural and stable: the sky is a grid of cells in a frame that drifts with the wind, and each cell
-//! holds at most one cloud chosen by a hash of the cell (type, size, turn, puff layout), so a cloud keeps its shape for
-//! as long as it is in view and moves rigidly with the wind. Coverage is the share of cells that hold a cloud, bent by a
+//! holds at most one cloud chosen by a hash of the cell (type, size, turn, puff layout), so each cloud grows and shears continuously
+//! as it travels with the wind. Coverage is the share of cells that hold a cloud, bent by a
 //! slow regional field so one side of the sky can be clear and another busy. Clouds drop with the planet's curvature
 //! and are spawned out past the horizon, so they never pop in view.
 
@@ -246,7 +246,7 @@ pub fn build(cam: Vec3, time: f32, cover: f32, layer: &CumulusLayer) -> Vec<[f32
         let h = hash(gx, gy, 6);
         let size = u(hash(gx, gy, 7));
         let roll = u(hash(gx, gy, 8));
-        let kind = if roll < layer.towers * 0.25 {
+        let kind = if roll < layer.towers * 0.58 {
             Kind::Tower
         } else if roll > 1.0 - layer.towers {
             Kind::Bank
@@ -260,7 +260,21 @@ pub fn build(cam: Vec3, time: f32, cover: f32, layer: &CumulusLayer) -> Vec<[f32
             Kind::Heap => layer.width[0] + (layer.width[1] - layer.width[0]) * size.powf(1.6),
         };
         let base = layer.base + 250.0 * (u(hash(gx, gy, 10)) - 0.5) - d * d / (2.0 * PLANET);
-        let puffs = shape(h, width, kind);
+        // Each updraft has its own phase. The base stays anchored while upper lobes
+        // expand, rise and lean downwind. Compute bounds after deformation.
+        let mut puffs = shape(h, width, kind);
+        let phase = time * (0.018 + 0.014 * size) + u(hash(gx, gy, 11)) * std::f32::consts::TAU;
+        let wind = Vec2::from_array(layer.wind).normalize_or_zero();
+        let lift = 0.5 + 0.5 * phase.sin();
+        for (i, puff) in puffs.iter_mut().enumerate() {
+            let crown = ((puff[1] + puff[3].abs()) / width).clamp(0.0, 1.0);
+            let curl = (phase * 1.7 + i as f32 * 2.4).sin();
+            let shear = width * crown * crown * (0.19 + 0.11 * phase.cos() + 0.07 * curl);
+            puff[0] += wind.x * shear;
+            puff[2] += wind.y * shear;
+            puff[1] *= 0.90 + crown * (0.56 * lift + 0.18 * cover + 0.12 * curl);
+            puff[3] *= 0.95 + 0.10 * lift + 0.10 * curl * crown;
+        }
         let world = at + drift;
         let o = Vec3::new(world.x - cam.x, base - cam.y, world.y - cam.z);
         let mut centre = Vec3::ZERO;
@@ -271,7 +285,7 @@ pub fn build(cam: Vec3, time: f32, cover: f32, layer: &CumulusLayer) -> Vec<[f32
         let billow = width * 0.05;
         let mut bound = 0.0f32;
         for p in &puffs {
-            bound = bound.max(Vec3::new(p[0], p[1], p[2]).distance(centre) + p[3].abs() * 1.3 + billow);
+            bound = bound.max(Vec3::new(p[0], p[1], p[2]).distance(centre) + p[3].abs() * 1.3 + 2.5 * billow);
         }
         let first = 1 + MAX_ACTORS * 2 + puff_at;
         for (k, p) in puffs.iter().enumerate() {

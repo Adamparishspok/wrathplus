@@ -366,7 +366,7 @@ fn march(pixel: vec2<f32>, depth: f32) -> Marched {
 // Screen-space ambient occlusion from the scene depth (round 4, contact grounding): the Classic lighting path has no ambient
 // term of its own to occlude, so the occlusion is multiplied over the finished frame in the composite. Twelve taps on a spiral
 // of about 1.4 yd world radius, a normal from the depth gradient, each tap counted by how far it rises above the surface
-// plane and faded by its distance (so a far wall does not darken a near floor); per-pixel rotation, no blur.
+// plane and faded by its distance (so a far wall does not darken a near floor); stable spiral with a short contact radius near the camera.
 @if(COMPOSITE) fn ao_at(pixel: vec2<i32>, depth: f32) -> f32 {
     if depth <= 0.0 || params.mist_color.a <= 0.0 {
         return 0.0;
@@ -393,29 +393,36 @@ fn march(pixel: vec2<f32>, depth: f32) -> Marched {
     if dot(n, view.world_position - p) < 0.0 {
         n = -n;
     }
-    let radius = params.ao_shape.x;
+    // The composite has no temporal filter. Keep the sample pattern continuous across pixels
+    // and fade out inside portrait range, where a distant shoulder can otherwise shade a cheek.
+    let near_weight = smoothstep(1.2, 7.0, dist);
+    let radius = params.ao_shape.x * mix(0.18, 0.72, near_weight);
     // World radius to pixels: clip_from_view[1][1] is the focal length over the half height.
     let px_per_yd = view.clip_from_view[1][1] * size.y * 0.5 / max(dist, 0.5);
     let r_px = clamp(radius * px_per_yd, 3.0, 56.0);
-    let rot = interleaved_noise(centre) * 6.2831853;
     var occ = 0.0;
     const TAPS: i32 = 12;
     for (var i = 0; i < TAPS; i++) {
         let f = (f32(i) + 0.5) / f32(TAPS);
-        let ang = rot + f * 6.2831853 * 2.4;
+        let ang = f32(i) * 2.399963;
         let rad = r_px * (0.15 + 0.85 * f);
         let tap = centre + vec2<f32>(cos(ang), sin(ang)) * rad;
+        if any(tap < vec2<f32>(0.0)) || any(tap >= size) {
+            continue;
+        }
         let td = load_depth(vec2<i32>(floor(tap)));
         if td <= 0.0 {
             continue;
         }
-        let v = world_at(tap, td) - p;
+        let v = world_at(floor(tap) + vec2<f32>(0.5), td) - p;
         let l = length(v);
         let rise = dot(n, v) / max(l, 1e-4) - 0.24; // sin of the angle above the surface, less a bias (fine foliage stays clear)
-        let range = 1.0 - smoothstep(radius * 0.6, radius * 1.8, l);
+        let range = 1.0 - smoothstep(radius * 0.22, radius, l);
         occ += max(rise, 0.0) * range;
     }
-    return clamp(occ / f32(TAPS) * params.ao_shape.y, 0.0, 1.0) * fade * params.mist_color.a;
+    let amount = occ / f32(TAPS) * params.ao_shape.y;
+    // Bound the loss of direct light even deep inside a clump of blades.
+    return 0.52 * (1.0 - exp(-1.65 * amount)) * near_weight * fade * params.mist_color.a;
 }
 
 // The surface normal from the depth gradient, facing the eye (the same construction as `ao_at`).
