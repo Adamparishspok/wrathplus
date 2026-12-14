@@ -2014,9 +2014,11 @@ fn seat_m2_riders(
             Entity,
             &crate::entities::mount::MountChild,
             &wrathplus_world::rig_anim::RigPose,
+            Option<&crate::app_core::session::ObjectStore>,
         ),
         Without<Follower>,
     >,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
     mut tfs: ParamSet<(
         Query<(&Transform, Option<&ChildOf>), Without<Follower>>,
         Query<&mut Transform, Without<Follower>>,
@@ -2031,7 +2033,8 @@ fn seat_m2_riders(
                 .ok()
                 .map(|(t, p)| (*t, p.map(ChildOf::parent)))
         };
-        for (rider, mount, rig) in &riders {
+        let aurenai_drop = crate::tuning::WorldTuning::get(&tuning).seat.aurenai_drop;
+        for (rider, mount, rig, store) in &riders {
             let anchor = rig.joints_root;
             if anchor == rider || followers.iter().any(|(f, ..)| f.unit == rider) {
                 continue;
@@ -2059,9 +2062,15 @@ fn seat_m2_riders(
             ) else {
                 continue;
             };
+            // Aurenai hold the hips higher over the seat than the Mount pose assumes (`aurenai_drop`).
+            let drop = if store.is_some_and(|s| s.0.unit_race() == Some(10)) {
+                aurenai_drop
+            } else {
+                0.0
+            };
             let at = crate::mount_seat::m2_seat(
                 &unit.mul_transform(j),
-                ftf.transform_point(s.translation),
+                ftf.transform_point(s.translation) - Vec3::Y * drop,
             );
             seats.push((anchor, at));
         }

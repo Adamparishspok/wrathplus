@@ -268,6 +268,9 @@ pub struct SeatTuning {
     pub swim_idle_hips: f32,
     /// A rider's hips joint over a saddled mount's `Saddle` joint (`mount_seat`), rider model units.
     pub hips_lift: f32,
+    /// How far an Aurenai (race 10) M2 rider's seat drops below the Saddle joint, yards: the blood-elf Mount pose
+    /// holds the hips higher over the attachment than the human's, so the rider hovers over the seat.
+    pub aurenai_drop: f32,
 }
 
 impl Default for SeatTuning {
@@ -280,6 +283,7 @@ impl Default for SeatTuning {
             swim_hips: 0.96,
             swim_idle_hips: 1.23,
             hips_lift: 0.352, // the Mount clip's hips over its seat (lab tools/mount_preview.py)
+            aurenai_drop: 0.15, // measured in the studio on the riding horse, both sexes: hips land in the saddle
         }
     }
 }
