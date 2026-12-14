@@ -23,6 +23,9 @@
 // blends with depth write off; magma and slime are opaque and write depth. Output is raw gamma.
 
 import bevy_pbr::render::mesh_functions;
+import bevy_pbr::render::pbr_types::pbr_input_new;
+import bevy_pbr::render::pbr_functions::apply_pbr_lighting;
+import bevy_pbr::render::mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT;
 import bevy_pbr::render::forward_io::Vertex;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -472,6 +475,26 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     let gold2 = vec3<f32>(1.0, 0.70, 0.36) * mix(vec3<f32>(1.0), wow_light.light_diffuse.rgb, 0.5);
     rgb = mix(rgb, gold2, col2 * (0.10 + 0.22 * path_k + 0.08 * rip2));
     rgb += vec3<f32>(1.0, 0.78, 0.45) * (pow(nhm, 36.0) * 0.38 + pow(nhf, 90.0) * 0.14) * col2 * select(1.0, 0.65, l2w && refl_on);
+
+    // `WOW_WATER_PBR=1` (path.w 5): the surface lit by Bevy's own lighting, the path our glTF props and the
+    // `WOW_TERRAIN_PBR` ground take: depth-coloured body, the swell normal, a smooth dielectric. The sun's highlight,
+    // cast shadows and the camera's sky environment map replace the hand-built sky mirror and glitter above; the lamp
+    // streaks, foam, waterline, haze and fog below still run. Default off.
+    if (w.path.w > 4.5) {
+        var pin = pbr_input_new();
+        pin.material.base_color = vec4<f32>(mix(shallow_c, deep_c, k), 1.0);
+        pin.material.perceptual_roughness = 0.12;
+        pin.material.metallic = 0.0;
+        pin.material.reflectance = vec3<f32>(0.35);
+        pin.frag_coord = in.clip_position;
+        pin.world_position = in.world_position;
+        pin.world_normal = vec3<f32>(0.0, 1.0, 0.0);
+        pin.N = n_mid;
+        pin.V = v;
+        pin.is_orthographic = false;
+        pin.flags = MESH_FLAGS_SHADOW_RECEIVER_BIT;
+        rgb = clamp(apply_pbr_lighting(pin).rgb * 0.7, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
 
     // Lamp and window light reflected as vertical glow streaks: each point light mirrored below the
     // surface, matched against the view ray with a narrow horizontal and long vertical spread,
