@@ -1,4 +1,5 @@
-// The vertex stage of every sky draw: bevy 0.18.1's `mesh.wgsl` vertex verbatim, minus the morph
+// The vertex stage of every sky draw: bevy's `mesh.wgsl` vertex (0.18.1; re-diffed against 0.20.1
+// `mesh.wesl` 2026-12-13: same but for the compressed-attribute decode, off by default), minus the morph
 // targets and skinning no sky mesh has, plus one line pinning clip z to the far plane. A
 // `MaterialExtension` replaces the whole stage, so this copy must track bevy's on upgrades.
 //

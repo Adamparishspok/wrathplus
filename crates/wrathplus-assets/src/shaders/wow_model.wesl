@@ -377,7 +377,7 @@ fn mcnk_cell_anchor(P: vec3<f32>) -> vec3<f32> {
     return clamp(1.0 - (d - start) / range, 0.0, 1.0);
 }
 
-// Bevy 0.18's `forward_io::Vertex` at Bevy's locations, plus the palette joints at 10/11 (appended
+// Bevy's `forward_io::Vertex` at Bevy's locations (0.18; unchanged in 0.20.1, re-diffed 2026-12-13), plus the palette joints at 10/11 (appended
 // by `WowModelExt::specialize` for a mesh with `ATTRIBUTE_WOW_JOINT_INDEX`) and the merged-blob
 // attributes at 12/13.
 struct WowVertex {

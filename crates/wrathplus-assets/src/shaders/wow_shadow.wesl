@@ -1,4 +1,6 @@
-// Plus shadow/depth-only prepass for WowModelExt, Bevy 0.18.1.
+// Plus shadow/depth-only prepass for WowModelExt. Vertex locations and FragmentOutput re-diffed
+// against bevy_pbr 0.20.1 `prepass/io.wesl` (2026-12-13): unchanged from 0.18.1 (0.20's compressed
+// attributes are off: bevy_gltf defaults to `MeshCompressionArgs::none()`, nothing here enables them).
 // Not a forward, deferred, normal-buffer or temporal-animation implementation. No registration
 // outside materials.rs: Classic has no world shadow sun. Bindings 90/100 and the StandardMaterial
 // bindings are reused; the complete WowLight ABI below MUST track wow_model.wgsl, including
