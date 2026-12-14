@@ -2,6 +2,7 @@
 //!
 //! - `WOW_AA` = `smaa` (default: the existing SMAA High that rides with SSAO), `taa`
 //!   (`TemporalAntiAliasing`, MSAA off), `fxaa`, or `off`.
+//! - `WOW_SHARPEN=<0..1>` (default off): `ContrastAdaptiveSharpening` on the world camera.
 //! - `WOW_CONTACT_SHADOWS=1` (default off): `ContactShadows` on the world camera and the sun
 //!   flagged for them; terrain and model shaders multiply Bevy's `calculate_contact_shadow` into
 //!   their own sun shadow.
@@ -46,20 +47,34 @@ fn contact_switch() -> bool {
     std::env::var("WOW_CONTACT_SHADOWS").is_ok_and(|v| v == "1")
 }
 
+/// `WOW_SHARPEN=<0..1>` (default off): Bevy's contrast-adaptive sharpening on the world camera, the usual partner of
+/// TAA's softness. 0.6 is Bevy's own default strength.
+fn sharpen_switch() -> Option<f32> {
+    std::env::var("WOW_SHARPEN").ok()?.parse::<f32>().ok().filter(|v| *v > 0.0).map(|v| v.min(1.0))
+}
+
 pub fn plugin(app: &mut App) {
+    let sharpen = sharpen_switch();
     let aa = aa_switch();
     let contact = contact_switch();
     let (pre_depth, pre_normal, pre_motion) = prepass_switch();
-    if aa == Aa::Smaa && !contact && !(pre_depth || pre_normal || pre_motion) {
+    if aa == Aa::Smaa && !contact && sharpen.is_none() && !(pre_depth || pre_normal || pre_motion) {
         return; // the defaults: nothing to change
     }
-    info!("builtin_fx: aa={aa:?} contact_shadows={contact} prepass depth={pre_depth} normal={pre_normal} motion={pre_motion}");
+    info!("builtin_fx: aa={aa:?} sharpen={sharpen:?} contact_shadows={contact} prepass depth={pre_depth} normal={pre_normal} motion={pre_motion}");
     app.add_systems(
         PostUpdate,
         (
             move |mut commands: Commands, cams: Query<Entity, Added<WorldCamera>>| {
                 for cam in &cams {
                     let mut e = commands.entity(cam);
+                    if let Some(strength) = sharpen {
+                        e.insert(bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening {
+                            enabled: true,
+                            sharpening_strength: strength,
+                            denoise: false,
+                        });
+                    }
                     match aa {
                         Aa::Smaa => {}
                         Aa::Taa => {
