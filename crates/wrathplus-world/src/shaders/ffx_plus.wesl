@@ -141,8 +141,13 @@ fn combine_body(uv: vec2<f32>, frag_coord: vec2<f32>) -> vec4<f32> {
     @if(PLUS_COLOUR_GRADING) colour *= split;
     @if(PLUS_COLOUR_GRADING) let c01 = clamp(colour, vec3<f32>(0.0), vec3<f32>(1.0));
     @if(PLUS_COLOUR_GRADING) colour = mix(colour, c01 * c01 * (3.0 - 2.0 * c01), 0.08);
-    // A linear HDR world frame leaves here unclamped: Bevy's bloom and tonemapper (which run after this pass) take the
-    // light above 1, and Bevy's tonemapping pass dithers. Only the ghost's grey look below still clamps.
+    // Keep the HDR world linear until Bevy tonemaps it. The gamma-space death
+    // combine clips both midtones and highlights here, erasing the road and actors.
+    @if(LINEAR_IN) if (ffx.lane.y > 0.0) {
+        let luminance = dot(max(colour, vec3<f32>(0.0)), vec3<f32>(0.2126, 0.7152, 0.0722));
+        let spirit = luminance * vec3<f32>(0.48, 0.83, 1.12);
+        return vec4<f32>(spirit, scene.a);
+    }
     @if(LINEAR_IN) if (ffx.lane.y <= 0.0) {
         return vec4<f32>(max(colour, vec3<f32>(0.0)), scene.a);
     }
