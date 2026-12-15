@@ -70,6 +70,12 @@ pub fn plugin(app: &mut App) {
             move |mut commands: Commands, cams: Query<Entity, Added<WorldCamera>>| {
                 for cam in &cams {
                     let mut e = commands.entity(cam);
+                    // Bevy's GPU occlusion culling (on by default; `WOW_OCCLUSION=0` off): meshes hidden behind what the
+                    // depth prepass drew are not drawn again in the main pass. Needs the depth prepass, which TAA and
+                    // contact shadows already bring.
+                    if (aa == Aa::Taa || contact || pre_depth) && std::env::var("WOW_OCCLUSION").as_deref() != Ok("0") {
+                        e.insert(bevy::render::occlusion_culling::OcclusionCulling);
+                    }
                     if let Some(strength) = sharpen {
                         e.insert(bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening {
                             enabled: true,
