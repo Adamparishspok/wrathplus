@@ -334,6 +334,10 @@ fn build_light_data(
     let m2 = m2.map_or_else(|| M2Look::default().with_env(), |m| *m);
     // `.w`: the LAB_LIGHT2 switch the terrain, model and static shaders read for their sky-vs-ground ambient (0 = stock).
     fresh.points[2 * MAX_POINT_LIGHTS - 1] = [m2.rim, m2.form, m2.spec, if crate::light2_on() { 1.0 } else { 0.0 }];
+    // `points[510]` (the second row of the slot the truncation above keeps free): `.x` the exposure of old-format models
+    // lit by Bevy's lighting (`wow_model.wesl`, ECO9), 0 = the old WoW light sum. On by default since 2026-12-14;
+    // `WOW_MODEL_PBR=0` turns it off, `WOW_MODEL_PBR_GAIN` (0 to 4, default 0.8) sets the exposure.
+    fresh.points[2 * MAX_POINT_LIGHTS - 2] = [model_pbr_gain(), 0.0, 0.0, 0.0];
     // `WOW_POINTS_DUMP=1` prints the nearest 8 packed lights once a second; `=frame` every frame,
     // which a pool that changes frame to frame needs.
     static POINTS_DUMP: std::sync::OnceLock<Option<std::ffi::OsString>> =
@@ -429,6 +433,17 @@ fn upload_light(
         return;
     };
     queue.write_buffer(&buffer.0, 0, bytemuck::bytes_of(&data.0));
+}
+
+/// The old-format model shader's Bevy-lighting exposure (`points[510].x`, see `build_light_data`); 0 is the old light sum.
+fn model_pbr_gain() -> f32 {
+    static GAIN: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *GAIN.get_or_init(|| {
+        if std::env::var("WOW_MODEL_PBR").as_deref() == Ok("0") {
+            return 0.0;
+        }
+        std::env::var("WOW_MODEL_PBR_GAIN").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.8).clamp(0.0, 4.0)
+    })
 }
 
 #[cfg(test)]

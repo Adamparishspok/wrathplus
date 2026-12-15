@@ -28,6 +28,7 @@ import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_
 import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE;
 @if(WOW_CAMERA_MOTION) import bevy_pbr::prepass::bindings::previous_view_uniforms;
 @if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::mesh_view_bindings::lights;
+@if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::pbr_functions::apply_pbr_lighting;
 @if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::shadows::fetch_directional_shadow;
 @if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT;
 @if(!WOW_CAMERA_NORMAL) import bevy_pbr::render::shadows::get_cascade_index;
@@ -1127,6 +1128,42 @@ fn fragment(in: WowVsOut, @builtin(front_facing) is_front: bool) -> WowFragOut {
         let wf = pow(1.0 - clamp(dot(n_lit, wv), 0.0, 1.0), 3.0);
         lit_rgb *= 1.0 - 0.20 * wet_m;
         lit_rgb += wow_light.fog_color.rgb * (wet_m * (0.05 + 0.22 * wf) * (0.4 + 0.6 * wn_up));
+    }
+    // Bevy's lighting on old-format models (ECO9, 2026-12-14; `points[510]` = [gain, 0, 0, 0], 0 = the old lighting
+    // above): exterior lit batches of M2 doodads, creatures and WMO exteriors take the sun, its cast and contact shadows,
+    // the ambient and environment light and Bevy's point lights through `apply_pbr_lighting`, as the ground (terrain.wesl)
+    // and our glTF props do. Texture combiners, animation, alpha and fog are unchanged; only the light sum is swapped.
+    // On the linear HDR frame (row 20.y) the albedo is decoded, lit in linear light and encoded once, unclamped, for the
+    // fog below and the exit decode. Unlit, additive, Mod/Mod2x, interior, rig and UI-booth batches keep the old law
+    // (the booth buffer keeps `sh_c16.w` zero).
+    @if(!WOW_CAMERA_NORMAL) {
+        let pbr_gain = wow_light.points[510].x;
+        let blend_bits = u32(m.clutter_fade.z) & (4u | 128u | 256u);
+        let unified = is_wmo && m.wmo_unified.w > 0.5;
+        if (pbr_gain > 0.0 && wow_light.sh_c16.w > 0.5 && !is_emissive && !is_interior && !is_rig && !unified
+                && blend_bits == 0u) {
+            var pa = albedo * inst_tint;
+            @if(VERTEX_COLORS) if (is_wmo) {
+                pa = base.rgb * m.tint.rgb; // the MOCV fold stays on as baked occlusion
+            }
+            let wet_p = select(0.0, clamp(wow_light.point_count.z - 1.0, 0.0, 1.0), wow_light.point_count.z > 0.5);
+            pa *= 1.0 - 0.20 * wet_p;
+            let lin_p = linear_frame_on();
+            var pin = pbr_input;
+            pin.material.base_color = vec4<f32>(select(pa, frame_rgb(pa), lin_p), base_color.a);
+            pin.material.metallic = 0.0;
+            pin.material.perceptual_roughness = mix(0.85, 0.45, wet_p);
+            pin.material.reflectance = vec3<f32>(mix(0.2, 0.35, wet_p));
+            pin.material.emissive = vec4<f32>(0.0);
+            pin.world_normal = n_lit;
+            pin.N = n_lit;
+            var pl = max(apply_pbr_lighting(pin).rgb, vec3<f32>(0.0));
+            if (lin_p) {
+                pl = select(1.055 * pow(pl, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055), pl * 12.92, pl <= vec3<f32>(0.0031308));
+            }
+            // The hover/target highlight and the WMO window night glow still add in gamma, as above.
+            lit_rgb = pl * pbr_gain + pa * (highlight + sidn_e);
+        }
     }
     var rgb = select(lit_rgb, unlit_rgb, is_emissive) + stage_add;
     if (is_wmo && m.wmo_unified.w > 0.5) {
