@@ -253,7 +253,7 @@ pub(super) fn face_halos(
     mut materials: ResMut<Assets<StandardMaterial>>,
     camera: Query<&GlobalTransform, With<WorldCamera>>,
     owners: Query<(), With<GlowBuilding>>,
-    mut halos: Query<(Entity, &Halo, &mut Transform)>,
+    mut halos: Query<(Entity, &Halo, &mut Transform, &mut Visibility)>,
 
 ) {
     let (Some(halo), Some(l), Ok(cam)) = (halo, lighting, camera.single()) else { return };
@@ -262,7 +262,7 @@ pub(super) fn face_halos(
         m.base_color = Color::linear_rgba(GOLD[0] * 0.9, GOLD[1] * 0.9, GOLD[2] * 0.9, k.min(1.0) * 0.55);
     }
     let eye = cam.translation();
-    for (e, h, mut tf) in &mut halos {
+    for (e, h, mut tf, mut vis) in &mut halos {
         if owners.get(h.owner).is_err() {
             commands.entity(e).despawn();
             continue;
@@ -271,7 +271,12 @@ pub(super) fn face_halos(
         tf.translation = h.pos;
         tf.look_at(eye, Vec3::Y);
         // Far windows (the castle at ~700 yd) read from the emissive mask alone: no card.
-        tf.scale = if d > HALO_FAR { Vec3::ZERO } else { Vec3::splat((d * 0.016).clamp(h.size * 0.3, h.size * 1.1)) };
+        if d > HALO_FAR {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        vis.set_if_neq(Visibility::Inherited);
+        tf.scale = Vec3::splat((d * 0.016).clamp(h.size * 0.3, h.size * 1.1));
     }
 }
 

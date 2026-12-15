@@ -469,7 +469,7 @@ pub(super) fn animate_far(
     mut materials: ResMut<Assets<StandardMaterial>>,
     camera: Query<&GlobalTransform, With<WorldCamera>>,
     mut lamps: Query<(&GlobalTransform, &FarOf, &mut WorldPointLight)>,
-    mut cards: Query<(&FarCard, &ChildOf, &mut Transform)>,
+    mut cards: Query<(&FarCard, &ChildOf, &mut Transform, &mut Visibility)>,
 ) {
     let (Some(l), Some(fa), Ok(cam)) = (lighting, assets, camera.single()) else { return };
     let ft = crate::tuning::WorldTuning::get(&tuning).flames;
@@ -490,7 +490,7 @@ pub(super) fn animate_far(
         wl.color = m2_color([f.color[0] * ft.tint[0], f.color[1] * ft.tint[1], f.color[2] * ft.tint[2]]);
         let _ = (gt, f.base);
     }
-    for (card, parent, mut tf) in &mut cards {
+    for (card, parent, mut tf, mut vis) in &mut cards {
         let Ok((gt, f, _)) = lamps.get(parent.parent()) else { continue };
         let p = gt.translation();
         let d = eye.distance(p).max(1.0);
@@ -509,6 +509,12 @@ pub(super) fn animate_far(
         let fade = if f.window { win } else if card.0 == 0 { near } else { 0.45 + 0.55 * near };
         let wk = if f.window { (lamp_win / lamp.max(1e-3)).min(1.0) } else { 1.0 }; // a rain deck lights lanterns, not windows
         let s = size * fade * wk * (1.0 + 0.06 * f.flicker * w);
+        // A collapsed quad still runs the vertex shader with a singular normal matrix.
+        if s <= 0.0 {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        vis.set_if_neq(Visibility::Inherited);
         *tf = Transform::from_translation(Vec3::ZERO)
             .looking_at(eye - p, Vec3::Y)
             .with_scale(Vec3::splat(s));
