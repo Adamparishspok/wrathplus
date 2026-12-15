@@ -38,6 +38,24 @@ pub(super) fn cap_image_cutout(img: &mut Image, max: u32, cutoff: Option<f32>) -
     }
 }
 
+/// A model texture that arrived block-compressed with its mip chain (KTX2 BC7, tools/model_opt.py): trilinear, anisotropic 8 like
+/// [`apply`] gives the capped ones, nothing to cap. False for anything else.
+pub(super) fn sample_compressed(img: &mut Image) -> bool {
+    if !img.is_compressed() || img.texture_descriptor.mip_level_count < 2 {
+        return false;
+    }
+    let mut d = match &img.sampler {
+        ImageSampler::Descriptor(d) => d.clone(),
+        _ => ImageSamplerDescriptor::default(),
+    };
+    d.mipmap_filter = ImageFilterMode::Linear;
+    d.min_filter = ImageFilterMode::Linear;
+    d.mag_filter = ImageFilterMode::Linear;
+    d.anisotropy_clamp = 8;
+    img.sampler = ImageSampler::Descriptor(d);
+    true
+}
+
 /// True when the cap would touch the image: on, RGBA8, one layer, no mips yet, bytes present and whole.
 fn eligible(img: &Image, max: u32) -> bool {
     let (ow, oh) = (img.texture_descriptor.size.width, img.texture_descriptor.size.height);

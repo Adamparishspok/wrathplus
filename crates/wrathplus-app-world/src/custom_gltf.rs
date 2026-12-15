@@ -50,6 +50,7 @@ mod scatter;
 mod spells;
 mod swirl;
 mod texcap;
+pub(crate) mod prop_lod;
 pub(crate) mod tree_lod;
 mod trunks;
 pub(crate) mod unit_anim;
@@ -240,6 +241,8 @@ impl Plugin for CustomGltfPlugin {
             } else {
                 app.add_systems(Update, (place_props, scatter::stream_scatter, cull_far_props, indoors).chain());
             }
+            app.init_resource::<prop_lod::PropLodCounts>()
+                .add_systems(Update, (prop_lod::stream_prop_lod, prop_lod::prop_lod_stat).after(place_props));
             // the TREELOD_STAT line (visible mesh counts) is logged with the feature off too, for the before numbers
             app.init_resource::<tree_lod::LodCounts>().add_systems(Update, tree_lod::lod_stat);
             app.add_systems(Startup, flames::init_far);
@@ -669,17 +672,32 @@ fn place_props(
     // Trees and ground clutter stream by distance (tree_lod.rs); WOW_TREE_LOD=0 spawns them all here as before.
     let (streamed, here): (Vec<_>, Vec<_>) = here.into_iter().partition(|p| tree_lod::streams(p));
     commands.insert_resource(tree_lod::LodProps::new(streamed.iter().map(|p| p.clone().into_owned()).collect()));
-    if here.is_empty() && streamed.is_empty() {
+    // Rocks, walls, bushes and the like with lower-detail copies stream their levels by distance (prop_lod.rs).
+    let (lodded, here): (Vec<_>, Vec<_>) = here.into_iter().partition(|p| prop_lod::streams(p, layout));
+    commands.insert_resource(prop_lod::PropLodProps::new(lodded.iter().map(|p| p.clone().into_owned()).collect()));
+    if here.is_empty() && streamed.is_empty() && lodded.is_empty() {
         return;
     }
     for p in &here {
         spawn_prop(&mut commands, &assets, layout, p);
     }
-    info!("custom_gltf: placed {} props on map {} ({} more streamed by tree_lod)", here.len(), map.0, streamed.len());
+    info!(
+        "custom_gltf: placed {} props on map {} ({} more streamed by tree_lod, {} by prop_lod)",
+        here.len(),
+        map.0,
+        streamed.len(),
+        lodded.len()
+    );
 }
 
 /// One layout prop: its scene, flame socket, gain, glow, ambient clip, colliders and indoor box.
 fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p: &Prop) -> Entity {
+    spawn_prop_level(commands, assets, layout, p, 0)
+}
+
+/// [`spawn_prop`] at detail level `lod`: 0 the full prop (every behaviour below), 1 and 2 only the drawn scene of the model's
+/// lower-detail copy (`prop_lod.rs`; no colliders, flames or indoor box: level 0 owns them).
+fn spawn_prop_level(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p: &Prop, lod: u8) -> Entity {
     let at = wrathplus_assets::coords::wow_to_bevy(p.pos);
     let mut tf = Transform::from_translation(at)
         .with_rotation(p.rotation())
@@ -711,9 +729,27 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
     };
     let mut e = commands.spawn((PlacedProp, CustomModel, key, tf, Visibility::default()));
     if !p.model.is_empty() {
+        // `X.opt.glb` (KTX2 textures, LOD scenes; tools/model_opt.py) when it exists, scene `lod` of it.
+        let src = prop_lod::opt_model(&p.model);
         e.insert(WorldAssetRoot(
-            assets.load(GltfAssetLabel::Scene(0).from_asset(format!("custom://{}", p.model))),
+            assets.load(GltfAssetLabel::Scene(lod as usize).from_asset(format!("custom://{src}"))),
         ));
+    }
+    if lod > 0 {
+        if let Some(g) = layout.gain.get(&p.model) {
+            e.insert(PropGain(*g));
+        }
+        if let Some(f) = p.glow.or_else(|| glow::auto_factor(&p.model, &p.kind, p.pos)) {
+            e.insert(glow::PropGlow(f.clamp(0.0, 1.0)));
+        }
+        if p.terrain_rock && std::env::var("WOW_TERRAIN_ROCK").as_deref() != Ok("0") {
+            e.insert(terrain_rock::TerrainRock);
+        }
+        e.observe(make_unlit);
+        if (p.kind == "rimcliff" || p.model.contains("cliff") || p.model.contains("rock_ledge")) && cliff_look_on() {
+            e.observe(cliff_look);
+        }
+        return e.id();
     }
     if let Some(def) = layout.flames.get(p.flame.as_deref().unwrap_or(&p.model)) {
         // Open air: the layout's own map, or the continent it is grafted onto (graft copies carry map = graft target).
@@ -1128,8 +1164,11 @@ pub(crate) fn make_unlit(
                     .and_then(|t| images.get_mut(t))
                 {
                     let f = &mut img.texture_descriptor.format;
-                    if *f == TextureFormat::Rgba8UnormSrgb {
-                        *f = TextureFormat::Rgba8Unorm;
+                    // KTX2 models (tools/model_opt.py) store the same gamma bytes as BC7: the same flip.
+                    match *f {
+                        TextureFormat::Rgba8UnormSrgb => *f = TextureFormat::Rgba8Unorm,
+                        TextureFormat::Bc7RgbaUnormSrgb => *f = TextureFormat::Bc7RgbaUnorm,
+                        _ => {}
                     }
                 }
                 let cap = texcap::tex_max();
@@ -1142,7 +1181,9 @@ pub(crate) fn make_unlit(
                                 AlphaMode::Mask(c) if m.base_color_texture.as_ref().is_some_and(|b| b.id() == t.id()) => Some(c),
                                 _ => None,
                             };
-                            if texcap::async_on() {
+                            if texcap::sample_compressed(&mut *img) {
+                                // KTX2 with its own mips: nothing to cap
+                            } else if texcap::async_on() {
                                 cap_jobs.queue(t.id(), &mut *img, cap, cutout);
                             } else {
                                 texcap::cap_image_cutout(&mut *img, cap, cutout);
