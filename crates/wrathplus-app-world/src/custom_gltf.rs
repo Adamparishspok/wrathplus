@@ -695,6 +695,15 @@ fn spawn_prop(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p:
     spawn_prop_level(commands, assets, layout, p, 0)
 }
 
+impl Layout {
+    fn outdoor(&self, map: Option<u32>) -> bool {
+        // Open air: the layout's own map, or the continent it is grafted onto (graft copies carry map = graft target).
+        static GRAFT_TO: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+        let graft_to = *GRAFT_TO.get_or_init(|| read_graft().map(|g| g.to));
+        map.is_none_or(|m| m == self.map || Some(m) == graft_to)
+    }
+}
+
 /// [`spawn_prop`] at detail level `lod`: 0 the full prop (every behaviour below), 1 and 2 only the drawn scene of the model's
 /// lower-detail copy (`prop_lod.rs`; no colliders, flames or indoor box: level 0 owns them).
 fn spawn_prop_level(commands: &mut Commands, assets: &AssetServer, layout: &Layout, p: &Prop, lod: u8) -> Entity {
@@ -752,10 +761,7 @@ fn spawn_prop_level(commands: &mut Commands, assets: &AssetServer, layout: &Layo
         return e.id();
     }
     if let Some(def) = layout.flames.get(p.flame.as_deref().unwrap_or(&p.model)) {
-        // Open air: the layout's own map, or the continent it is grafted onto (graft copies carry map = graft target).
-        static GRAFT_TO: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-        let graft_to = *GRAFT_TO.get_or_init(|| read_graft().map(|g| g.to));
-        e.insert(flames::FlameSocket::new(def, p.map.is_none_or(|m| m == layout.map || Some(m) == graft_to)));
+        e.insert(flames::FlameSocket::new(def, layout.outdoor(p.map)));
     }
     if let Some(g) = layout.gain.get(&p.model) {
         e.insert(PropGain(*g));

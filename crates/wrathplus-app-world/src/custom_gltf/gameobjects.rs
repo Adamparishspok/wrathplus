@@ -53,6 +53,8 @@ pub(super) struct GoArt;
 pub(super) fn dress_gameobjects(
     mut commands: Commands,
     assets: Res<AssetServer>,
+    layout: Option<Res<super::LoadedLayout>>,
+    map: Option<Res<wrathplus_world::world_map::CurrentMap>>,
     gos: Query<(Entity, &crate::net::NetEntity, Option<&GoDressed>)>,
     art: Query<(Entity, &ChildOf), With<GoArt>>,
 ) {
@@ -89,6 +91,14 @@ pub(super) fn dress_gameobjects(
             ChildOf(go),
         ));
         e.observe(super::make_unlit).observe(pickable);
+        // Only opt in by display: a lantern mesh also dresses unlit objects.
+        // The art owns the socket so replacement and despawn remove the fire.
+        if let (Some(layout), Some(display)) = (&layout, net.display_id) {
+            if let Some(def) = layout.0.flames.get(&format!("go:{display}")) {
+                let outdoor = layout.0.outdoor(map.as_ref().map(|m| m.0));
+                e.insert(super::flames::FlameSocket::new(def, outdoor));
+            }
+        }
         if solid {
             e.insert(avian3d::prelude::ColliderConstructorHierarchy::new(
                 avian3d::prelude::ColliderConstructor::ConvexHullFromMesh,
