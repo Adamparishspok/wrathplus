@@ -215,7 +215,9 @@ impl FogMarch {
         out[ao_at..ao_at + 4].copy_from_slice(&[self.ao_radius.clamp(0.3, 6.0), self.ao_gain.clamp(0.0, 8.0), self.aerial_ext.max(0.0), self.aerial_start.max(0.0)]);
         out[ao_at + 4..ao_at + 8].copy_from_slice(&[self.aerial[0], self.aerial[1], self.aerial[2], self.aerial[3].clamp(0.0, 1.0)]);
         out[ao_at + 8..ao_at + 12].copy_from_slice(&[self.wet_sky[0], self.wet_sky[1], self.wet_sky[2], self.wet.clamp(0.0, 1.0)]);
-        out[ao_at + 12..ao_at + 16].copy_from_slice(&[self.wet2.clamp(0.0, 1.0), 0.0, 0.0, 0.0]);
+        // l2c.y = 1 on the linear HDR frame: the composite decodes its gamma light before it lands on the linear scene.
+        let lin = if crate::modern_lighting::linear_frame() { 1.0 } else { 0.0 };
+        out[ao_at + 12..ao_at + 16].copy_from_slice(&[self.wet2.clamp(0.0, 1.0), lin, 0.0, 0.0]);
         out
     }
 }

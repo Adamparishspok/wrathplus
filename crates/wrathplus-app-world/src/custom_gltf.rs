@@ -1497,7 +1497,21 @@ fn sync_model_light(
         }
         return;
     };
-    let color = |c: [f32; 3], k: f32| Color::linear_rgb(c[0] * k, c[1] * k, c[2] * k);
+    // The linear HDR frame (`modern_lighting::linear_frame`, the default on our map): the Light.dbc colours are gamma
+    // bytes, so the sun, ambient and hemisphere light are decoded, as the albedo is (`hdr.rs`), and the frame matches the
+    // gamma one where lights and albedo multiply. The gamma frame takes the raw bytes as before.
+    // Hue kept: the brightest channel is decoded and the others scale with it. A per-channel decode turns the dusk sun red
+    // and the bluish rain light near black (seen in client, 2026-12-14).
+    let dec = |c: [f32; 3]| {
+        if !wrathplus_world::modern_lighting::linear_frame() {
+            return c;
+        }
+        let d = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let m = c[0].max(c[1]).max(c[2]);
+        let hue = if m > 0.0 { d(m) / m } else { 0.0 };
+        c.map(|v| v * hue)
+    };
+    let color = |c: [f32; 3], k: f32| { let c = dec(c); Color::linear_rgb(c[0] * k, c[1] * k, c[2] * k) };
     // Day fill (`[model_light] day_fill`): shaded faces get only the ambient, and at the zone's own ambient a wall in
     // shade sat near black at noon (ChatGPT on the castle: "darkest values only in recesses, stronger sky fill").
     // Weighted by the sun's strength, so night keeps its dark ambient.
@@ -1505,13 +1519,12 @@ fn sync_model_light(
     let day = ((sun_peak - 0.25) / 0.30).clamp(0.0, 1.0);
     let ambient_gain = t.ambient_gain.max(0.0) * (1.0 + t.day_fill.max(0.0) * day * day * (3.0 - 2.0 * day));
     let k = clamp_scale(l.ambient, l.diffuse, ambient_gain, t.sun_gain);
+    // The gains and the clamp scale `k` multiply gamma values; on the linear HDR frame a gamma scale `s` is `s^2.4` of light.
+    let lin_s = |s: f32| if wrathplus_world::modern_lighting::linear_frame() { s.max(0.0).powf(2.4) } else { s };
     let lux = SUN_UNITS
         * std::f32::consts::PI
         * LUX_PER_UNIT
-        * t.sun_gain.max(0.0)
-        * k
-        * if inside.0 { INDOOR_SUN } else { 1.0 }
-        * wet;
+        * lin_s(t.sun_gain.max(0.0) * k * if inside.0 { INDOOR_SUN } else { 1.0 } * wet);
     let mut shadow_sun = false;
     for mut sun in &mut shadow_suns {
         if sun.shadow_maps_enabled {
@@ -1548,7 +1561,7 @@ fn sync_model_light(
         color(l.ambient, 1.0)
     };
     let brightness =
-        LUX_PER_UNIT * AMBIENT_UNITS * if warm_indoors { t.ambient_gain.max(0.0) * 0.6 } else { ambient_gain * k * wet };
+        LUX_PER_UNIT * AMBIENT_UNITS * lin_s(if warm_indoors { t.ambient_gain.max(0.0) * 0.6 } else { ambient_gain * k * wet });
     // Hemisphere ambient (`[model_light] hemi`): part of the flat ambient moves into a directional term carried by the
     // camera's diffuse environment cube (glass.rs): cool sky on up-facing faces, warm ground bounce on down-facing ones,
     // warm light from the sun's side when it is low. Day only, outdoors only.
@@ -1556,10 +1569,11 @@ fn sync_model_light(
     let brightness = brightness * (1.0 - 0.35 * h);
     let toward = -travel;
     let low = 1.0 - ((toward.y - 0.15) / 0.45).clamp(0.0, 1.0);
+    let (la, ld) = (dec(l.ambient), dec(l.diffuse));
     let want_hemi = HemiAmbient {
-        up: [0, 1, 2].map(|i| l.ambient[i] * [0.90, 0.97, 1.14][i] * brightness * 0.9 * h),
-        down: [0, 1, 2].map(|i| (l.ambient[i] + l.diffuse[i] * toward.y.max(0.0)) * [0.50, 0.44, 0.34][i] * brightness * 0.24 * h),
-        side: [0, 1, 2].map(|i| l.diffuse[i] * brightness * 0.55 * h * low),
+        up: [0, 1, 2].map(|i| la[i] * [0.90, 0.97, 1.14][i] * brightness * 0.9 * h),
+        down: [0, 1, 2].map(|i| (la[i] + ld[i] * toward.y.max(0.0)) * [0.50, 0.44, 0.34][i] * brightness * 0.24 * h),
+        side: [0, 1, 2].map(|i| ld[i] * brightness * 0.55 * h * low),
         sun: Vec3::new(toward.x, 0.0, toward.z).try_normalize().unwrap_or(Vec3::X),
     };
     if *hemi != want_hemi {

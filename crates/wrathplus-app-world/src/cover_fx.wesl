@@ -145,7 +145,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     @if(VERTEX_UVS_B && VERTEX_COLORS) if in.color.a < 0.5 {
         let g_ao = mix(0.78, 1.0, smoothstep(0.0, 0.22, in.uv_b.y));
         let tie = vec3<f32>(1.0 + 0.10 * drift, 1.0, 1.0 - 0.12 * drift) * (1.0 + 0.30 * bank * far_k);
-        rgb = in.color.rgb * tie * g_ao / ao;
+        // The linear HDR frame (`params.x` 2): the vertex colours are the ground's gamma values; decode them.
+        var vc = in.color.rgb;
+        if cover.params.x > 1.5 {
+            vc = select(pow((vc + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), vc / 12.92, vc <= vec3<f32>(0.04045));
+        }
+        rgb = vc * tie * g_ao / ao;
     }
     @if(VERTEX_UVS_B) pbr_input.material.base_color = vec4<f32>(rgb * ao, pbr_input.material.base_color.a);
     // Field grass stands in the ground's own shadow-map depth: under a low sun every blade read as shadowed by the

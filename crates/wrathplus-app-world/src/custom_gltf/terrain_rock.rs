@@ -169,7 +169,9 @@ pub(super) fn retune(
     // sky fill and a little ground bounce, so a rock's far side at dusk is shaded, not black (PS21 lake dusk).
     static FILL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let fill = if *FILL.get_or_init(|| std::env::var("LAB_ROCK_FILL").as_deref() != Ok("0")) { 1.0 } else { 0.0 };
-    let want = [params_of(&t), Vec3::from(amb).extend(0.0), Vec3::from(dif).extend(0.0), dir.extend(fill)];
+    // `ambient.w` = 1 on the linear HDR frame: the shader decodes its gamma result at the exit, as the terrain does.
+    let lin = if wrathplus_world::modern_lighting::linear_frame() { 1.0 } else { 0.0 };
+    let want = [params_of(&t), Vec3::from(amb).extend(lin), Vec3::from(dif).extend(0.0), dir.extend(fill)];
     if *applied == Some(want) {
         return;
     }

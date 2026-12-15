@@ -51,7 +51,7 @@ struct FogMarchParams {
     l2a: vec4<f32>,
     // LAB_LIGHT2 wet world: rgb the sky colour the wet ground mirrors, a wetness 0..1 (0 dry; also switches the finer rain streaks).
     l2b: vec4<f32>,
-    // LAB_RAINFX2: x on (1) / off (0); the rest spare.
+    // LAB_RAINFX2: x on (1) / off (0); y the linear HDR frame (1: decode the light added at the composite); zw spare.
     l2c: vec4<f32>,
 }
 
@@ -542,6 +542,15 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
     }
     var fog = sum / weight;
+    // The linear HDR frame (l2c.y): every colour added here is a gamma colour; decode each one where it is added. The
+    // march's own light is premultiplied by its cover (1 - a): decode the colour it stands for, then premultiply again.
+    let lin_f = params.l2c.y > 0.5;
+    if lin_f {
+        let cover = 1.0 - fog.a;
+        if cover > 1e-3 {
+            fog = vec4<f32>(fog_lin(min(max(fog.rgb, vec3<f32>(0.0)) / cover, vec3<f32>(4.0))) * cover, fog.a);
+        }
+    }
     // Contact occlusion over the finished frame: it darkens what the fog leaves of the scene.
     fog.a *= 1.0 - ao_at(pixel, depth);
     // LAB_LIGHT2: aerial perspective and the wet world, on solid surfaces (the sky is not touched).
@@ -552,7 +561,7 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         if params.l2a.a > 0.0 {
             // Cool haze that grows with distance: scene * (1 - t) + haze * t, applied under the fog's own blend.
             let t = (1.0 - exp(-max(reach_l2 - params.ao_shape.w, 0.0) * params.ao_shape.z)) * params.l2a.a;
-            fog = vec4<f32>(fog.rgb + params.l2a.rgb * (t * fog.a), fog.a * (1.0 - t));
+            fog = vec4<f32>(fog.rgb + fog_frame(params.l2a.rgb, lin_f) * (t * fog.a), fog.a * (1.0 - t));
         }
         let wet = params.l2b.a;
         if wet > 0.0 && reach_l2 < 260.0 {
@@ -585,11 +594,13 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
                     let d = wp.xz - lamp.xz;
                     let r = 2.4 + max(lamp.y - wp.y, 0.0) * 0.9;
                     let k = exp(-dot(d, d) / (r * r)) * lamp.w;
-                    glow += params.lamp_color.rgb * k;
+                    glow += fog_frame(params.lamp_color.rgb, lin_f) * k;
                 }
                 glow *= flat_g * (0.10 + 0.9 * pud) * wet * near * 0.55;
             }
-            fog = vec4<f32>(fog.rgb + params.l2b.rgb * (refl * fog.a) + glow * fog.a, fog.a * (1.0 - dark));
+            // (A gamma darkening `1 - dark` is its 2.4th power in linear light.)
+            let keep = select(1.0 - dark, pow(max(1.0 - dark, 0.0), 2.4), lin_f);
+            fog = vec4<f32>(fog.rgb + fog_frame(params.l2b.rgb, lin_f) * (refl * fog.a) + glow * fog.a, fog.a * keep);
         }
     }
     if params.spray_info.w > 0.0 {
@@ -601,7 +612,7 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         // Blend toward the local mist colour so drops against bright sky
         // do not turn into white lines. Keep more contrast on dark foliage.
         let opacity = clamp(sheet * 0.82, 0.0, 0.45);
-        fog = vec4<f32>(mix(fog.rgb, params.mist_color.rgb, opacity), fog.a * (1.0 - opacity));
+        fog = vec4<f32>(mix(fog.rgb, fog_frame(params.mist_color.rgb, lin_f), opacity), fog.a * (1.0 - opacity));
     }
     if debug == 2 {
         return vec4<f32>(fog.rgb, 0.0);
@@ -610,6 +621,15 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(fog.rgb + vec3<f32>(0.5) * fog.a, 0.0);
     }
     return fog;
+}
+
+fn fog_lin(g: vec3<f32>) -> vec3<f32> {
+    return select(pow((g + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), g / 12.92, g <= vec3<f32>(0.04045));
+}
+
+/// A gamma colour as the frame takes it: decoded on the linear HDR frame, as it is on the gamma one.
+fn fog_frame(g: vec3<f32>, lin: bool) -> vec3<f32> {
+    return select(g, fog_lin(max(g, vec3<f32>(0.0))), lin);
 }
 
 @if(RESOLVE) @fragment

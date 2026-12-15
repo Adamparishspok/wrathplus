@@ -77,7 +77,9 @@ pub(crate) struct CoverPush {
 
 impl Default for CoverPush {
     fn default() -> Self {
-        Self { units: [Vec4::ZERO; SLOTS], params: Vec4::new(1.0, 0.045, PUSH_RADIUS, 0.0) }
+        // `params.x`: 1 wind on; 2 wind on and the linear HDR frame (the fragment decodes the field grass's vertex colours).
+        let x = if wrathplus_world::modern_lighting::linear_frame() { 2.0 } else { 1.0 };
+        Self { units: [Vec4::ZERO; SLOTS], params: Vec4::new(x, 0.045, PUSH_RADIUS, 0.0) }
     }
 }
 
@@ -177,7 +179,8 @@ pub(super) fn update_push(
         }
     }
     push.params.w = n as f32;
-    if n == 0 && !st.wrote {
+    let frame_moved = st.sent.map_or(push.params.x > 1.5, |o| o.params.x != push.params.x);
+    if n == 0 && !st.wrote && !frame_moved {
         return;
     }
     st.wrote = n > 0;

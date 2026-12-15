@@ -695,8 +695,13 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     var pbr_rgb = vec3<f32>(0.0);
     let pbr_path = t.params.w > 8.5;
     // The exposure match to the Classic ground rides in the fraction: w = 9 (or 10, linear) + gain / 10.
-    let pbr_linear = t.params.w > 9.75;
-    let pbr_gain = (t.params.w - select(9.0, 10.0, pbr_linear)) * 10.0;
+    let pbr_lin10 = t.params.w > 9.75;
+    let pbr_gain = (t.params.w - select(9.0, 10.0, pbr_lin10)) * 10.0;
+    // The linear HDR frame (row 20.y, the default on our map since 2026-12-14): the albedo is decoded and lit in linear
+    // light by Bevy's sun, ambient and environment (their colours decoded too, `custom_gltf::sync_model_light`), then
+    // encoded once, unclamped, so the fog and haze below run on the same gamma values as before and the exit decode
+    // hands the tonemapper linear light above 1 where the ground is that bright. The gain is a gamma-space exposure.
+    let pbr_linear = pbr_lin10 || linear_frame_on();
     if (pbr_path) {
         var pin = pbr_input_new();
         var albedo = max(color, vec3<f32>(0.0));
@@ -706,14 +711,17 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         // Rain (row 20.z = 1 + wet): wet ground darkens and smooths, and flat hollows fill to puddles that mirror the sky
         // through the camera's environment map. The same noise field as the Classic puddles, so they sit where they did.
         let p_wet = clamp(wow_light.point_count.z - 1.0, 0.0, 1.0);
-        let p_pud = smoothstep(0.9, 0.98, wn.y) * smoothstep(0.5, 0.8, p_wet)
-            * smoothstep(0.44, 0.52, wet_noise(wp.xz / 9.0) * 0.65 + wet_noise(wp.xz / 3.1) * 0.35);
+        // Puddles on more of the flat ground (ECO4: lantern point lights glint in them at night).
+        let p_pud = smoothstep(0.86, 0.96, wn.y) * smoothstep(0.4, 0.75, p_wet)
+            * smoothstep(0.38, 0.46, wet_noise(wp.xz / 9.0) * 0.65 + wet_noise(wp.xz / 3.1) * 0.35);
         albedo *= mix(1.0, 0.62, p_wet * 0.85) * mix(1.0, 0.7, p_pud);
         let dry_rough = clamp(0.95 - 0.35 * pbr_gloss, 0.45, 1.0);
         pin.material.base_color = vec4<f32>(albedo, 1.0);
-        pin.material.perceptual_roughness = mix(mix(dry_rough, 0.5, p_wet * 0.7), 0.22, p_pud * 0.7);
+        // Wet ground goes smooth enough for a lantern to leave a glint, a puddle near mirror-smooth (water's F0 is about 2%,
+        // so the lift in reflectance is small; the smoothness does the work).
+        pin.material.perceptual_roughness = mix(mix(dry_rough, 0.32, p_wet * 0.85), 0.07, p_pud);
         pin.material.metallic = 0.0;
-        pin.material.reflectance = vec3<f32>(mix(0.25, 0.32, max(p_wet * 0.5, p_pud)));
+        pin.material.reflectance = vec3<f32>(mix(0.25, 0.5, max(p_wet * 0.6, p_pud)));
         pin.diffuse_occlusion = vec3<f32>(pbr_ao * mix(1.0, rock_ao, rock_w));
         pin.frag_coord = in.clip_position;
         pin.world_position = in.world_position;
@@ -723,10 +731,10 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         pin.is_orthographic = false;
         pin.flags = mesh[in.instance_index].flags;
         pbr_rgb = max(apply_pbr_lighting(pin).rgb, vec3<f32>(0.0));
-        pbr_rgb *= pbr_gain;
         if (pbr_linear) {
             pbr_rgb = select(1.055 * pow(pbr_rgb, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055), pbr_rgb * 12.92, pbr_rgb <= vec3<f32>(0.0031308));
         }
+        pbr_rgb *= pbr_gain;
     }
     var primary = in.primary;
     var sun_visibility = 1.0;
@@ -886,8 +894,10 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
     }
     tuned += lant * (wet * (0.25 + 0.75 * wet_pud) * 1.2);
     tuned = clamp(tuned, vec3<f32>(0.0), vec3<f32>(1.0));
+    // The linear HDR frame keeps light above 1 (the tonemapper and bloom take it); the gamma frame clamps as the reference.
+    let hi = select(1.0, 64.0, linear_frame_on());
     if (pbr_path) {
-        tuned = clamp(pbr_rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+        tuned = clamp(pbr_rgb, vec3<f32>(0.0), vec3<f32>(hi));
     }
 
     // Gamma-space GL_LINEAR fog on planar eye-Z, as the reference computes `fogcoord`, not radial
@@ -953,7 +963,7 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
             keep_hue = (tuned - vec3<f32>(sl)) * (0.45 * extra);
             keep_luma = (sl - 0.30) * (0.20 * extra);
         }
-        tuned = clamp(mix(haze_col, tuned, factor) + keep_hue + vec3<f32>(keep_luma), vec3<f32>(0.0), vec3<f32>(1.0));
+        tuned = clamp(mix(haze_col, tuned, factor) + keep_hue + vec3<f32>(keep_luma), vec3<f32>(0.0), vec3<f32>(hi));
         // Far banks over the haze (painted maps, 2026-12-06, proof combined-build-5): past about 150 yd the haze takes most
         // of the ground colour, so the variation under it never showed and far hillsides read as flat blue-grey sheets.
         // The same slow noise, as light and shade on the hazed colour, strongest where the haze is.

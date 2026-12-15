@@ -29,6 +29,15 @@ pub struct ClassicHaze {
     pub falloff: f32,
 }
 
+/// Whether the world frame is the linear HDR one ([`ModernLighting::linear_hdr`]), as of the last light pack, for the
+/// few materials that carry gamma values outside the shared light buffer (the cover grass's vertex colours, the
+/// terrain-rock light): they read it when they write their uniforms.
+static LINEAR_FRAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn linear_frame() -> bool {
+    LINEAR_FRAME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 impl ModernLighting {
     pub fn post_process(self) -> bool {
         self.bloom || self.tone_mapping || self.colour_grading || self.linear_hdr
@@ -55,6 +64,7 @@ pub(crate) fn pack_fog(rows: &mut [[f32; 4]; 21], policy: ModernLighting, eye_y:
         rows[19][2] = eye_y - 12.0;
         rows[19][3] = 0.008;
     }
+    LINEAR_FRAME.store(policy.linear_hdr, std::sync::atomic::Ordering::Relaxed);
     if policy.linear_hdr {
         rows[20][1] = 1.0;
     }

@@ -99,7 +99,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     light *= 0.3 * shadow + 0.7;
 
     var out: FragmentOutput;
-    out.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(colour * light, 1.0));
+    // The linear HDR frame (`ambient.w` = 1): the gamma result decoded to linear light before Bevy's fog, as the terrain.
+    var lit = colour * light;
+    if ambient.w > 0.5 {
+        lit = select(pow((lit + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), lit / 12.92, lit <= vec3<f32>(0.04045));
+    }
+    out.color = main_pass_post_lighting_processing(pbr_input, vec4<f32>(lit, 1.0));
     // Debug by the live `[terrain_rock] moss` value: 10 shows the bare albedo.
     if params.w >= 9.5 {
         out.color = vec4<f32>(colour, 1.0);

@@ -484,7 +484,10 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     if (w.path.w > 4.5) {
         let full = w.path.w > 5.5;
         var pin = pbr_input_new();
-        pin.material.base_color = vec4<f32>(mix(shallow_c, deep_c, k), 1.0);
+        // The linear HDR frame (row 20.y): the body colour decoded, lit in linear light, encoded back for the mix below.
+        let body_g = mix(shallow_c, deep_c, k);
+        let lin_body = linear_frame_on();
+        pin.material.base_color = vec4<f32>(select(body_g, frame_rgb(body_g), lin_body), 1.0);
         pin.material.perceptual_roughness = select(0.95, 0.12, full);
         pin.material.metallic = 0.0;
         pin.material.reflectance = vec3<f32>(select(0.0, 0.35, full));
@@ -495,11 +498,16 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
         pin.V = v;
         pin.is_orthographic = false;
         pin.flags = MESH_FLAGS_SHADOW_RECEIVER_BIT;
-        let pl = clamp(apply_pbr_lighting(pin).rgb * 0.7, vec3<f32>(0.0), vec3<f32>(1.0));
+        var pl_raw = max(apply_pbr_lighting(pin).rgb, vec3<f32>(0.0));
+        if (lin_body) {
+            pl_raw = select(1.055 * pow(pl_raw, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055), pl_raw * 12.92, pl_raw <= vec3<f32>(0.0031308));
+        }
+        let pl = clamp(pl_raw * 0.7, vec3<f32>(0.0), vec3<f32>(1.0));
         if (full) {
             rgb = pl;
         } else {
-            rgb = clamp(rgb + (pl * wave_shade - body) * (1.0 - fres), vec3<f32>(0.0), vec3<f32>(1.0));
+            // The linear HDR frame keeps the sun sparkles above 1 for the bloom; the gamma frame clamps.
+            rgb = clamp(rgb + (pl * wave_shade - body) * (1.0 - fres), vec3<f32>(0.0), vec3<f32>(select(1.0, 16.0, lin_body)));
         }
     }
 
