@@ -548,7 +548,10 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     if lin_f {
         let cover = 1.0 - fog.a;
         if cover > 1e-3 {
-            fog = vec4<f32>(fog_lin(min(max(fog.rgb, vec3<f32>(0.0)) / cover, vec3<f32>(4.0))) * cover, fog.a);
+            // A blend toward bright fog in linear light reads far hazier than the same weight in gamma: cover^1.6 brings
+            // a mid-grey scene under a pale veil back to the gamma blend's value (0.3 under 0.8 at 30%: 0.45 vs 0.43).
+            let cover_l = pow(cover, 1.6);
+            fog = vec4<f32>(fog_lin(min(max(fog.rgb, vec3<f32>(0.0)) / cover, vec3<f32>(4.0))) * cover_l, 1.0 - cover_l);
         }
     }
     // Contact occlusion over the finished frame: it darkens what the fog leaves of the scene.
@@ -560,7 +563,8 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let reach_l2 = length(to_eye);
         if params.l2a.a > 0.0 {
             // Cool haze that grows with distance: scene * (1 - t) + haze * t, applied under the fog's own blend.
-            let t = (1.0 - exp(-max(reach_l2 - params.ao_shape.w, 0.0) * params.ao_shape.z)) * params.l2a.a;
+            let t_g = (1.0 - exp(-max(reach_l2 - params.ao_shape.w, 0.0) * params.ao_shape.z)) * params.l2a.a;
+            let t = select(t_g, pow(t_g, 1.6), lin_f); // the same linear-blend correction as the march's cover
             fog = vec4<f32>(fog.rgb + fog_frame(params.l2a.rgb, lin_f) * (t * fog.a), fog.a * (1.0 - t));
         }
         let wet = params.l2b.a;
@@ -586,7 +590,9 @@ fn fs_composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             let fres_k = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), select(4.0, 2.6, fx2));
             let refl = (select(0.06, 0.10, fx2) * up * fres_k * wet + pud * select(0.18 + 0.40 * fres, 0.16 + 0.30 * fres_k, fx2)) * near;
             var glow = vec3<f32>(0.0);
-            if fx2 {
+            // On the linear frame the lanterns are real point lights with real glints in the puddles (terrain.wesl): the painted
+            // pools here, summed over every lamp in reach, flooded the whole lane yellow. Only the gamma frame keeps them.
+            if fx2 && !lin_f {
                 // Warm lantern light lying on wet ground: a pool under each lit lamp, a long streak down the puddles.
                 let lamps = i32(params.lamp_color.a);
                 for (var i = 0; i < lamps; i++) {

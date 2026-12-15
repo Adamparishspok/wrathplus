@@ -734,7 +734,10 @@ fn fragment(in: TerrainVsOut) -> @location(0) vec4<f32> {
         if (pbr_linear) {
             pbr_rgb = select(1.055 * pow(pbr_rgb, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055), pbr_rgb * 12.92, pbr_rgb <= vec3<f32>(0.0031308));
         }
-        pbr_rgb *= pbr_gain;
+        // The gain is an exposure on the light: on the linear frame it scales linear light (its 2.4th root here, before
+        // the exit decode), so the ground keeps the gamma frame's balance against the Bevy-lit glTF props.
+        // (The Bevy light is 0.7 of the gamma frame's there, custom_gltf `LINEAR_LIGHT`: the ground takes it back.)
+        pbr_rgb *= select(pbr_gain, pow(max(pbr_gain / 0.7, 0.0), 1.0 / 2.4), linear_frame_on());
     }
     var primary = in.primary;
     var sun_visibility = 1.0;

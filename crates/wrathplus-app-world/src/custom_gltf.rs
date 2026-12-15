@@ -1396,6 +1396,8 @@ const SUN_UNITS: f32 = 2.0 / 0.85;
 /// Bevy's ambient reaches a matte texel at about 0.4 of the colour set (measured on the lab zone
 /// against the sunlit side), so lift it to the WoW shader's `ambient * tex`.
 const AMBIENT_UNITS: f32 = 2.5;
+/// The linear HDR frame's share of the Bevy light (see `sync_model_light`); terrain.wesl divides it back out.
+const LINEAR_LIGHT: f32 = 0.7;
 
 /// The WoW model shader clamps `ambient + diffuse * N.L` at 1; Bevy does not, so a sunlit face
 /// would go past white. Scale sun and ambient together so their brightest channel peaks at 1.
@@ -1502,6 +1504,7 @@ fn sync_model_light(
     // gamma one where lights and albedo multiply. The gamma frame takes the raw bytes as before.
     // Hue kept: the brightest channel is decoded and the others scale with it. A per-channel decode turns the dusk sun red
     // and the bluish rain light near black (seen in client, 2026-12-14).
+    let night = glow::night_factor(l.celestial_dir.y);
     let dec = |c: [f32; 3]| {
         if !wrathplus_world::modern_lighting::linear_frame() {
             return c;
@@ -1509,7 +1512,12 @@ fn sync_model_light(
         let d = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
         let m = c[0].max(c[1]).max(c[2]);
         let hue = if m > 0.0 { d(m) / m } else { 0.0 };
-        c.map(|v| v * hue)
+        let lin = c.map(|v| v * hue);
+        // Moonlight dim and neutral-cool, not the night rows' teal: at night the colour goes most of the way to its own
+        // luminance with a faint blue (plants stay green-dark, lantern pools stay the warm accent).
+        let y = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+        let k = 0.75 * night;
+        [0, 1, 2].map(|i| lin[i] * (1.0 - k) + y * [0.92, 0.97, 1.12][i] * k)
     };
     let color = |c: [f32; 3], k: f32| { let c = dec(c); Color::linear_rgb(c[0] * k, c[1] * k, c[2] * k) };
     // Day fill (`[model_light] day_fill`): shaded faces get only the ambient, and at the zone's own ambient a wall in
@@ -1520,11 +1528,16 @@ fn sync_model_light(
     let ambient_gain = t.ambient_gain.max(0.0) * (1.0 + t.day_fill.max(0.0) * day * day * (3.0 - 2.0 * day));
     let k = clamp_scale(l.ambient, l.diffuse, ambient_gain, t.sun_gain);
     // The gains and the clamp scale `k` multiply gamma values; on the linear HDR frame a gamma scale `s` is `s^2.4` of light.
-    let lin_s = |s: f32| if wrathplus_world::modern_lighting::linear_frame() { s.max(0.0).powf(2.4) } else { s };
+    // On the linear frame the Bevy-lit props, grass and water also take 0.7 of that light: they read pale against the
+    // ground at the same light (the terrain shader takes the 0.7 back, terrain.wesl `pbr_gain`).
+    let lin_s = |s: f32| if wrathplus_world::modern_lighting::linear_frame() { s.max(0.0).powf(2.4) * LINEAR_LIGHT } else { s };
     let lux = SUN_UNITS
         * std::f32::consts::PI
         * LUX_PER_UNIT
-        * lin_s(t.sun_gain.max(0.0) * k * if inside.0 { INDOOR_SUN } else { 1.0 } * wet);
+        * lin_s(t.sun_gain.max(0.0) * k * if inside.0 { INDOOR_SUN } else { 1.0 } * wet)
+        // The moon is a dim key on the linear frame: a quarter of the night row's light, so wet streets are not floodlit
+        // and the lanterns carry the night.
+        * if wrathplus_world::modern_lighting::linear_frame() { 1.0 - 0.75 * night } else { 1.0 };
     let mut shadow_sun = false;
     for mut sun in &mut shadow_suns {
         if sun.shadow_maps_enabled {
