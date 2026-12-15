@@ -86,6 +86,23 @@ pub fn tuned_default_plugins(primary_window: Window) -> PluginGroupBuilder {
         .disable::<bevy::anti_alias::AntiAliasPlugin>()
         // No gamepad input; 1.12's bindings are keyboard/mouse.
         .disable::<bevy::gilrs::GilrsPlugin>();
+    // Metal validation on streamed glTF scenes caught invalid reads from Bevy's
+    // mesh bin and bindless material tables. Keep compressed textures enabled.
+    #[cfg(target_os = "macos")]
+    let group = if std::env::var_os("WRATHPLUS_CUSTOM_GLTF").is_some() {
+        use bevy::render::settings::{RenderCreation, WgpuFeatures, WgpuSettings};
+        group
+            .add(cpu_mesh_preparation)
+            .set(bevy::render::RenderPlugin {
+                render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
+                    disabled_features: Some(WgpuFeatures::TEXTURE_BINDING_ARRAY),
+                    ..default()
+                })),
+                ..default()
+            })
+    } else {
+        group
+    };
     // Spike: our own glTF art (`wrathplus_app_world::custom_gltf`) brings the loader back.
     let group = if std::env::var_os("WRATHPLUS_CUSTOM_GLTF").is_some() {
         group.enable::<bevy::gltf::GltfPlugin>()
@@ -100,4 +117,29 @@ pub fn tuned_default_plugins(primary_window: Window) -> PluginGroupBuilder {
     } else {
         group
     }
+}
+
+/// MeshPlugin chooses the builder at finish. RenderStartup probes the adapter
+/// again on initialisation and recovery, so keep the batch sets in sync too.
+#[cfg(target_os = "macos")]
+fn cpu_mesh_preparation(app: &mut App) {
+    use bevy::render::batching::gpu_preprocessing::{
+        GpuPreprocessingMode, GpuPreprocessingSupport,
+    };
+    use bevy::render::{RenderApp, RenderStartup, init_gpu_resource};
+
+    let Some(render) = app.get_sub_app_mut(RenderApp) else {
+        return;
+    };
+    render.insert_resource(GpuPreprocessingSupport {
+        max_supported_mode: GpuPreprocessingMode::None,
+    });
+    render.add_systems(
+        RenderStartup,
+        (|mut support: ResMut<GpuPreprocessingSupport>| {
+            support.max_supported_mode = GpuPreprocessingMode::None;
+            info!("Metal: CPU mesh preparation and per-material bindings");
+        })
+        .after(init_gpu_resource::<GpuPreprocessingSupport>),
+    );
 }
