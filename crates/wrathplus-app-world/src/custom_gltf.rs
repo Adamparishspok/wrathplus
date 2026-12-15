@@ -198,7 +198,7 @@ impl Plugin for CustomGltfPlugin {
         app.insert_resource(gp).init_resource::<glow::GlowMaterials>().init_resource::<glass::GlassPending>().init_resource::<glass::GlassKit>().init_resource::<HemiAmbient>().add_systems(Update, (glass::bake_glass, glass::sky_env, glass::retune));
         if gp.enabled {
             app.add_systems(Startup, glow::init_halo)
-                .add_systems(Update, (glow::tend_glow, glow::build_halos, glow::face_halos));
+                .add_systems(Update, (glow::tend_glow, glow::build_halos, glow::face_halos, glow::flicker_lamps.after(glow::tend_glow)));
         }
         let sp = swirl::SwirlParams::from_env();
         app.insert_resource(sp).init_resource::<swirl::SwirlSet>();

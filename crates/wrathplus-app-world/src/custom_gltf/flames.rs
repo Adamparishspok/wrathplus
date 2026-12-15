@@ -400,11 +400,22 @@ fn m2_color(c: [f32; 3]) -> [f32; 3] {
     [l.red, l.green, l.blue]
 }
 
+pub(super) fn lamp_shadow_count() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("WOW_LAMP_SHADOWS").ok().and_then(|v| v.parse().ok()).unwrap_or(2))
+}
+
+/// A lamp that is lit right now (a night-only lamp by day casts nothing, so it should not spend a shadow slot).
+fn gain_lit(f: &FlameLight, dark: f32) -> bool {
+    !f.night_only || dark > 0.05
+}
+
 /// Two beating sines: a candle's waver, not a strobe. The `WorldTuning::flames` multipliers apply every frame.
 pub(super) fn flicker(
     time: Res<Time>,
     lighting: Option<Res<wrathplus_world::lighting::WowLighting>>,
-    mut lights: Query<(&FlameLight, &mut PointLight, Option<&mut WorldPointLight>)>,
+    mut lights: Query<(&FlameLight, &GlobalTransform, &mut PointLight, Option<&mut WorldPointLight>)>,
+    camera: Query<&GlobalTransform, With<WorldCamera>>,
     painted: Option<Res<wrathplus_world::sky::PaintedSky>>,
     tuning: Option<Res<crate::tuning::WorldTuning>>,
 ) {
@@ -412,7 +423,25 @@ pub(super) fn flicker(
     let t = time.elapsed_secs();
     let rd = super::glow::rain_dark_lamps(painted.as_deref());
     let dark = lighting.map_or(1.0, |l| lamp_k(l.celestial_dir.y, rd));
-    for (f, mut l, m2) in &mut lights {
+    // Real shadows and PCSS softness for the few lamps nearest the camera (a cube map each, six passes): the rest stay
+    // shadowless. `WOW_LAMP_SHADOWS=<n>` sets how many (default 2, 0 none); `WOW_SOFT_SHADOWS=0` makes them hard.
+    let eye = camera.single().map(|c| c.translation()).ok();
+    let mut dists: Vec<f32> = match eye {
+        Some(e) if lamp_shadow_count() > 0 => lights.iter().map(|l| l.1.translation().distance(e)).collect(),
+        _ => Vec::new(),
+    };
+    dists.sort_by(|a, b| a.total_cmp(b));
+    let shadow_within = dists.get(lamp_shadow_count().saturating_sub(1)).copied().unwrap_or(-1.0);
+    let soft = wrathplus_world::modern_shadows::soft_sun_size().is_some();
+    for (f, gt, mut l, m2) in &mut lights {
+        let casts = eye.is_some_and(|e| gt.translation().distance(e) <= shadow_within) && gain_lit(f, dark);
+        if l.shadow_maps_enabled != casts {
+            l.shadow_maps_enabled = casts;
+        }
+        if l.soft_shadows_enabled != soft {
+            l.soft_shadows_enabled = soft;
+            l.radius = 0.12;
+        }
         let ts = t * ft.flicker_speed;
         let w = 0.6 * (ts * 9.0 + f.phase).sin() + 0.4 * (ts * 23.0 + f.phase * 2.3).sin();
         let gain = (1.0 + f.flicker * ft.flicker * 0.5 * w) * if f.night_only { dark } else { 1.0 };

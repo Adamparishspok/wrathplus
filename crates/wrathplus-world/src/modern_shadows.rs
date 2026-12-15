@@ -32,6 +32,16 @@ impl Plugin for ModernShadowsPlugin {
     }
 }
 
+/// Soft shadows (PCSS): the sun's disc size, so a shadow blurs as it runs away from what casts it (a tree's far
+/// shadow softer than the trunk's foot). The real sun is about 0.0093 rad; a little larger reads in a 120 yd map.
+/// `WOW_SOFT_SHADOWS=0` is hard shadows; `WOW_SOFT_SUN=<size>` overrides.
+pub fn soft_sun_size() -> Option<f32> {
+    if std::env::var("WOW_SOFT_SHADOWS").as_deref() == Ok("0") {
+        return None;
+    }
+    Some(std::env::var("WOW_SOFT_SUN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.02))
+}
+
 fn sun_rotation(travel: Vec3) -> Option<Quat> {
     if !travel.is_finite() {
         return None;
@@ -74,6 +84,7 @@ fn sync_shadow_sun(
             DirectionalLight {
                 illuminance: 0.0,
                 shadow_maps_enabled: true,
+                soft_shadow_size: soft_sun_size(),
                 ..default()
             },
             RenderLayers::layer(0),

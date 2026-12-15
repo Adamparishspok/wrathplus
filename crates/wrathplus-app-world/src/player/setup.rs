@@ -132,6 +132,12 @@ pub(super) fn setup_player(
         },
     ));
     ao.insert_aa(&mut world_cam);
+    // PCSS soft shadows are noisy; TAA (the default) resolves the noise over frames when the filter is temporal.
+    if wrathplus_world::modern_shadows::soft_sun_size().is_some()
+        && !matches!(std::env::var("WOW_AA").as_deref(), Ok("smaa" | "fxaa" | "off"))
+    {
+        world_cam.insert(bevy::light::ShadowFilteringMethod::Temporal);
+    }
     // `WOW_NO_INDIRECT=1` opts out of indirect draws and GPU culling for an A/B; it rides the
     // spawn, as the phase cache latches the preprocessing mode on first sight of the view.
     if std::env::var_os("WOW_NO_INDIRECT").is_some() {

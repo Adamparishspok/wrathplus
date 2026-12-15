@@ -369,6 +369,30 @@ fn paint(m: &mut StandardMaterial, base: [f32; 3], k: f32) {
     m.emissive = LinearRgba::new(base[0] * k, base[1] * k, base[2] * k, 0.0);
 }
 
+/// A lantern's glow light: `base` is the strength `tend_glow` set; [`flicker_lamps`] waves it every frame.
+#[derive(Component)]
+pub(super) struct GlowLamp {
+    base: f32,
+    phase: f32,
+}
+
+/// The same two-sine candle waver as the flame sockets, so lanterns and fires breathe alike.
+pub(super) fn flicker_lamps(
+    time: Res<Time>,
+    tuning: Option<Res<crate::tuning::WorldTuning>>,
+    mut lamps: Query<(&GlowLamp, &mut PointLight)>,
+) {
+    let ft = crate::tuning::WorldTuning::get(&tuning).flames;
+    let ts = time.elapsed_secs() * ft.flicker_speed;
+    for (g, mut l) in &mut lamps {
+        if g.base <= 0.0 {
+            continue;
+        }
+        let w = 0.6 * (ts * 9.0 + g.phase).sin() + 0.4 * (ts * 23.0 + g.phase * 2.3).sin();
+        l.intensity = g.base * (1.0 + 0.12 * ft.flicker * w);
+    }
+}
+
 pub(super) fn tend_glow(
     mut commands: Commands,
     time: Res<Time>,
@@ -379,7 +403,7 @@ pub(super) fn tend_glow(
     camera: Query<&GlobalTransform, With<WorldCamera>>,
     mut buildings: Query<(Entity, &mut GlowBuilding)>,
     globals: Query<&GlobalTransform>,
-    mut lights: Query<&mut PointLight>,
+    mut lights: Query<(&mut PointLight, &mut GlowLamp)>,
     painted: Option<Res<wrathplus_world::sky::PaintedSky>>,
     mut tick: Local<f32>,
 ) {
@@ -424,7 +448,16 @@ pub(super) fn tend_glow(
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     let want = params.light > 0.0 && (night > 0.05 || rd > 0.05);
     let keep: Vec<_> = near.iter().take(MAX_LIGHTS).filter(|n| want && n.0 < CULL).map(|n| n.1).collect();
+    // The nearest lanterns cast real, soft shadows (a cube map each); the rest stay shadowless.
+    let shadowed: Vec<Entity> = near
+        .iter()
+        .filter(|n| keep.contains(&n.1))
+        .take(super::flames::lamp_shadow_count())
+        .map(|n| n.1)
+        .collect();
+    let soft = wrathplus_world::modern_shadows::soft_sun_size().is_some();
     for (e, mut b) in &mut buildings {
+        let casts = b.halo_size < 2.0 && shadowed.contains(&e);
         match (keep.contains(&e), b.light) {
             (true, None) => {
                 let Some(c) = near.iter().find(|n| n.1 == e).map(|n| n.2) else { continue };
@@ -435,9 +468,13 @@ pub(super) fn tend_glow(
                             intensity: params.light * if b.halo_size < 2.0 { 0.7 * lantern_k } else { night },
                             color: Color::linear_rgb(GOLD[0], GOLD[1], GOLD[2]),
                             range: if b.halo_size < 2.0 { lantern_range } else { LIGHT_RANGE },
-                            shadow_maps_enabled: false,
+                            shadow_maps_enabled: casts,
+                            soft_shadows_enabled: soft,
+                            // A lantern is a small glass lamp, not a point: the radius gives a wet road a glint.
+                            radius: 0.15,
                             ..default()
                         },
+                        GlowLamp { base: 0.0, phase: c.x * 1.3 + c.z * 0.7 },
                         Transform::from_translation(inv.transform_point3(c)),
                     ))
                     .id();
@@ -446,8 +483,12 @@ pub(super) fn tend_glow(
                 b.light = Some(id);
             }
             (true, Some(id)) => {
-                if let Ok(mut pl) = lights.get_mut(id) {
+                if let Ok((mut pl, mut gl)) = lights.get_mut(id) {
                     pl.intensity = params.light * if b.halo_size < 2.0 { 0.7 * lantern_k } else { night };
+                    gl.base = pl.intensity;
+                    if pl.shadow_maps_enabled != casts {
+                        pl.shadow_maps_enabled = casts;
+                    }
                     if b.halo_size < 2.0 {
                         pl.range = lantern_range;
                     }
