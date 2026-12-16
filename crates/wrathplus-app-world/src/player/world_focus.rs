@@ -124,13 +124,26 @@ pub(super) fn publish_view_focus(
     };
 }
 
-/// Seats shallow server/floor overlaps before the residency gate releases the load hold.
+fn focus_on_body(player: &Player, progress: &WorldLoadProgress) -> bool {
+    progress.focus_tile.is_some_and(|tile| {
+        let wow = wrathplus_assets::coords::bevy_to_wow(player.pos);
+        let (tx, ty) = wrathplus_formats::world_to_tile(wow[0], wow[1]);
+        tile == (tx as i32, ty as i32)
+    })
+}
+
+/// A roof can stream in before the cave floor and ceiling. Only a settled
+/// destination makes a missing floor evidence that the player is underground.
 pub(super) fn seat_post_snap_floor(
     mut player: ResMut<Player>,
     world: wrathplus_world::collision::WorldCollision,
+    progress: Option<Res<WorldLoadProgress>>,
 ) {
     if player.active && player.settling {
-        super::mover::seat_streamed_floor(&mut player, &world);
+        let can_rescue = progress.as_deref().is_some_and(|p| {
+            p.focus_resident && p.total > 0 && p.presentable() && focus_on_body(&player, p)
+        });
+        super::mover::seat_streamed_floor(&mut player, &world, can_rescue);
     }
 }
 
@@ -148,11 +161,7 @@ pub(super) fn release_post_snap_hold(
     let Some(p) = progress else { return };
     // Residency counts only for the tile under the body. On a mismatch (the teleport's snap frame,
     // a free-fly eye) the release and the stale-clear are refused and only the backstop runs.
-    let focus_matches = p.focus_tile.is_some_and(|t| {
-        let wow = wrathplus_assets::coords::bevy_to_wow(player.pos);
-        let (tx, ty) = wrathplus_formats::world_to_tile(wow[0], wow[1]);
-        t == (tx as i32, ty as i32)
-    });
+    let focus_matches = focus_on_body(&player, &p);
     // Residency means this map's own tile (a WMO-only map's one building) is spawned, which a
     // swap reaches only after draining every tile of the map we left.
     if p.focus_resident && p.total > 0 && focus_matches {

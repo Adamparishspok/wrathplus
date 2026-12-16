@@ -35,6 +35,8 @@ pub struct Record {
     pub spell_id: u32,
     /// The cast item's entry, 0 for a spell: records match on the spell and item pair.
     pub item_id: u32,
+    /// Player::SendInitialSpells writes uint16(itemid). Live casts carry the full entry.
+    initial_item: bool,
     pub recovery: Timer,
     pub category: u32,
     /// The category's `SpellCategory` row has flags bit 0x2, so it matches every query
@@ -109,26 +111,34 @@ impl Cooldowns {
         gcd_category: u32,
         gcd: Timer,
     ) {
+        self.insert(
+            now,
+            Record {
+                spell_id,
+                item_id,
+                initial_item: false,
+                recovery,
+                category,
+                category_wildcard,
+                category_recovery,
+                on_hold,
+                gcd_category,
+                gcd,
+            },
+        );
+    }
+
+    fn insert(&mut self, now: Instant, record: Record) {
         // The client's early-out when nothing is tracked (1.12 `0x6e12c3`).
-        if recovery.duration.is_zero()
-            && category_recovery.duration.is_zero()
-            && !on_hold
-            && gcd.duration.is_zero()
+        if record.recovery.duration.is_zero()
+            && record.category_recovery.duration.is_zero()
+            && !record.on_hold
+            && record.gcd.duration.is_zero()
         {
             return;
         }
         self.prune(now);
-        self.records.push(Record {
-            spell_id,
-            item_id,
-            recovery,
-            category,
-            category_wildcard,
-            category_recovery,
-            on_hold,
-            gcd_category,
-            gcd,
-        });
+        self.records.push(record);
         self.bump();
     }
 
@@ -359,24 +369,28 @@ impl Cooldowns {
     /// One `SMSG_INITIAL_SPELLS` cooldown: the wire carries the remainder, so the record starts
     /// now. A permanent cooldown (the category word's top bit) arrives as 1 ms and is kept.
     pub fn seed_initial(&mut self, cd: &wrathplus_protocol::types::SpellCooldown, now: Instant) {
-        self.add(
+        self.insert(
             now,
-            cd.spell_id,
-            u32::from(cd.item_id),
-            Timer {
-                start: now,
-                duration: Duration::from_millis(u64::from(cd.spell_cd_ms)),
+            Record {
+                spell_id: cd.spell_id,
+                item_id: u32::from(cd.item_id),
+                // Zero identifies an ordinary spell, even when an item's low word is zero.
+                initial_item: cd.item_id != 0,
+                recovery: Timer {
+                    start: now,
+                    duration: Duration::from_millis(u64::from(cd.spell_cd_ms)),
+                },
+                category: u32::from(cd.category & 0x7FFF),
+                // No catalog here; the wildcard category 351 never arrives in this list.
+                category_wildcard: false,
+                category_recovery: Timer {
+                    start: now,
+                    duration: Duration::from_millis(u64::from(cd.category_cd_ms)),
+                },
+                on_hold: false,
+                gcd_category: 0,
+                gcd: Timer::none(now),
             },
-            u32::from(cd.category & 0x7FFF),
-            // No catalog here; the wildcard category 351 never arrives in this list.
-            false,
-            Timer {
-                start: now,
-                duration: Duration::from_millis(u64::from(cd.category_cd_ms)),
-            },
-            false,
-            0,
-            Timer::none(now),
         );
     }
 
@@ -538,7 +552,12 @@ impl Cooldowns {
             }
         };
         for r in &self.records {
-            if r.spell_id == spell_id && r.item_id == item_entry {
+            let entry = if r.initial_item {
+                item_entry & 0xffff
+            } else {
+                item_entry
+            };
+            if r.spell_id == spell_id && r.item_id == entry {
                 if r.on_hold {
                     // Parked: full duration, disabled (enable 0 hides the sweep).
                     consider(&r.recovery, r.recovery.duration, false);
@@ -595,5 +614,52 @@ impl CooldownInfo {
                 self.enabled,
             )
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wrathplus_protocol::types::SpellCooldown;
+
+    #[test]
+    fn login_item_recovery_uses_the_wire_width_and_the_spell() {
+        let now = Instant::now();
+        let mut cds = Cooldowns::default();
+        let mut wire = SpellCooldown {
+            spell_id: 8690,
+            item_id: 19_304,
+            category: 0,
+            spell_cd_ms: 688_000,
+            category_cd_ms: 0,
+        };
+        cds.seed_initial(&wire, now);
+        let later = now + Duration::from_secs(5);
+        let read = cds.info(8690, 5_000_040, None, later);
+        assert_eq!(read.remaining_ms, 683_000);
+        assert_eq!(read.ui_triple(now, 1.0), Some((1000, 688_000, true)));
+        assert!(cds.not_ready(8690, 19_304, None, later));
+        assert!(!cds.not_ready(434, 19_304, None, later));
+        assert!(!cds.not_ready(8690, 5_000_041, None, later));
+        assert!(!cds.not_ready(8690, 0, None, later));
+        assert!(!cds.not_ready(8690, 5_000_040, None, now + Duration::from_secs(688)));
+
+        cds.clear_session();
+        wire.item_id = 0;
+        cds.seed_initial(&wire, now);
+        assert!(cds.not_ready(8690, 0, None, now));
+        assert!(!cds.not_ready(8690, 65_536, None, now));
+    }
+
+    #[test]
+    fn live_item_cooldowns_never_alias_the_login_low_word() {
+        let now = Instant::now();
+        let mut cds = Cooldowns::default();
+        cds.apply_wire_item_cooldown(19_304, 8690, now);
+        assert!(!cds.not_ready(8690, 5_000_040, None, now));
+        cds.clear_session();
+        cds.apply_wire_item_cooldown(5_000_040, 8690, now);
+        assert!(cds.not_ready(8690, 5_000_040, None, now));
+        assert!(!cds.not_ready(8690, 19_304, None, now));
     }
 }

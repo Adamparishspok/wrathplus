@@ -36,6 +36,7 @@ fn look_frame(
         tracking_style: FollowStyle::default(),
         subject: SubjectState::default(),
         nearclip: 0.2,
+        room_limit: None,
         surface_y: None,
     };
     run_look_session(

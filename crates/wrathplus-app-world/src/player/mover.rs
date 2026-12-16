@@ -80,11 +80,14 @@ pub(super) fn capped_step(time: &Time) -> (Time, u32) {
 pub(super) fn seat_streamed_floor(
     player: &mut Player,
     world: &wrathplus_world::collision::WorldCollision<'_, '_>,
+    can_rescue: bool,
 ) {
     const REACH: f32 = 0.25;
     let origin = player.pos + Vec3::Y * REACH;
     let Some(hit) = world.ray_body(origin, Dir3::NEG_Y, REACH) else {
-        seat_from_below(player, world);
+        if can_rescue {
+            seat_from_below(player, world);
+        }
         return;
     };
     if hit.normal.y < GROUND_COS {
@@ -1167,6 +1170,68 @@ mod tests {
         Collider::capsule(CAPSULE_RADIUS, CAPSULE_HEIGHT - 2.0 * CAPSULE_RADIUS)
     }
 
+    fn resident_at(pos: Vec3) -> wrathplus_world::terrain_stream::WorldLoadProgress {
+        let wow = wrathplus_assets::coords::bevy_to_wow(pos);
+        let (tx, ty) = wrathplus_formats::world_to_tile(wow[0], wow[1]);
+        wrathplus_world::terrain_stream::WorldLoadProgress {
+            focus_tile: Some((tx as i32, ty as i32)),
+            total: 1,
+            ready: 1,
+            focus_resident: true,
+            scene_ready: true,
+            ..default()
+        }
+    }
+
+    #[test]
+    fn a_roof_streaming_before_the_cave_floor_cannot_lift_the_player() {
+        use super::super::world_focus::seat_post_snap_floor;
+
+        let feet = Vec3::Y * 12.777;
+        let mut app = world_from_profile(&[(-3.0, 18.23), (3.0, 18.23)]);
+        app.insert_resource(Player {
+            active: true,
+            pos: feet,
+            settling: true,
+            ..Player::default()
+        });
+        let own = resident_at(feet).focus_tile;
+        for (tile, resident, total, scene, pending) in [
+            (None, true, 1, true, 0),
+            (Some((0, 0)), true, 1, true, 0),
+            (own, false, 1, true, 0),
+            (own, true, 0, true, 0),
+            (own, true, 1, false, 0),
+            (own, true, 1, true, 1),
+        ] {
+            let progress = wrathplus_world::terrain_stream::WorldLoadProgress {
+                focus_tile: tile,
+                focus_resident: resident,
+                total,
+                scene_ready: scene,
+                colliders_pending: pending,
+                ..resident_at(feet)
+            };
+            app.insert_resource(progress);
+            app.world_mut()
+                .run_system_once(seat_post_snap_floor)
+                .unwrap();
+            assert_eq!(app.world().resource::<Player>().pos, feet);
+        }
+        // Once the cave floor is present just below the feet the pose stands.
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(6.0, 1.0, 6.0),
+            Transform::from_xyz(0.0, 12.2, 0.0),
+        ));
+        app.update();
+        app.insert_resource(resident_at(feet));
+        app.world_mut()
+            .run_system_once(seat_post_snap_floor)
+            .unwrap();
+        assert_eq!(app.world().resource::<Player>().pos, feet);
+    }
+
     #[test]
     fn load_hold_seats_a_shallow_floor_overlap_without_general_depenetration() {
         for (feet, held, expected) in [
@@ -1176,10 +1241,12 @@ mod tests {
             // (`seat_from_below`, 2202085f9: a body under the ground sees no floor and falls
             // forever), plus its 0.05 margin. Not held, nothing moves it.
             (-0.5, true, 0.05),
+            (-5.453, true, 0.05),
             (-0.5, false, -0.5),
             (0.5, true, 0.5),
         ] {
             let mut app = world_from_profile(&[(-3.0, 0.0), (3.0, 0.0)]);
+            app.insert_resource(resident_at(Vec3::Y * feet));
             app.insert_resource(Player {
                 active: true,
                 pos: Vec3::Y * feet,

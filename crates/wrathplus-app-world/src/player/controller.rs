@@ -38,6 +38,7 @@ pub(super) fn control(
         Res<camera_dynamics::CameraOptions>,
         // Only `nearclip` is read here, for the self-avatar fade.
         Res<wrathplus_world::view::ViewDistance>,
+        Option<Res<crate::custom_gltf::CustomIndoors>>,
     ),
     mut net: (
         Res<NetCommands>,
@@ -162,6 +163,11 @@ pub(super) fn control(
     let dynamics = camera_dynamics::DynamicsInput {
         options: *pointer.4,
         nearclip: pointer.5.nearclip,
+        room_limit: if view_subject.remote.is_none() {
+            pointer.6.as_ref().and_then(|room| room.camera_limit())
+        } else {
+            None
+        },
         // Last frame's cached surface, the reference's own lag.
         surface_y: player.liquid_surface,
         smooth_style: pointer.3.style,

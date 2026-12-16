@@ -458,6 +458,14 @@ impl FollowRig {
 pub(super) const CAM_PITCH_LIMIT: f32 = 89.0 * std::f32::consts::PI / 180.0;
 /// Rate (1/s) at which the arm eases back out once clear; pulling in is instant.
 const CAM_RETURN_RATE: f32 = 6.0;
+
+/// Ease toward indoor framing without changing the user's zoom. The actual
+/// sphere sweep always wins, including the first frame through a doorway.
+fn next_arm(previous: f32, open: f32, room: Option<f32>, dt: f32) -> f32 {
+    let target = room.map_or(open, |limit| limit.min(open));
+    let t = 1.0 - (-CAM_RETURN_RATE * dt).exp();
+    (previous + (target - previous) * t).min(open)
+}
 /// Floor on the world pivot height, 5/6 yd (`0x50ca90`'s clamp, `0x50e570`'s corridor bound).
 pub(super) const CAM_PIVOT_FLOOR: f32 = 5.0 / 6.0;
 /// Ceiling on the world framing-pivot height, 15 yd (`[0x8089c8]`, the same clamp in `0x50ca90`).
@@ -1204,13 +1212,7 @@ pub(super) fn seat_camera(
     // [`SmartPivot`]'s sixth conjunct, so an unobstructed camera never pivots.
     rig.clipped = hit.is_some();
     let open = hit.unwrap_or(boom_len);
-    // Snap in when geometry intrudes; ease back out once it clears.
-    rig.collision_distance = if open < rig.collision_distance {
-        open
-    } else {
-        let t = 1.0 - (-CAM_RETURN_RATE * dt).exp();
-        rig.collision_distance + (open - rig.collision_distance) * t
-    };
+    rig.collision_distance = next_arm(rig.collision_distance, open, dynamics.room_limit, dt);
     let frac = (rig.collision_distance / boom_len).clamp(0.0, 1.0);
     let seated = head + boom * frac;
     // The head bob is a world-space translation of the eye, added last into the slot
@@ -1553,11 +1555,34 @@ mod mouselook_tests;
 mod tests {
     use super::super::camera_channel::CHANNEL_EPS;
     use super::*;
+
     use wrathplus_assets::BillboardInfo;
     use wrathplus_formats::BillboardKind;
 
     use wrathplus_world::billboard::BillboardCard;
     use wrathplus_world::mesh_tag::alpha_bits;
+
+    #[test]
+    fn room_entry_prepares_for_lintel_and_exit_restores_the_chosen_zoom() {
+        for hz in [20, 60, 120] {
+            let dt = 1.0 / hz as f32;
+            let mut arm = 15.09;
+            for _ in 0..hz / 2 {
+                let next = next_arm(arm, 15.09, Some(4.4), dt);
+                assert!(next < arm && next > 4.4);
+                arm = next;
+            }
+            assert!((arm - 4.93).abs() < 0.02);
+            assert_eq!(next_arm(arm, 3.81, Some(4.4), dt), 3.81);
+            assert_eq!(next_arm(2.0, 2.0, Some(4.4), dt), 2.0);
+            assert_eq!(next_arm(arm, 0.0, None, dt), 0.0);
+            arm = 3.81;
+            for _ in 0..hz {
+                arm = next_arm(arm, 15.09, None, dt);
+            }
+            assert!(arm > 15.0 && arm <= 15.09);
+        }
+    }
 
     /// Step a [`PivotGlide`] at 60 Hz for `secs`, holding the target; returns each frame's height.
     fn glide_run(g: &mut PivotGlide, target: Option<f32>, secs: f32) -> Vec<f32> {

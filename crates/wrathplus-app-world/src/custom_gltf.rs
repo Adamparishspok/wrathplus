@@ -50,6 +50,7 @@ mod scatter;
 mod spells;
 mod swirl;
 mod texcap;
+mod base_color;
 pub(crate) mod prop_lod;
 pub(crate) mod tree_lod;
 mod trunks;
@@ -194,7 +195,8 @@ impl Plugin for CustomGltfPlugin {
         // (ModelMipsPlugin is not added: texcap already mips these; it also reached the sky domes)
         // `WRATHPLUS_CUSTOM_APPEARANCE`: the hero catalog and `HeroLook` (also the lab's camp heroes).
         app.add_plugins(crate::hero_look::HeroLookPlugin);
-        app.init_resource::<ModelMaterials>();
+        app.init_resource::<ModelMaterials>()
+            .add_systems(PreUpdate, base_color::refresh_views);
         let gp = glow::GlowParams::from_env();
         app.insert_resource(gp).init_resource::<glow::GlowMaterials>().init_resource::<glass::GlassPending>().init_resource::<glass::GlassKit>().init_resource::<HemiAmbient>().add_systems(Update, (glass::bake_glass, glass::sky_env, glass::retune));
         if gp.enabled {
@@ -549,29 +551,76 @@ struct Building {
 
 /// The player stands inside a [`Building`]: our models take the dim indoor light, weather hides.
 #[derive(Resource, Default)]
-struct CustomIndoors(bool);
+pub(crate) struct CustomIndoors {
+    inside: bool,
+    room_half_width: Option<f32>,
+    exit_grace: f32,
+}
+
+impl CustomIndoors {
+    pub(crate) fn camera_limit(&self) -> Option<f32> {
+        self.room_half_width.map(|half| (half * 0.55).max(3.5))
+    }
+
+    // Keep indoor framing during the turn outside a door. Weather and
+    // lighting must still change immediately when the feet cross the sill.
+    fn frame_room(&mut self, width: Option<f32>, dt: f32) {
+        if width.is_some() {
+            self.room_half_width = width;
+            self.exit_grace = 0.5;
+        } else {
+            self.exit_grace = (self.exit_grace - dt).max(0.0);
+            if self.exit_grace == 0.0 {
+                self.room_half_width = None;
+            }
+        }
+    }
+}
 
 /// Sun and ambient left for our models indoors (a WMO room has no sun; its baked light is dim).
 const INDOOR_SUN: f32 = 0.0;
 /// Indoors a WMO room has its own ambient, not the sun: a fixed warm ambient at the day level (k = 1), whatever the hour.
 const INDOOR_AMBIENT_COLOR: Color = Color::linear_rgb(1.0, 0.88, 0.7);
 
+#[cfg(test)]
+#[test]
+fn room_limit_holds_only_through_the_exit_turn() {
+    let mut room = CustomIndoors::default();
+    assert_eq!(room.camera_limit(), None);
+    room.frame_room(Some(8.0), 0.05);
+    assert_eq!(room.camera_limit(), Some(4.4));
+    room.frame_room(None, 0.32);
+    assert_eq!(room.camera_limit(), Some(4.4));
+    room.frame_room(None, 0.19);
+    assert_eq!(room.camera_limit(), None);
+    room.frame_room(Some(2.4), 0.05);
+    assert_eq!(room.camera_limit(), Some(3.5));
+}
+
 fn indoors(
     player: Option<Res<Player>>,
     buildings: Query<(&GlobalTransform, &Building)>,
+    time: Res<Time>,
     mut state: ResMut<CustomIndoors>,
     mut forced: ResMut<wrathplus_world::weather::ForcedIndoors>,
 ) {
-    let inside = player.is_some_and(|pl| {
-        buildings.iter().any(|(t, b)| {
+    let width = player.and_then(|pl| {
+        buildings.iter().filter_map(|(t, b)| {
             let d = pl.pos - t.translation();
             let (s, c) = b.yaw.sin_cos();
             let (x, z) = (d.x * c - d.z * s, d.x * s + d.z * c);
-            x.abs() < b.half.x && z.abs() < b.half.y && d.y > b.y.0 && d.y < b.y.1
-        })
+            // Start framing as the feet enter, before the raised boom hits
+            // the lintel. The narrower room wins where room volumes overlap.
+            (x.abs() < b.half.x && z.abs() < b.half.y && d.y > b.y.0 && d.y < b.y.1)
+                .then(|| b.half.min_element())
+        }).reduce(f32::min)
     });
-    if state.0 != inside {
-        state.0 = inside;
+    let inside = width.is_some();
+    if inside || state.room_half_width.is_some() {
+        state.frame_room(width, time.delta_secs());
+    }
+    if state.inside != inside {
+        state.inside = inside;
         forced.0 = inside;
         info!(
             "custom_gltf: player {} a building",
@@ -688,6 +737,12 @@ fn place_props(
         streamed.len(),
         lodded.len()
     );
+}
+
+/// A boxed prop whose camera collision follows the artwork. The host keeps
+/// its standable box on the walking layer so the two hulls never compete.
+pub fn separate_camera_hull(model: &str) -> bool {
+    model == "gen/props/cart.glb"
 }
 
 /// One layout prop: its scene, flame socket, gain, glow, ambient clip, colliders and indoor box.
@@ -854,11 +909,21 @@ fn spawn_prop_level(commands: &mut Commands, assets: &AssetServer, layout: &Layo
             avian3d::prelude::ColliderConstructor::TrimeshFromMesh,
         ))
         .observe(own_static_bodies);
+    } else if separate_camera_hull(&p.model) {
+        // The handles set the box height at the opposite end of the cart,
+        // leaving air above the wheels. Use the same hull path as GoArt.
+        e.insert(
+            avian3d::prelude::ColliderConstructorHierarchy::new(
+                avian3d::prelude::ColliderConstructor::ConvexHullFromMesh,
+            )
+            .with_default_layers(wrathplus_world::collision::camera_layers()),
+        )
+        .observe(own_static_bodies);
     } else if let Some(r) = trunks::layout_radius(p) {
         // A tree: a cylinder round the trunk only (tools/tree_trunks.py's radius for the model, shared with the server),
         // for every layout tree incl. the dressed and rim pines whose layout `radius` is 0. No canopy, no root drum.
         e.with_children(|c| {
-            c.spawn(trunks::bundle(Vec3::ZERO, r, p.scale, true));
+            c.spawn(trunks::bundle(Vec3::ZERO, r, p.scale));
         });
     } else if p.radius > 0.0 && !trunks::never_blocks(p) {
         // A solid trunk or wall the body walks into; terrain still carries the ground.
@@ -869,12 +934,14 @@ fn spawn_prop_level(commands: &mut Commands, assets: &AssetServer, layout: &Layo
         e.with_children(|c| {
             c.spawn((
                 avian3d::prelude::RigidBody::Static,
+                trunks::cylinder_layers(p),
                 avian3d::prelude::Collider::cylinder(p.radius / p.scale, h / p.scale),
                 Transform::from_translation(Vec3::Y * (h / 2.0 / p.scale)),
             ));
             if let Some((r, rh)) = roots {
                 c.spawn((
                     avian3d::prelude::RigidBody::Static,
+                    trunks::cylinder_layers(p),
                     avian3d::prelude::Collider::cylinder(r / p.scale, rh / p.scale),
                     Transform::from_translation(Vec3::Y * (rh / 2.0 / p.scale)),
                 ));
@@ -1073,10 +1140,8 @@ fn spawn_once(
 /// reaches only these `StandardMaterial`s. `WorldTuning::model_light.lit = false` restores the flat
 /// unlit base colour (A/B), and `LAB_MODERN=1` hands the whole job to the lab's `modern.rs`.
 ///
-/// The world renders in gamma space: BLPs load as `Unorm` and the FFXGlow combine does the frame's
-/// one gamma decode. glTF base colour textures load as `Srgb` and would be decoded twice (too dark,
-/// too saturated), so they are switched to the `Unorm` view of the same bytes here; the lighting
-/// then multiplies those raw gamma values, as the WoW shaders do.
+/// Gamma rendering samples the base colour as raw bytes. A linear frame needs the sRGB view
+/// from the first material binding, including when an already visible model streams in again.
 pub(crate) fn make_unlit(
     ready: On<WorldInstanceReady>,
     children: Query<&Children>,
@@ -1134,7 +1199,7 @@ pub(crate) fn make_unlit(
                     m.perceptual_roughness = 0.60;
                     m.reflectance = 0.40;
                 }
-                lit_set.0.insert(h.0.id());
+                lit_set.lit.insert(h.0.id());
                 let mname = mat_names.get(e).ok().map(|n| n.0.as_str());
                 let swirled = swirl_params.enabled && swirl::claim(&mut swirl_set, &h.0, &mut *m, mname, &assets);
                 if swirled {
@@ -1164,18 +1229,8 @@ pub(crate) fn make_unlit(
                         }
                     }
                 }
-                if let Some(mut img) = m
-                    .base_color_texture
-                    .as_ref()
-                    .and_then(|t| images.get_mut(t))
-                {
-                    let f = &mut img.texture_descriptor.format;
-                    // KTX2 models (tools/model_opt.py) store the same gamma bytes as BC7: the same flip.
-                    match *f {
-                        TextureFormat::Rgba8UnormSrgb => *f = TextureFormat::Rgba8Unorm,
-                        TextureFormat::Bc7RgbaUnormSrgb => *f = TextureFormat::Bc7RgbaUnorm,
-                        _ => {}
-                    }
+                if let Some(texture) = &m.base_color_texture {
+                    lit_set.views.bind(&mut images, texture.id(), wrathplus_world::modern_lighting::linear_frame());
                 }
                 let cap = texcap::tex_max();
                 for t in [&m.base_color_texture, &m.normal_map_texture, &m.metallic_roughness_texture, &m.emissive_texture, &m.occlusion_texture].into_iter().flatten() {
@@ -1220,7 +1275,7 @@ pub(crate) fn make_unlit(
     for (e, copy, base) in retarget {
         let h = materials.add(copy);
         glow_set.set_base(h.id(), base);
-        lit_set.0.insert(h.id());
+        lit_set.lit.insert(h.id());
         commands.entity(e).insert(MeshMaterial3d(h));
     }
     // Ground cover: per-instance tint variant (a cached material copy per original and variant), no shadow cast,
@@ -1242,7 +1297,7 @@ pub(crate) fn make_unlit(
                     }),
                 };
                 if let Some(vh) = vh {
-                    lit_set.0.insert(vh.id());
+                    lit_set.lit.insert(vh.id());
                     commands.entity(e).insert((MeshMaterial3d(vh), bevy::light::NotShadowCaster));
                 }
             }
@@ -1372,7 +1427,7 @@ fn cliff_look(
                         m.emissive = LinearRgba::rgb(0.27, 0.25, 0.22) * (1.0 - t) // neutral-warm sky fill; far ridges (t=1) unchanged;
                     }
                     let h = materials.add(m);
-                    lit_set.0.insert(h.id());
+                    lit_set.lit.insert(h.id());
                     h
                 }).clone();
                 commands.entity(e).insert(MeshMaterial3d(nh));
@@ -1387,7 +1442,10 @@ fn lab_modern() -> bool {
 
 /// Every glTF material [`make_unlit`] has seen: the ones the lighting lever flips.
 #[derive(Resource, Default)]
-pub(crate) struct ModelMaterials(std::collections::HashSet<AssetId<StandardMaterial>>);
+pub(crate) struct ModelMaterials {
+    lit: std::collections::HashSet<AssetId<StandardMaterial>>,
+    views: base_color::Views,
+}
 
 /// The fallback sun when no shadow sun exists (Classic profile): same direction and colour, no shadow map.
 #[derive(Component)]
@@ -1462,13 +1520,14 @@ fn sync_model_light(
     mut last_wet: Local<f32>,
 ) {
     let t = crate::tuning::WorldTuning::get(&tuning).model_light;
-    let wet_k = if inside.0 { 0.0 } else { sky.as_ref().map_or(0.0, |s| s.wet.clamp(0.0, 1.0)) };
+    let indoors = inside.inside;
+    let wet_k = if indoors { 0.0 } else { sky.as_ref().map_or(0.0, |s| s.wet.clamp(0.0, 1.0)) };
     // Wet roofs and cobbles go glossy (render lane round 2; PS16: "no wet response on roofs and cobbles"): in rain the matte
     // props (roughness 1) drop toward 0.5 and take a little reflectance, so the sun and sky catch on up-facing faces; dry values
     // are kept and restored when it stops. Skipped while the wetness has not moved.
     if (wet_k - *last_wet).abs() > 0.02 || (wet_k == 0.0 && *last_wet != 0.0) {
         *last_wet = wet_k;
-        for id in &set.0 {
+        for id in &set.lit {
             if let Some(mut m) = materials.get_mut(*id) {
                 let (r0, f0) = *dry.entry(*id).or_insert((m.perceptual_roughness, m.reflectance));
                 // Only the fully matte painted surfaces take the wet gloss; weapons, glass and metals keep their own values.
@@ -1480,12 +1539,12 @@ fn sync_model_light(
         }
     }
     // Wet props read darker: rain takes up to 10% off the sun and ambient (outdoors only).
-    let wet = if inside.0 { 1.0 } else { 1.0 - 0.1 * wet_k };
+    let wet = if indoors { 1.0 } else { 1.0 - 0.1 * wet_k };
     // Our dungeon interiors (crypt 901, spire 902) take their own Light row's ambient (dark, cool), not the village's warm fixed one.
-    let warm_indoors = inside.0 && !map.is_some_and(|m| matches!(m.0, 901 | 902));
+    let warm_indoors = indoors && !map.is_some_and(|m| matches!(m.0, 901 | 902));
     if *last != Some(t.lit) {
         *last = Some(t.lit);
-        for id in &set.0 {
+        for id in &set.lit {
             if let Some(mut m) = materials.get_mut(*id) {
                 m.unlit = !t.lit;
             }
@@ -1540,7 +1599,7 @@ fn sync_model_light(
     let lux = SUN_UNITS
         * std::f32::consts::PI
         * LUX_PER_UNIT
-        * lin_s(t.sun_gain.max(0.0) * k * if inside.0 { INDOOR_SUN } else { 1.0 } * wet)
+        * lin_s(t.sun_gain.max(0.0) * k * if indoors { INDOOR_SUN } else { 1.0 } * wet)
         // The moon is a dim key on the linear frame: a quarter of the night row's light, so wet streets are not floodlit
         // and the lanterns carry the night.
         * if wrathplus_world::modern_lighting::linear_frame() { 1.0 - 0.75 * night } else { 1.0 };
@@ -1584,7 +1643,7 @@ fn sync_model_light(
     // Hemisphere ambient (`[model_light] hemi`): part of the flat ambient moves into a directional term carried by the
     // camera's diffuse environment cube (glass.rs): cool sky on up-facing faces, warm ground bounce on down-facing ones,
     // warm light from the sun's side when it is low. Day only, outdoors only.
-    let h = if warm_indoors || inside.0 { 0.0 } else { t.hemi.clamp(0.0, 1.0) * day };
+    let h = if warm_indoors || indoors { 0.0 } else { t.hemi.clamp(0.0, 1.0) * day };
     let brightness = brightness * (1.0 - 0.35 * h);
     let toward = -travel;
     let low = 1.0 - ((toward.y - 0.15) / 0.45).clamp(0.0, 1.0);

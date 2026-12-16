@@ -113,6 +113,8 @@ pub(super) struct DynamicsInput {
     pub(super) tracking_style: super::camera::FollowStyle,
     pub(super) subject: SubjectState,
     pub(super) nearclip: f32,
+    /// Soft boom limit inside a custom walk-in building.
+    pub(super) room_limit: Option<f32>,
     /// The liquid surface over our own feet (Bevy Y), cached by the last movement tick. Unused
     /// under far sight: the reference reads the watched unit's liquid (`0x511ad0`), absent here.
     pub(super) surface_y: Option<f32>,

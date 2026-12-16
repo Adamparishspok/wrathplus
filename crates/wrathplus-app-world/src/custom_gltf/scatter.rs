@@ -582,7 +582,7 @@ pub(super) fn stream_scatter(
             if g.trunks.is_empty() && !g.trees.is_empty() && d < TRUNK_RANGE {
                 for &[x, y, z, r] in &g.trees {
                     let at = wrathplus_assets::coords::wow_to_bevy([x, y, z]);
-                    g.trunks.push(commands.spawn((PlacedProp, trunks::bundle(at, r, 1.0, false))).id());
+                    g.trunks.push(commands.spawn((PlacedProp, trunks::bundle(at, r, 1.0))).id());
                 }
             } else if !g.trunks.is_empty() && d > TRUNK_RANGE * 1.25 {
                 for e in g.trunks.drain(..) {

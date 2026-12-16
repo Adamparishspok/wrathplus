@@ -74,17 +74,82 @@ pub(super) fn never_blocks(p: &Prop) -> bool {
     p.kind == "bush" || ["bush", "fern", "grass", "reed", "flower"].iter().any(|s| p.model.contains(s))
 }
 
-/// The trunk collider bundle: a static cylinder of world radius `r` standing on `at` (local to its parent). `scale` is the
-/// parent's uniform scale (a layout prop's; 1 for a free entity), divided out so the cylinder is `r` wide in the world.
-/// `camera`: whether the camera sweep sees it too (layout trunks always did; scatter trunks are body-only, so a forest
-/// never pulls the camera boom in).
-pub(super) fn bundle(at: Vec3, r: f32, scale: f32, camera: bool) -> impl Bundle {
+/// A six-yard movement proxy around a thin pole must not push the camera into
+/// the player's head. Keep ordinary walls on the default layer.
+pub(super) fn cylinder_layers(p: &Prop) -> avian3d::prelude::CollisionLayers {
+    if is_tree(p)
+        // The square brazier is 1.6 yd high before scaling. Its movement
+        // cylinder reaches 6 yd and catches the boom above the flame.
+        || (p.model == "gen/instance/brazier.glb" && p.scale <= 1.0 && p.kind == "dress")
+        || (p.radius < 0.35
+            && matches!(
+                p.model.as_str(),
+                "gen/painting/lantern_post.glb" | "gen/props/banner.glb" | "gen/props/lamp.glb"
+            ))
+    {
+        wrathplus_world::collision::walk_layers()
+    } else {
+        avian3d::prelude::CollisionLayers::default()
+    }
+}
+
+/// Placed and scattered trunks use the same body-only layer. Divide out
+/// the parent's uniform scale to keep the world radius and height unchanged.
+pub(super) fn bundle(at: Vec3, r: f32, scale: f32) -> impl Bundle {
     use avian3d::prelude::*;
     let h = height();
     (
         RigidBody::Static,
         Collider::cylinder(r / scale, h / scale),
         Transform::from_translation(at + Vec3::Y * (h / 2.0 / scale)),
-        if camera { CollisionLayers::default() } else { wrathplus_world::collision::walk_layers() },
+        wrathplus_world::collision::walk_layers(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use avian3d::prelude::{Collider, CollisionLayers, RigidBody};
+    use wrathplus_world::collision::walk_layers;
+
+    #[test]
+    fn placed_and_scattered_trunks_keep_static_body_collision() {
+        let mut world = World::new();
+        for scale in [1.0, 1.72] {
+            let tree = world.spawn(bundle(Vec3::ZERO, 0.51 * scale, scale));
+            assert!(tree.contains::<Collider>());
+            assert_eq!(tree.get::<RigidBody>(), Some(&RigidBody::Static));
+            assert_eq!(tree.get::<CollisionLayers>(), Some(&walk_layers()));
+        }
+    }
+
+    #[test]
+    fn posts_and_fallback_trees_do_not_pull_in_the_camera_but_walls_do() {
+        let mut p: Prop = serde_json::from_str(
+            r#"{"kind":"dress","pos":[7.8,-5.2,20],"yaw":0,"scale":1.1,"radius":0.25}"#,
+        )
+        .unwrap();
+        for model in [
+            "gen/painting/lantern_post.glb",
+            "gen/props/banner.glb",
+            "gen/props/lamp.glb",
+        ] {
+            p.model = model.into();
+            assert_eq!(cylinder_layers(&p), walk_layers());
+        }
+        p.model = "gen/instance/brazier.glb".into();
+        p.radius = 0.4;
+        p.scale = 0.9;
+        assert_eq!(cylinder_layers(&p), walk_layers());
+        p.scale = 1.5;
+        assert_eq!(cylinder_layers(&p), CollisionLayers::default());
+        p.model = "gen/props/lamp.glb".into();
+        p.radius = 1.0;
+        assert_eq!(cylinder_layers(&p), CollisionLayers::default());
+        p.radius = 0.2;
+        p.model = "fixtures/unknown-wall.glb".into();
+        assert_eq!(cylinder_layers(&p), CollisionLayers::default());
+        p.kind = "tree".into();
+        assert_eq!(cylinder_layers(&p), walk_layers());
+    }
 }
