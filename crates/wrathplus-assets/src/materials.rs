@@ -488,6 +488,11 @@ pub struct LiquidExt {
 }
 
 impl MaterialExtension for LiquidExt {
+    /// Water stays out of the camera prepasses (R09, 2026-12-16): the surface reads the depth prepass for the ground under
+    /// it (`liquid.wesl` `ground_fade`), which it would otherwise find to be itself.
+    fn enable_prepass() -> bool {
+        false
+    }
     fn vertex_shader() -> ShaderRef {
         "embedded://wrathplus_assets/shaders/liquid.wesl".into()
     }

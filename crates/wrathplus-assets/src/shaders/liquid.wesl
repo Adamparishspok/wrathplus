@@ -28,6 +28,8 @@ import bevy_pbr::render::pbr_functions::apply_pbr_lighting;
 import bevy_pbr::render::mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT;
 import bevy_pbr::render::forward_io::Vertex;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
+import bevy_pbr::render::view_transformations::depth_ndc_to_view_z;
+@if(DEPTH_PREPASS) import bevy_pbr::render::mesh_view_bindings::depth_prepass_texture;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_view_bindings::globals;
 import bevy_pbr::render::mesh_view_bindings::view_transmission_texture;
@@ -569,12 +571,17 @@ fn stylized_water(in: LiquidVsOut) -> vec4<f32> {
     alpha = alpha + (1.0 - alpha) * fres * 0.7;
 
     // Shore foam: a ragged band in the shallows that breathes in and out.
-    let foam = shore_foam(in.uv, t, d);
-    rgb = mix(rgb, vec3<f32>(0.92, 0.97, 0.97) * mix(0.78, 1.0, lit.g), foam);
+    // R09 (2026-12-16): a lake's shallows run a yard or more out from its banks, so the sea's foam reach (up to 0.9 yd of
+    // depth) whitened half the lake; a lake reads its foam over a third of the depth and keeps it a pale water tint.
+    let is_sea = w.kind.y > 0.5;
+    let foam = shore_foam(in.uv, t, d * select(3.0, 1.0, is_sea)) * select(0.7, 1.0, is_sea);
+    let foam_c = select(mix(rgb, vec3<f32>(0.86, 0.92, 0.91), 0.7), vec3<f32>(0.92, 0.97, 0.97), is_sea);
+    rgb = mix(rgb, foam_c * mix(0.78, 1.0, lit.g), foam);
     alpha = max(alpha, foam * 0.92);
 
     // Soft waterline: fade to nothing as the surface meets the ground.
     alpha = alpha * smoothstep(0.0, 0.30, d + foam * 0.06); // depth fade (was 0.10): clear shallows melt into the bank
+    alpha = alpha * ground_fade(in.clip_position);
 
     // Aerial haze: far water dissolves into the sky colour (warmer toward the sun) well before the fog wall.
     let haze_k = smoothstep(90.0, 600.0, gdist) * 0.75;
@@ -692,6 +699,22 @@ fn lake_refl_mirror(sky: vec3<f32>, world_pos: vec3<f32>, v: vec3<f32>, slope: v
     let o_l = dot(out0, vec3<f32>(0.30, 0.55, 0.15));
     let cap2 = ring_lo * 2.4 + 0.035;
     return out0 * min(1.0, mix(1.0, cap2 / max(o_l, 1e-3), smoothstep(cap2, cap2 * 1.5, o_l)));
+}
+
+// R09 (2026-12-16): the water thins out over the real ground under it, read from the camera's depth prepass, so a liquid
+// cell that runs past the waterline (installed terrain differs from the generator's by up to a yard on the lake bank)
+// melts into the bank instead of ending on a straight cell edge outlined in foam. 1 without a depth prepass.
+fn ground_fade(clip: vec4<f32>) -> f32 {
+    var k = 1.0;
+    @if(DEPTH_PREPASS) {
+        // The last argument is the mip level on a plain prepass and the sample on a multisampled one: 0 for both.
+        let sd = textureLoad(depth_prepass_texture, vec2<i32>(clip.xy), 0);
+        if (sd > 0.0) {
+            let gap = depth_ndc_to_view_z(clip.z) - depth_ndc_to_view_z(sd);
+            k = smoothstep(0.0, 0.6, gap);
+        }
+    }
+    return k;
 }
 
 fn shore_foam(uv: vec2<f32>, t: f32, d: f32) -> f32 {
@@ -917,7 +940,7 @@ fn painted_lake(in: LiquidVsOut) -> vec4<f32> {
     rgb = mix(rgb, vec3<f32>(0.55, 0.64, 0.64) * clamp(lit.g, 0.3, 0.9), foam * 0.5);
     alpha = max(alpha, foam * 0.7);
     // A wide fade (0.45 yd of depth), so the water thins onto the sand instead of ending on a line.
-    alpha = clamp(alpha * smoothstep(0.0, 0.45, d + foam * 0.06), 0.0, 1.0);
+    alpha = clamp(alpha * smoothstep(0.0, 0.45, d + foam * 0.06) * ground_fade(in.clip_position), 0.0, 1.0);
     // Shoreline: a thin soft foam line in the shallowest few cm, its reach broken by noise, and
     // the sand under the thin water darkened as wet; both are 0 at d = 0, so no hard cut.
     let ln = nmap(in.uv * 2.3 + vec2<f32>(0.004, 0.007) * t, 3.0, 7.0).b;
