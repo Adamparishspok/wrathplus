@@ -924,6 +924,7 @@ fn spawn_prop_level(commands: &mut Commands, assets: &AssetServer, layout: &Layo
         // for every layout tree incl. the dressed and rim pines whose layout `radius` is 0. No canopy, no root drum.
         e.with_children(|c| {
             c.spawn(trunks::bundle(Vec3::ZERO, r, p.scale));
+            c.spawn(trunks::camera_bundle(Vec3::ZERO, r, p.scale));
         });
     } else if p.radius > 0.0 && !trunks::never_blocks(p) {
         // A solid trunk or wall the body walks into; terrain still carries the ground.

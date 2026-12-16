@@ -1211,7 +1211,11 @@ pub(super) fn seat_camera(
     // The solver's clip verdict (`0x50e570`'s `0x30000`, OR'd into `[cam+0x90]` by the driver):
     // [`SmartPivot`]'s sixth conjunct, so an unobstructed camera never pivots.
     rig.clipped = hit.is_some();
-    let open = hit.unwrap_or(boom_len);
+    let swept = hit.unwrap_or(boom_len);
+    let mut open = swept;
+    if dynamics.room_limit.is_none() {
+        open = collide.camera_clearance(head, boom, open);
+    }
     rig.collision_distance = next_arm(rig.collision_distance, open, dynamics.room_limit, dt);
     let frac = (rig.collision_distance / boom_len).clamp(0.0, 1.0);
     let seated = head + boom * frac;
@@ -1242,13 +1246,14 @@ pub(super) fn seat_camera(
         // unarmed); `off` moving while unarmed means something else moved the camera.
         let (elapsed, delay, dur) = rig.follow.probe().unwrap_or((-1.0, -1.0, -1.0));
         eprintln!(
-            "[cam] yaw {:.6} pitch {:.6} dist {:.6} open {:.6} coll {:.6} frac {:.6} \
+            "[cam] yaw {:.6} pitch {:.6} dist {:.6} open {:.6} swept {:.6} coll {:.6} frac {:.6} \
              pos [{:.6},{:.6},{:.6}] bits [{:08x},{:08x},{:08x}] \
              follow off {:.6} state {:?} word {:06x} arm {:.3}/{:.3}+{:.3}",
             cam.yaw,
             cam.pitch,
             rig.distance,
             open,
+            swept,
             rig.collision_distance,
             frac,
             translation.x,

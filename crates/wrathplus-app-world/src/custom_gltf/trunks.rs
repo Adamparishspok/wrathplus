@@ -106,6 +106,19 @@ pub(super) fn bundle(at: Vec3, r: f32, scale: f32) -> impl Bundle {
     )
 }
 
+/// Camera-only twin of [`bundle`]: the trunk and its root flare (a third wider) on the camera layer, so the
+/// boom stops at bark instead of passing through it. The body keeps the plain trunk cylinder.
+pub(super) fn camera_bundle(at: Vec3, r: f32, scale: f32) -> impl Bundle {
+    use avian3d::prelude::*;
+    let h = height();
+    (
+        RigidBody::Static,
+        Collider::cylinder(r * 1.35 / scale, h / scale),
+        Transform::from_translation(at + Vec3::Y * (h / 2.0 / scale)),
+        wrathplus_world::collision::camera_layers(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

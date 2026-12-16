@@ -41,6 +41,11 @@ pub(crate) enum CollisionLayer {
 /// trace is a bare ray (`0x672170`); the sphere keeps the near plane out of a wall. Nothing may
 /// hardcode it: a fixture sweeping another radius tests another client.
 pub const CAMERA_PROBE_RADIUS: f32 = 0.3;
+/// Clear radius (yd) kept round the seated camera from wall and rock meshes, beyond the sweep's own
+/// [`CAMERA_PROBE_RADIUS`]: a wall nearer than this fills the frame at the follow camera's field of view.
+pub const CAMERA_CLEARANCE: f32 = 2.0;
+/// The nearest [`camera_clearance`](WorldCollision::camera_clearance) may reel the boom in (yd).
+pub const CAMERA_CLEARANCE_FLOOR: f32 = 3.0;
 
 /// `CollisionLayers` for a WMO's walking collider, which the camera query never hits.
 pub fn walk_layers() -> CollisionLayers {
@@ -199,14 +204,18 @@ impl WorldCollision<'_, '_> {
                 0.0,
                 &Self::camera_filter(),
             );
-        // `WOW_CAM_HIT=1`: name what shortened the boom (entity, provenance, contact point), at most a line a second.
+        // `WOW_CAM_HIT=1`: name what shortened the boom (entity, provenance, contact point), at most a line per 150 ms.
         if let Some(h) = &solid {
             static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            if *ON.get_or_init(|| std::env::var_os("WOW_CAM_HIT").is_some()) && h.distance < movement.length() * 0.5 {
+            if *ON.get_or_init(|| std::env::var_os("WOW_CAM_HIT").is_some()) && h.distance < movement.length() - 0.05 {
                 static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64 / 150);
                 if LAST.swap(now, std::sync::atomic::Ordering::Relaxed) != now {
-                    eprintln!("[camhit] d {:.3} entity {:?} src {} point {:?} from {:?}", h.distance, h.entity, self.collider_source(h.entity).label(), h.point1, from);
+                    let shape = self.ms.colliders.get(h.entity).map(|(c, p, r, _)| {
+                        let a = c.aabb(p.0, r.0, 0.0);
+                        format!("{:?} size {:.2?} at {:.1?}", c.shape_scaled().shape_type(), a.size(), a.center())
+                    });
+                    eprintln!("[camhit] d {:.3} entity {:?} src {} point {:?} from {:?} {:?}", h.distance, h.entity, self.collider_source(h.entity).label(), h.point1, from, shape.ok());
                 }
             }
         }
@@ -216,6 +225,51 @@ impl WorldCollision<'_, '_> {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
+    }
+
+    /// Pulls a camera reach (`reach` yd along `movement` from `from`, already clear of every swept hit)
+    /// back until a [`CAMERA_CLEARANCE`] sphere at its end touches no wall or rock mesh. The sweep keeps
+    /// the path clear but not the endpoint: walking beside a buttress the eye sat a hand from the
+    /// stone and the wall filled a third of the frame. Terrain is skipped (a slope behind the player
+    /// would otherwise reel the boom in), and the reach never drops under [`CAMERA_CLEARANCE_FLOOR`].
+    pub fn camera_clearance(&self, from: Vec3, movement: Vec3, reach: f32) -> f32 {
+        let floor = CAMERA_CLEARANCE_FLOOR.min(reach);
+        let Some(dir) = movement.try_normalize() else {
+            return reach;
+        };
+        let shape = Collider::sphere(CAMERA_CLEARANCE);
+        let filter = Self::camera_filter();
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *ON.get_or_init(|| std::env::var_os("WOW_CAM_HIT").is_some()) {
+            let near = self.ms.spatial_query.shape_intersections(&Collider::sphere(4.0), from + dir * reach, Quat::IDENTITY, &filter);
+            static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64 / 400);
+            if !near.is_empty() && LAST.swap(now, std::sync::atomic::Ordering::Relaxed) != now {
+                let items: Vec<String> = near.iter().filter(|e| self.collider_source(**e) != ColliderSource::Terrain).filter_map(|e| self.ms.colliders.get(*e).ok().map(|(c, p, r, l)| {
+                    let a = c.aabb(p.0, r.0, 0.0);
+                    format!("{:?} {:.1?}@{:.0?} layers {:?}", c.shape_scaled().shape_type(), a.size(), a.center(), l.map(|l| l.memberships))
+                })).collect();
+                eprintln!("[camnear] reach {reach:.2} at {:.1?} non-terrain within 4: {items:?}", from + dir * reach);
+            }
+        }
+        let mut d = reach;
+        while d > floor {
+            let blocked = self
+                .ms
+                .spatial_query
+                .shape_intersections(&shape, from + dir * d, Quat::IDENTITY, &filter)
+                .into_iter()
+                .any(|e| {
+                    // Mesh walls and rocks only: trunk and proxy hulls are cylinders, which the sweep already stops at.
+                    self.collider_source(e) != ColliderSource::Terrain
+                        && self.ms.colliders.get(e).is_ok_and(|(c, ..)| c.shape_scaled().as_trimesh().is_some())
+                });
+            if !blocked {
+                return d;
+            }
+            d -= 0.25;
+        }
+        floor
     }
 
     /// A bare ray against the camera's solid world ([`camera_filter`](Self::camera_filter)):
