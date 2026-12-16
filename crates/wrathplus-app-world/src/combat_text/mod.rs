@@ -148,6 +148,9 @@ pub(crate) fn float_combat_text(
     mounts: Query<(), With<crate::entities::mount::MountChild>>,
     // Claim bucket 1, rebuilt every pass; plates own bucket 0.
     mut bucket: Local<crate::smart_rect::SmartBucket>,
+    // This frame's plates ([`crate::vplates::PlateRects`]), claimed first so numbers dodge them.
+    // Absent in a bare test world.
+    plate_rects: Option<Res<crate::vplates::PlateRects>>,
     // Absent in a bare test world, which draws the default face.
     font: Option<Res<DamageTextFont>>,
 ) {
@@ -226,6 +229,9 @@ pub(crate) fn float_combat_text(
     // The per-frame reset (`0x509500`), then seats per unit in creation order (the anchor id
     // here), slots descending (`0x6c6e00`): the newest number seats first, the older is pushed.
     bucket.clear();
+    for r in plate_rects.iter().flat_map(|p| p.0.iter()) {
+        bucket.claim(*r);
+    }
     let mut order: Vec<usize> = (0..texts.0.len()).collect();
     order.sort_by_key(|&i| (texts.0[i].anchor, std::cmp::Reverse(texts.0[i].slot)));
     // A rejected anchor destroys the text and frees its slot (`6c7d9d` to `6c6dda` to
@@ -460,6 +466,7 @@ impl Plugin for CombatTextPlugin {
                 Update,
                 (melee_impact_text, missile_miss_text, float_combat_text)
                     .chain()
+                    .after(crate::vplates::VPlateSet)
                     .in_set(UiQuadAppend),
             );
     }

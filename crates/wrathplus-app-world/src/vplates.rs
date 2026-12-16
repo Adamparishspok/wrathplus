@@ -185,6 +185,12 @@ pub(crate) fn unit_sort(
 #[derive(Resource, Default)]
 pub struct VPlates(pub EntityHashSet);
 
+/// The rects of the plates drawn this frame, in logical viewport px. Deviation: the reference's
+/// two smart-rect buckets never interact, so a damage number seated over a plate hides its name
+/// and level; combat text claims these first and is pushed clear of them.
+#[derive(Resource, Default)]
+pub(crate) struct PlateRects(pub(crate) Vec<Rect>);
+
 /// The unit whose plate the pointer is inside, from last frame's layout: the plate's OnEnter
 /// publishing the mouseover (`0x7cb850` into `[0xb4e2c8]`), since the world pick stands down
 /// over UI.
@@ -381,6 +387,7 @@ fn drive_vplates(
     ),
     // Claim bucket 0, the plates', rebuilt every frame; combat text owns bucket 1.
     mut bucket: Local<crate::smart_rect::SmartBucket>,
+    mut plate_rects: ResMut<PlateRects>,
     group: Res<crate::app_core::group::GroupState>,
     mut mouse_told: Local<crate::app_core::vm_memo::VmMemo<Option<bool>>>,
     // Plate occlusion ([`los`]): the clock, the camera's world and each plate's fade.
@@ -393,6 +400,7 @@ fn drive_vplates(
     plates.0.clear();
     plate_hover.0 = None;
     bucket.clear();
+    plate_rects.0.clear();
     // Every early return retires the plates first, or the widgets stay on screen; the reference
     // hides each live plate and returns it to the pool (`0x608a10`).
     let retire_all = |script: Option<NonSendMut<wrathplus_ui::script::UiScript>>| {
@@ -672,6 +680,7 @@ fn drive_vplates(
             );
         }
         bucket.claim(plate);
+        plate_rects.0.push(plate);
         let hover = hovered_key == Some(guid.0);
         // The mouseover or the target lights the bar; `hover` joins directly so the brighten does
         // not lag the yellow name by the frame the mouseover takes to publish.
@@ -801,6 +810,7 @@ impl Plugin for VPlatesPlugin {
         app.add_observer(on_cvar);
         app.init_resource::<VPlateMode>()
             .init_resource::<VPlates>()
+            .init_resource::<PlateRects>()
             .init_resource::<PlateHover>()
             .init_resource::<PlateClicks>()
             .add_systems(
