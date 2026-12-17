@@ -456,15 +456,16 @@ impl FollowRig {
 /// Camera pitch clamp, ±89° (`0x8089d8`/`0x8089dc`, 1.5533430576 rad, applied in `0x510120`), the
 /// same at every zoom: the reference has no separate first-person limit.
 pub(super) const CAM_PITCH_LIMIT: f32 = 89.0 * std::f32::consts::PI / 180.0;
-/// Rate (1/s) at which the arm eases back out once clear; pulling in is instant.
+/// Rate (1/s) for framing changes and recovery from a collision.
 const CAM_RETURN_RATE: f32 = 6.0;
 
-/// Ease toward indoor framing without changing the user's zoom. The actual
-/// sphere sweep always wins, including the first frame through a doorway.
-fn next_arm(previous: f32, open: f32, room: Option<f32>, dt: f32) -> f32 {
-    let target = room.map_or(open, |limit| limit.min(open));
+/// Room framing and the extra wall setback are preferences. At a doorway
+/// they can switch in a single frame. Only the physical sweep (including
+/// water and the requested zoom) must shorten the arm immediately.
+fn next_arm(previous: f32, swept: f32, framing: f32, dt: f32) -> f32 {
+    let target = framing.min(swept);
     let t = 1.0 - (-CAM_RETURN_RATE * dt).exp();
-    (previous + (target - previous) * t).min(open)
+    (previous + (target - previous) * t).min(swept)
 }
 /// Floor on the world pivot height, 5/6 yd (`0x50ca90`'s clamp, `0x50e570`'s corridor bound).
 pub(super) const CAM_PIVOT_FLOOR: f32 = 5.0 / 6.0;
@@ -1212,11 +1213,10 @@ pub(super) fn seat_camera(
     // [`SmartPivot`]'s sixth conjunct, so an unobstructed camera never pivots.
     rig.clipped = hit.is_some();
     let swept = hit.unwrap_or(boom_len);
-    let mut open = swept;
-    if dynamics.room_limit.is_none() {
-        open = collide.camera_clearance(head, boom, open);
-    }
-    rig.collision_distance = next_arm(rig.collision_distance, open, dynamics.room_limit, dt);
+    let open = dynamics
+        .room_limit
+        .unwrap_or_else(|| collide.camera_clearance(head, boom, swept));
+    rig.collision_distance = next_arm(rig.collision_distance, swept, open, dt);
     let frac = (rig.collision_distance / boom_len).clamp(0.0, 1.0);
     let seated = head + boom * frac;
     // The head bob is a world-space translation of the eye, added last into the slot
@@ -1573,19 +1573,34 @@ mod tests {
             let dt = 1.0 / hz as f32;
             let mut arm = 15.09;
             for _ in 0..hz / 2 {
-                let next = next_arm(arm, 15.09, Some(4.4), dt);
+                let next = next_arm(arm, 15.09, 4.4, dt);
                 assert!(next < arm && next > 4.4);
                 arm = next;
             }
             assert!((arm - 4.93).abs() < 0.02);
-            assert_eq!(next_arm(arm, 3.81, Some(4.4), dt), 3.81);
-            assert_eq!(next_arm(2.0, 2.0, Some(4.4), dt), 2.0);
-            assert_eq!(next_arm(arm, 0.0, None, dt), 0.0);
+            assert_eq!(next_arm(arm, 3.81, 4.4, dt), 3.81);
+            assert_eq!(next_arm(2.0, 2.0, 4.4, dt), 2.0);
+            assert_eq!(next_arm(arm, 0.0, 0.0, dt), 0.0);
             arm = 3.81;
             for _ in 0..hz {
-                arm = next_arm(arm, 15.09, None, dt);
+                arm = next_arm(arm, 15.09, 15.09, dt);
             }
             assert!(arm > 15.0 && arm <= 15.09);
+        }
+    }
+
+    #[test]
+    fn inn_exit_eases_the_wall_setback_but_never_crosses_a_hit() {
+        for hz in [20, 60, 120] {
+            let dt = 1.0 / hz as f32;
+            let mut arm = 4.4;
+            for _ in 0..hz / 2 {
+                let next = next_arm(arm, 8.712, 3.0, dt);
+                assert!(next > 3.0 && next < arm);
+                arm = next;
+            }
+            assert!((arm - 3.070).abs() < 0.001);
+            assert_eq!(next_arm(arm, 2.1, 2.0, dt), 2.1);
         }
     }
 
