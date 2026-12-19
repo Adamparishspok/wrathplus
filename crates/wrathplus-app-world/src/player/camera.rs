@@ -13,6 +13,7 @@ use super::camera_zoom::{ZoomLimit, CAM_DISTANCE_MAX_RANGE};
 use crate::app_core::movement::wrap_pi;
 use crate::app_core::session::Embodied;
 use wrathplus_assets::materials::WowModelMaterial;
+use wrathplus_world::collision::{CameraHit, ColliderSource, CAMERA_PROBE_RADIUS};
 use wrathplus_world::interact::{WorldClick, WorldRightClick, WorldRightPress};
 use wrathplus_world::model_fade::{
     self_model_fade_alpha, FadeMaterials, PendingAppearFade, RenderFade, SELF_FADE_WINDOW,
@@ -467,6 +468,32 @@ fn next_arm(previous: f32, swept: f32, framing: f32, dt: f32) -> f32 {
     let t = 1.0 - (-CAM_RETURN_RATE * dt).exp();
     (previous + (target - previous) * t).min(swept)
 }
+
+/// A steep descent puts the desired eye inside the hill. Estimate the grade
+/// from the feet to the bottom of the terrain probe, using the original arm
+/// each frame so that the correction never feeds back into its own estimate.
+fn downhill_pitch(hit: Option<CameraHit>, boom: Vec3, head_height: f32, pitch: f32) -> f32 {
+    let Some(CameraHit {
+        distance,
+        solid: Some(ColliderSource::Terrain),
+    }) = hit
+    else {
+        return 0.0;
+    };
+    let contact = boom.normalize_or_zero() * distance;
+    let run = contact.xz().length();
+    if run < 1.0 {
+        return 0.0;
+    }
+    let rise = head_height + contact.y - CAMERA_PROBE_RADIUS;
+    let grade = rise.atan2(run);
+    // Leave cliffs to the ordinary collision solver.
+    if grade > 55.0_f32.to_radians() {
+        return 0.0;
+    }
+    (pitch + grade).clamp(0.0, 20.0_f32.to_radians())
+}
+
 /// Floor on the world pivot height, 5/6 yd (`0x50ca90`'s clamp, `0x50e570`'s corridor bound).
 pub(super) const CAM_PIVOT_FLOOR: f32 = 5.0 / 6.0;
 /// Ceiling on the world framing-pivot height, 15 yd (`[0x8089c8]`, the same clamp in `0x50ca90`).
@@ -571,6 +598,8 @@ pub struct CameraControl {
     pub(super) smart_pivot: SmartPivot,
     /// `cameraTerrainTilt`'s ground-pitch channel and its 100 ms probe throttle ([`TerrainTilt`]).
     pub(super) terrain_tilt: TerrainTilt,
+    /// Radians of upward orbit correction while following a steep descent.
+    pub(super) downhill: f32,
     /// `cameraBobbing`'s session latch and eye offset ([`HeadBob`]).
     pub(super) head_bob: HeadBob,
     /// The sweep clipped the camera on the frame just seated: the reference's
@@ -593,6 +622,7 @@ impl CameraControl {
     pub fn park_distance(&mut self, d: f32) {
         self.distance = d;
         self.target_distance = d;
+        self.downhill = 0.0;
     }
 
     /// True while a mouse-look drag is active (right- or left-button).
@@ -1187,28 +1217,61 @@ pub(super) fn seat_camera(
     let bias = rig.smart_pivot.bias();
     // The ground tilt is part of the arm's pitch, unlike the bias: `0x50f710` clamps
     // `[cam+0xf4] + [cam+0x108]` to ±89° before the basis is built.
-    let arm_pitch = (cam.pitch + rig.terrain_tilt.pitch()).clamp(-CAM_PITCH_LIMIT, CAM_PITCH_LIMIT);
-    let arm_rotation = Quat::from_euler(EulerRot::YXZ, cam.yaw, arm_pitch, 0.0);
-    // Not re-clamped: the bias is composed after that clamp (`0x50ee58`), bounded only by its own
-    // one-sided accumulate (`SmartPivot::route_pitch`) and ±89° at the body hand-off (`0x5103e0`).
-    let rotation = if bias == 0.0 {
-        arm_rotation
-    } else {
-        Quat::from_euler(EulerRot::YXZ, cam.yaw, arm_pitch + bias, 0.0)
-    };
-    // `Transform::forward()` is exactly `rotation * -Z`; computed here so the write can be gated.
-    let cam_fwd = arm_rotation * Vec3::NEG_Z;
+    let base_pitch = (cam.pitch + rig.terrain_tilt.pitch()).clamp(-CAM_PITCH_LIMIT, CAM_PITCH_LIMIT);
     let pivot = player_pos + Vec3::Y * cam_pivot_height;
-    let seat = pivot - cam_fwd * rig.distance;
-    let boom = seat - head;
-    let boom_len = boom.length().max(1.0e-3);
+    let orbit = |pitch| {
+        let rotation = Quat::from_euler(EulerRot::YXZ, cam.yaw, pitch, 0.0);
+        let seat = pivot - (rotation * Vec3::NEG_Z) * rig.distance;
+        (rotation, seat - head)
+    };
     // The camera collides with the WMO camera/LOS faces (DETAIL kept, NOCAMCOLLIDE dropped),
     // terrain, doodads and GameObjects. Under `cameraWaterCollision` (default on) it also hits the
     // waterline: `0x50e5ec` ORs the ADT-liquid nibble `0xf0000` into `0x50e570`'s query word,
     // reaching a two-sided Möller–Trumbore test over the chunk's MCLQ slots (`0x69cc13`,
     // `0x7c2c40`, hit at `0x7c2e5f`) with no near floor. That leg is a ray (`0x672170` has no
     // radius), so `cast_camera` traces water as a ray and solids as a sphere.
-    let hit = collide.cast_camera(head, boom, dynamics.options.water_collision);
+    let (base_rotation, base_boom) = orbit(base_pitch);
+    let base_hit = collide.camera_hit(head, base_boom, dynamics.options.water_collision);
+    use crate::app_core::movement::move_flags as mf;
+    let subject = &dynamics.subject;
+    let follow_ground = (subject.translating() || rig.downhill > 0.0)
+        && !look_held
+        && !subject.scoped
+        && !subject.taxi
+        && !subject.track
+        && subject.move_flags & (mf::SWIMMING | mf::FLYING | mf::FALLING) == 0
+        && dynamics.room_limit.is_none()
+        && rig.shoulder == Vec2::ZERO
+        && rig.distance >= 6.0
+        && base_pitch < -14.0_f32.to_radians();
+    let target = if follow_ground {
+        downhill_pitch(base_hit, base_boom, head.y - player_pos.y, base_pitch)
+    } else {
+        0.0
+    };
+    // Rise promptly, relax more slowly over small breaks in the slope.
+    let rate = if target > rig.downhill { 10.0 } else { 4.0 };
+    rig.downhill += (target - rig.downhill) * (1.0 - (-rate * dt).exp());
+    if rig.downhill < 0.0001 || rig.distance < 1.0 {
+        rig.downhill = 0.0;
+    }
+    let arm_pitch = (base_pitch - rig.downhill).max(-CAM_PITCH_LIMIT);
+    let (arm_rotation, boom, hit) = if rig.downhill == 0.0 {
+        (base_rotation, base_boom, base_hit.map(|h| h.distance))
+    } else {
+        // A lifted eye can encounter a roof or a branch. Sweep the full
+        // corrected arm with exactly the same world and water constraints.
+        let (rot, arm) = orbit(arm_pitch);
+        let hit = collide.cast_camera(head, arm, dynamics.options.water_collision);
+        (rot, arm, hit)
+    };
+    let boom_len = boom.length().max(1.0e-3);
+    // Apply the view-only pivot bias after resolving both orbit and collision.
+    let rotation = if bias == 0.0 {
+        arm_rotation
+    } else {
+        Quat::from_euler(EulerRot::YXZ, cam.yaw, arm_pitch + bias, 0.0)
+    };
     // The solver's clip verdict (`0x50e570`'s `0x30000`, OR'd into `[cam+0x90]` by the driver):
     // [`SmartPivot`]'s sixth conjunct, so an unobstructed camera never pivots.
     rig.clipped = hit.is_some();

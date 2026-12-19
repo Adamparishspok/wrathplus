@@ -47,6 +47,13 @@ pub const CAMERA_CLEARANCE: f32 = 2.0;
 /// The nearest [`camera_clearance`](WorldCollision::camera_clearance) may reel the boom in (yd).
 pub const CAMERA_CLEARANCE_FLOOR: f32 = 3.0;
 
+/// First contact along an orbit arm. A waterline has no solid collider.
+#[derive(Clone, Copy, Debug)]
+pub struct CameraHit {
+    pub distance: f32,
+    pub solid: Option<ColliderSource>,
+}
+
 /// `CollisionLayers` for a WMO's walking collider, which the camera query never hits.
 pub fn walk_layers() -> CollisionLayers {
     CollisionLayers::new(CollisionLayer::Walk, LayerMask::ALL)
@@ -194,6 +201,11 @@ impl WorldCollision<'_, '_> {
     /// [`CAMERA_PROBE_RADIUS`] sphere; with `liquid` (`cameraWaterCollision`) set, the waterline
     /// takes a ray ([`waterline_ray`](Self::waterline_ray)). The nearer hit wins.
     pub fn cast_camera(&self, from: Vec3, movement: Vec3, liquid: bool) -> Option<f32> {
+        self.camera_hit(from, movement, liquid).map(|h| h.distance)
+    }
+
+    /// Same sweep as [`Self::cast_camera`], retaining the surface for terrain framing.
+    pub fn camera_hit(&self, from: Vec3, movement: Vec3, liquid: bool) -> Option<CameraHit> {
         let solid = self
             .ms
             .cast_move(
@@ -219,12 +231,16 @@ impl WorldCollision<'_, '_> {
                 }
             }
         }
-        let solid = solid.map(|h| h.distance);
         let water = liquid.then(|| self.waterline_ray(from, movement)).flatten();
-        match (solid, water) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
+        if let Some(distance) = water {
+            if solid.as_ref().is_none_or(|h| distance <= h.distance) {
+                return Some(CameraHit { distance, solid: None });
+            }
         }
+        solid.map(|h| CameraHit {
+            distance: h.distance,
+            solid: Some(self.collider_source(h.entity)),
+        })
     }
 
     /// Pulls a camera reach (`reach` yd along `movement` from `from`, already clear of every swept hit)

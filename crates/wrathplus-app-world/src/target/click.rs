@@ -627,6 +627,36 @@ impl Dispatch<'_, '_> {
         }
     }
 
+    /// A direct vendor click always sends a whole-stack sale. A split,
+    /// changed source or stack reserved by the bag UI goes back into the
+    /// bag and opens the normal vendor list for an explicit decision.
+    fn vendor_cursor_sale(&mut self) -> Option<u64> {
+        let script = self.service.script.as_deref()?;
+        let item = script.cursor_item()?;
+        let objects = &self.go_inputs.objects;
+        let (guid, count) =
+            crate::inventory::slot_guid_count(self.self_store(), item.bag, item.slot, objects);
+        let same_entry = objects.object(guid).and_then(|f| f.object_entry()) == Some(item.item_id);
+        // Query only on a held-item click, with numeric slot coordinates.
+        // A UI without the guard retains the normal whole-stack shortcut.
+        if guid != 0
+            && same_entry
+            && item.count.is_none()
+            && script
+                .eval::<bool>(&format!(
+                    "return not (Lab and Lab.DirectVendorSale) or Lab.DirectVendorSale({}, {}, {})",
+                    item.bag, item.slot, count
+                ))
+                .unwrap_or(false)
+        {
+            return Some(guid);
+        }
+        if let Some(script) = self.service.script.as_deref_mut() {
+            script.clear_cursor_payload();
+        }
+        None
+    }
+
     /// `0x5f0130`: the NPC-service ladder. Out of the 5.5556 yd reach it walks there when `walk`,
     /// returning before the ladder and the gesture (`0x5f022f`), and otherwise sends nothing.
     fn talk(&mut self, entity: Entity, guid: u64, in_reach: bool, walk: bool) {
@@ -654,22 +684,7 @@ impl Dispatch<'_, '_> {
             .map(|(s, _)| s.0.unit_npc_services())
             .unwrap_or_else(|_| wrathplus_protocol::types::NpcFlags::from_bits(0));
         let me = self.me();
-        let self_store = self.self_store();
-        // Peeked, not taken: the cursor clears only once a sale goes out. The reference sends the
-        // cursor's stored guid; we resolve the held `(bag, slot)`, which a pickup locks, and a slot
-        // with no guid opens the list instead.
-        let cursor_sale = self
-            .service
-            .script
-            .as_deref()
-            .and_then(|s| s.cursor_item())
-            .and_then(|item| {
-                let slot0 = u8::try_from(item.slot.saturating_sub(1)).unwrap_or(0);
-                self_store.and_then(|s| {
-                    crate::inventory::slot_guid(&s.0, item.bag, slot0, &self.go_inputs.objects)
-                })
-            });
-        let ghost = self_store.is_some_and(|s| s.0.player_is_ghost());
+        let ghost = self.self_store().is_some_and(|s| s.0.player_is_ghost());
         let status = { self.service.quest.wrath_statuses().get(&guid).copied() };
         let Some(arm) = service_arm_native(npc_flags, status) else {
             // The rung after every service bit (`0x6de0a6`): `CMSG_SPELLCLICK` (`0x6d2740`), and
@@ -684,6 +699,11 @@ impl Dispatch<'_, '_> {
             // `0x5f05ca`: no consulted bit does nothing, gesture included.
             debug!("right-click interact: {guid:#x} matches no service bit — nothing sent");
             return;
+        };
+        let cursor_sale = if arm == ServiceArm::Vendor {
+            self.vendor_cursor_sale()
+        } else {
+            None
         };
         match service_action(arm, guid, ghost, cursor_sale) {
             ServiceAction::Send(cmd) => {
