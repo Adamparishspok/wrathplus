@@ -826,6 +826,28 @@ fn raid_roster(
     roster
 }
 
+/// Keep a distant target consistent with its party or raid unit, without
+/// claiming that the object manager holds a descriptor for it.
+pub(crate) fn remote_target(
+    group: &GroupState,
+    guid: u64,
+    own_group: Option<String>,
+    names: &NameCache,
+) -> Option<UnitState> {
+    let member = group.remote_target(guid)?;
+    let mut state = member_unit_state(
+        member,
+        group.stats.get(&guid),
+        None,
+        group,
+        own_group,
+        None,
+        CreatureTypeSources::default(),
+    );
+    super::cached_traits::fill(&mut state, names.player_traits(guid));
+    Some(state)
+}
+
 /// One member's merged-view unit snapshot (see [`feed_party`]).
 fn member_unit_state(
     m: &GroupMemberEntry,

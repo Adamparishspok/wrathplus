@@ -466,6 +466,25 @@ pub(super) fn commit(
     if !super::relations::is_selectable(target_store, self_guid, pet_guid) {
         return CommitOutcome::default();
     }
+    commit_selection(
+        selection,
+        seam,
+        Some(entity),
+        guid,
+        engaged,
+        new_attackable && self_guid != Some(guid),
+    )
+}
+
+/// Shared SetSelection tail. An out-of-sight roster member has no body to attack.
+pub(super) fn commit_selection(
+    selection: &mut Selection,
+    seam: &mut crate::creature_anim::AttackSeam,
+    entity: Option<Entity>,
+    guid: u64,
+    engaged: bool,
+    new_attackable: bool,
+) -> CommitOutcome {
     if selection.guid == Some(guid) {
         return CommitOutcome::default(); // the setter's dedup
     }
@@ -476,7 +495,7 @@ pub(super) fn commit(
         // The old target's teardown (`0x4936cc` → `0x493910`) closes its loot first.
         seam.close_loot_on(old);
     }
-    selection.target = Some(entity);
+    selection.target = entity;
     selection.guid = Some(guid);
     let stop_and_repoint = engaged && had_old;
     if stop_and_repoint {
@@ -486,7 +505,7 @@ pub(super) fn commit(
     super::send_selection(&seam.net, guid);
     // `0x4938c8`: an admitted swing goes out despite the lock and cancels auto-repeat
     // (`0x6ea080`). Unsupported dialects refuse before either effect.
-    let wants_swing = stop_and_repoint && new_attackable && self_guid != Some(guid);
+    let wants_swing = stop_and_repoint && new_attackable;
     let swung = wants_swing && seam.start(guid, engaged, true);
     CommitOutcome {
         changed: true,
@@ -827,7 +846,7 @@ pub(super) fn auto_acquire_attacker(
         .as_deref()
         .map_or(0, crate::app_core::state::PetBar::guid);
     for s in swings.read() {
-        if selection.target.is_some() {
+        if selection.guid.is_some() {
             continue;
         }
         let Ok((me, my_guid)) = self_player.single() else {

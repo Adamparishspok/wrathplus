@@ -4,7 +4,7 @@
 
 use bevy::prelude::*;
 
-use wrathplus_ui::script::SelectionRequest;
+use wrathplus_ui::script::{parse_unit_token_in, SelectionRequest, UnitBase, UnitTokenParse};
 
 use super::by_name::{self, ByNameScan, SelectCommit};
 use super::scan;
@@ -12,10 +12,7 @@ use super::scan;
 /// Everything the selection calls read and write.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct ScriptSelect<'w, 's> {
-    /// The app's unit-token resolver, 1.12's grammar ([`wrathplus_ui::script::parse_unit_token`]):
-    /// bases and `target` hops. The VM's is build 12340's `0x60abf0`, which adds `pet` suffixes
-    /// and group members' names, so `TargetUnit("party1pet")` or a member's name names no unit
-    /// here.
+    /// Resolve held units first. Group row and name fallback is selection-only.
     tokens: crate::target::unit_tokens::UnitTokens<'w, 's>,
     /// `TargetLastEnemy`'s memory (`[0xb4e2e8]`), stamped by `scan::remember_last_enemy`.
     last_enemy: Res<'w, scan::LastEnemy>,
@@ -34,13 +31,33 @@ pub struct ScriptSelect<'w, 's> {
 impl ScriptSelect<'_, '_> {
     /// `TargetUnit` (`0x4899d0`), `AssistUnit` (`0x489b80`) and `TargetLastEnemy` share the
     /// reference's helper `0x489a40`: a resolved unit or a roster member is committed, anything
-    /// else is a no-op, never a deselect. Here a token must name a streamed unit, so an
-    /// out-of-range roster member is a no-op (the guid-only selection is not built).
+    /// else is a no-op, never a deselect.
     pub fn select(&mut self, request: SelectionRequest) {
         match request {
             SelectionRequest::Unit(token) => {
                 if let Some((entity, guid)) = self.tokens.resolve(&token, &self.commit.selection) {
                     self.commit.commit(entity, guid);
+                    return;
+                }
+                // Only direct roster rows and names can select out of sight.
+                // Pets and target hops still require held objects.
+                let member = match parse_unit_token_in(&token, true) {
+                    UnitTokenParse::Unit {
+                        base: UnitBase::Party(row),
+                        hops: 0,
+                    } if row < 4 => self.tokens.party_member(row),
+                    UnitTokenParse::Unit {
+                        base: UnitBase::Raid(row),
+                        hops: 0,
+                    } if row < 40 => self.tokens.raid_member(row),
+                    UnitTokenParse::Unknown => {
+                        self.commit.select_named_member(&token);
+                        return;
+                    }
+                    _ => None,
+                };
+                if let Some(guid) = member {
+                    self.commit.select_member(guid);
                 }
             }
             // `0x489ba9 call 0x515940(token)`, then the shared tail. An unresolvable token is

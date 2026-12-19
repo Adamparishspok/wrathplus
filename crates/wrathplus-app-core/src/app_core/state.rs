@@ -806,8 +806,8 @@ pub struct FocusUnit {
 }
 
 /// Our target, set the instant we click, as the 1.12 client does without waiting for the server,
-/// and cleared on deselect or when it streams out. `CMSG_SET_SELECTION` carries the guid, which the
-/// server records in our `UNIT_FIELD_TARGET`.
+/// and cleared on deselect or stream-out. Online group members can stay selected by guid alone
+/// while out of sight. `CMSG_SET_SELECTION` carries that guid to the server's `UNIT_FIELD_TARGET`.
 #[derive(Resource, Default)]
 pub struct Selection {
     pub target: Option<Entity>,

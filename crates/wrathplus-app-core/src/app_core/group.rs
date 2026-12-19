@@ -268,6 +268,27 @@ impl GroupState {
         self.roster_updates = self.roster_updates.wrapping_add(1);
     }
 
+    /// The roster arm of SetSelection (0x489a40). Stats alone can outlive a
+    /// membership. Only a live server roster can stand in for a missing object.
+    pub fn remote_target(&self, guid: u64) -> Option<&GroupMemberEntry> {
+        if !self.in_group
+            || self.slots_emptied
+            || self.test
+            || !wrathplus_protocol::guid::is_player(guid)
+        {
+            return None;
+        }
+        let member = self.members.iter().find(|m| m.guid == guid)?;
+        let online = match self.wrath_record(guid) {
+            Some(record) => record.status.unwrap_or(0) & 1 != 0,
+            None => self
+                .stats
+                .get(&guid)
+                .is_some_and(PartyMemberStatsInfo::is_online),
+        };
+        online.then_some(member)
+    }
+
     /// The `party1..party4` slots: our own subgroup in packet order, at most four (`0x5e6baa`
     /// compares the flags under `0x7f`). A slot's member can change on any resync.
     pub fn party_slots(&self) -> impl Iterator<Item = &GroupMemberEntry> {

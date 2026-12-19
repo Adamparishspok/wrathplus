@@ -1630,7 +1630,7 @@ pub(super) fn clear(
     seam: &mut crate::creature_anim::AttackSeam,
     engaged: bool,
 ) {
-    if selection.target.take().is_some() {
+    if selection.target.take().is_some() || selection.guid.is_some() {
         if let Some(old) = selection.guid.take() {
             // The teardown `0x493910` closes the old target's loot before its own send.
             seam.close_loot_on(old);

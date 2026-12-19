@@ -1345,11 +1345,18 @@ pub(crate) fn feed_units(
         families: tables.families(),
         relations: crate::target::RelationContext::new(Some(&names), &lookup),
     };
-    let target = selection.target.zip(selection.guid).and_then(|(e, guid)| {
-        let store = stores.all.get(e).ok()?;
-        let mut s = held.state(store, guid);
-        s.guild = crate::guild::unit_guild(&store.0, &mut guild, &commands);
-        Some(s)
+    let target = selection.guid.and_then(|guid| {
+        if let Some(store) = selection.target.and_then(|e| stores.all.get(e).ok()) {
+            let mut s = held.state(store, guid);
+            s.guild = crate::guild::unit_guild(&store.0, &mut guild, &commands);
+            return Some(s);
+        }
+        crate::ui_party::feed::remote_target(
+            &group,
+            guid,
+            player.as_ref().and_then(|s| s.faction_group.clone()),
+            &names,
+        )
     });
 
     // `"targettarget"`: one hop off the target's `UNIT_FIELD_TARGET`, streamed guids only. No guild

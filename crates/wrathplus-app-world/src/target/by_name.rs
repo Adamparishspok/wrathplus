@@ -14,8 +14,7 @@
 //! follows the object list's order (a tail append, `0x4646c3`-`0x4646d4`); we rank exact, then
 //! longer prefix, then nearest ([`Rank::beats`]), because the nearest namesake is the better pick.
 //!
-//! Not built: the reference's party (`0x493b20`) and raid (`0x493b9d`) pre-scans, which select an
-//! unstreamed groupmate; [`Selection::target`] is an `Entity`.
+//! Party (0x493b20) and raid (0x493b9d) exact names precede the world scan for /target.
 
 use std::cmp::Ordering;
 
@@ -293,6 +292,9 @@ pub(super) fn target_named(
     name: &str,
     exact: bool,
 ) {
+    if commit.select_named_member(name) {
+        return;
+    }
     let Some((entity, guid, _)) = scan_params.resolve(
         name,
         NameSearch::AnyUnit,
@@ -377,6 +379,7 @@ pub struct SelectCommit<'w, 's> {
     pub(super) stores: Query<'w, 's, &'static ObjectStore>,
     /// The guid to entity map, `0x489a40`'s `0x468460` lookup.
     index: Res<'w, GuidIndex>,
+    group: Option<Res<'w, crate::app_core::group::GroupState>>,
     factions: Option<Res<'w, super::Factions>>,
     reputations: Res<'w, crate::net::Reputations>,
     /// `CanAttack`'s creature metadata; a harness without it reads no template flags.
@@ -464,6 +467,42 @@ impl SelectCommit<'_, '_> {
         if self.stores.get(entity).is_ok_and(ObjectStore::is_unit) {
             self.commit(entity, guid);
         }
+    }
+
+    /// A distant member needs an exact name. Leave prefix matches to the world scan.
+    pub(super) fn select_named_member(&mut self, name: &str) -> bool {
+        let Some(group) = self.group.as_deref() else {
+            return false;
+        };
+        let guid = group
+            .members
+            .iter()
+            .find(|m| !name.is_empty() && m.name.eq_ignore_ascii_case(name))
+            .map(|m| m.guid);
+        guid.is_some_and(|guid| self.select_member(guid))
+    }
+
+    /// Revalidate the guid against the current roster before any body-less selection.
+    pub(super) fn select_member(&mut self, guid: u64) -> bool {
+        let (Some(group), Ok((me, _, engaged))) = (self.group.as_deref(), self.me.single()) else {
+            return false;
+        };
+        if guid == me.0 || group.remote_target(guid).is_none() {
+            return false;
+        }
+        if let Some(&entity) = self.index.0.get(&guid) {
+            self.commit(entity, guid);
+        } else {
+            scan::commit_selection(
+                &mut self.selection,
+                &mut self.seam,
+                None,
+                guid,
+                engaged,
+                false,
+            );
+        }
+        true
     }
 
     /// Select a resolved guid, `0x489a40`'s arm 1, through [`scan::commit`].

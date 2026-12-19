@@ -114,13 +114,13 @@ impl UnitTokens<'_, '_> {
     }
 
     /// The guid in 0-based party slot `row`, the one `partyN` and `partypetN` share.
-    fn party_member(&self, row: u32) -> Option<u64> {
+    pub(super) fn party_member(&self, row: u32) -> Option<u64> {
         let slot = usize::try_from(row).ok()?;
         self.group.party_slots().nth(slot).map(|m| m.guid)
     }
 
     /// The guid on 0-based raid row `row`, the one `raidN` and `GetRaidRosterInfo` share.
-    fn raid_member(&self, row: u32) -> Option<u64> {
+    pub(super) fn raid_member(&self, row: u32) -> Option<u64> {
         let index = usize::try_from(row).ok()?.checked_add(1)?;
         raid_row_guid(&self.group, self.me().map(|(_, g)| g), index)
     }

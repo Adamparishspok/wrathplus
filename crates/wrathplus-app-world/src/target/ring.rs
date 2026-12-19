@@ -201,6 +201,7 @@ pub fn update_ring(
         Query<(&NetEntity, Option<&SelectionRadius>), With<crate::entities::mount::MountBody>>,
         // The party roster: the selector's party table `0xbc6f48`.
         Res<crate::app_core::group::GroupState>,
+        Option<Res<crate::net::GuidIndex>>,
     ),
     self_store: Query<&ObjectStore, With<SelfPlayer>>,
     // Our auto-attack; both clear paths end it, as the reference's death and teardown edges do.
@@ -208,6 +209,21 @@ pub fn update_ring(
     relations: super::RelationInputs,
 ) {
     let state = &mut *state;
+    // A roster selection outlives visibility, never membership. Reattach the
+    // body on arrival without a second selection packet or target-change event.
+    if let (None, Some(guid)) = (selection.target, selection.guid) {
+        if targets.2.remote_target(guid).is_none() {
+            clear(&mut selection, &mut seam, !engaged.is_empty());
+        } else if let Some(&entity) = targets.3.as_ref().and_then(|i| i.0.get(&guid)) {
+            if let Ok((_, _, store, _, _)) = targets.0.get(entity) {
+                if super::relations::is_selectable(store, None, 0) {
+                    selection.target = Some(entity);
+                } else {
+                    clear(&mut selection, &mut seam, !engaged.is_empty());
+                }
+            }
+        }
+    }
     let hide = match selection.target {
         None => {
             *last_vitals = None;
@@ -293,7 +309,14 @@ pub fn update_ring(
             // both removal paths (`0x5fbb60` → `0x493910`). This also drops a selected corpse at
             // respawn, which the server destroys before the fresh create.
             Err(_) => {
-                clear(&mut selection, &mut seam, !engaged.is_empty());
+                if selection
+                    .guid
+                    .is_some_and(|g| targets.2.remote_target(g).is_some())
+                {
+                    selection.target = None;
+                } else {
+                    clear(&mut selection, &mut seam, !engaged.is_empty());
+                }
                 *last_vitals = None;
                 *logged_guid = None;
                 true
