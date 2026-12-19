@@ -547,12 +547,33 @@ struct Building {
     half: Vec2,
     y: (f32, f32),
     yaw: f32,
+    occupied: bool,
+}
+
+/// A glTF room has no WMOAreaTable entry. The game can supply its ambience
+/// by model, using an existing file in its mounted packs.
+#[derive(Resource, Default)]
+pub struct RoomAmbiences(pub std::collections::HashMap<&'static str, RoomAmbience>);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoomAmbience {
+    pub path: &'static str,
+    pub volume: f32,
+}
+
+impl Building {
+    fn contains(&self, d: Vec3) -> bool {
+        let (s, c) = self.yaw.sin_cos();
+        let (x, z) = (d.x * c - d.z * s, d.x * s + d.z * c);
+        x.abs() < self.half.x && z.abs() < self.half.y && d.y > self.y.0 && d.y < self.y.1
+    }
 }
 
 /// The player stands inside a [`Building`]: our models take the dim indoor light, weather hides.
 #[derive(Resource, Default)]
 pub(crate) struct CustomIndoors {
     inside: bool,
+    pub(crate) ambience: Option<RoomAmbience>,
     room_half_width: Option<f32>,
     exit_grace: f32,
 }
@@ -597,24 +618,78 @@ fn room_limit_holds_only_through_the_exit_turn() {
     assert_eq!(room.camera_limit(), Some(3.5));
 }
 
+#[cfg(test)]
+#[test]
+fn room_ambience_leaves_at_the_sill_before_camera_grace_ends() {
+    let fire = RoomAmbience {
+        path: "fire.wav",
+        volume: 0.8,
+    };
+    let mut app = App::new();
+    app.init_resource::<Player>()
+        .init_resource::<Time>()
+        .init_resource::<wrathplus_world::weather::ForcedIndoors>()
+        .init_resource::<CustomIndoors>()
+        .insert_resource(RoomAmbiences([("hall", fire)].into()))
+        .add_systems(Update, indoors);
+    let hall = app.world_mut().spawn((
+        GlobalTransform::default(),
+        Building {
+            half: Vec2::new(11.5, 8.0),
+            y: (-5.6, 12.2),
+            yaw: 0.0,
+            occupied: true,
+        },
+        PropKey {
+            model: "hall".into(),
+            map: 13,
+            pos: [0.0; 3],
+            yaw: 0.0,
+            scale: 1.0,
+            kind: "building".into(),
+        },
+    )).id();
+    let sample = |app: &mut App, pos| {
+        app.world_mut().resource_mut::<Player>().pos = pos;
+        app.update();
+        app.world().resource::<CustomIndoors>().ambience
+    };
+    assert_eq!(sample(&mut app, Vec3::Z * 8.1), None);
+    assert_eq!(sample(&mut app, Vec3::Z * 7.9), Some(fire));
+    assert_eq!(sample(&mut app, Vec3::Z * 8.1), None);
+    assert!(app.world().resource::<CustomIndoors>().camera_limit().is_some());
+    assert_eq!(sample(&mut app, Vec3::Y * 12.3), None);
+    assert_eq!(sample(&mut app, Vec3::Y * -5.0), Some(fire));
+    app.world_mut().get_mut::<Building>(hall).unwrap().occupied = false;
+    assert_eq!(sample(&mut app, Vec3::ZERO), None);
+    app.world_mut().get_mut::<Building>(hall).unwrap().occupied = true;
+    app.world_mut().get_mut::<PropKey>(hall).unwrap().model = "shed".into();
+    assert_eq!(sample(&mut app, Vec3::ZERO), None);
+}
+
 fn indoors(
     player: Option<Res<Player>>,
-    buildings: Query<(&GlobalTransform, &Building)>,
+    buildings: Query<(&GlobalTransform, &Building, &PropKey)>,
+    sounds: Option<Res<RoomAmbiences>>,
     time: Res<Time>,
     mut state: ResMut<CustomIndoors>,
     mut forced: ResMut<wrathplus_world::weather::ForcedIndoors>,
 ) {
-    let width = player.and_then(|pl| {
-        buildings.iter().filter_map(|(t, b)| {
-            let d = pl.pos - t.translation();
-            let (s, c) = b.yaw.sin_cos();
-            let (x, z) = (d.x * c - d.z * s, d.x * s + d.z * c);
-            // Start framing as the feet enter, before the raised boom hits
-            // the lintel. The narrower room wins where room volumes overlap.
-            (x.abs() < b.half.x && z.abs() < b.half.y && d.y > b.y.0 && d.y < b.y.1)
-                .then(|| b.half.min_element())
-        }).reduce(f32::min)
+    // The narrower room wins where volumes overlap. Sound follows the
+    // feet, independent of the camera's half-second grace outside the door.
+    let room = player.and_then(|pl| {
+        buildings
+            .iter()
+            .filter(|(t, b, _)| b.contains(pl.pos - t.translation()))
+            .min_by(|(_, a, _), (_, b, _)| a.half.min_element().total_cmp(&b.half.min_element()))
     });
+    let width = room.map(|(_, b, _)| b.half.min_element());
+    let ambience = room
+        .filter(|(_, b, _)| b.occupied)
+        .and_then(|(_, _, key)| sounds.as_ref()?.0.get(key.model.as_str()).copied());
+    if state.ambience != ambience {
+        state.ambience = ambience;
+    }
     let inside = width.is_some();
     if inside || state.room_half_width.is_some() {
         state.frame_room(width, time.delta_secs());
@@ -897,6 +972,7 @@ fn spawn_prop_level(commands: &mut Commands, assets: &AssetServer, layout: &Layo
             half: Vec2::new(hx, hz),
             y: (y0, y1),
             yaw: p.yaw,
+            occupied: p.home.unwrap_or(true) && p.flame.as_deref() != Some("none"),
         })
         .insert(avian3d::prelude::ColliderConstructorHierarchy::new(
             avian3d::prelude::ColliderConstructor::TrimeshFromMesh,

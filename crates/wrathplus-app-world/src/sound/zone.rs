@@ -33,6 +33,7 @@ use kira::sound::FromFileError;
 
 use wrathplus_formats::{AreaSoundCatalog, Chain};
 
+use crate::custom_gltf::{CustomIndoors, RoomAmbience};
 use crate::net::{ServerSoundKind, ServerSoundMessage};
 use wrathplus_assets::{AssetSet, LockRecover, WorldAssets};
 use wrathplus_world::lighting::GameClock;
@@ -74,6 +75,34 @@ fn forced_bed(kits: &SoundKits, ghost: bool, submerged: bool) -> Option<u32> {
         Some(kits.underwater_bed().unwrap_or(0))
     } else {
         None
+    }
+}
+
+/// Custom rooms participate in the same single stream, gain and crossfade
+/// as the terrain kits. Ghost and submerged sounds still take priority.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Ambience {
+    Kit(u32),
+    Room(RoomAmbience),
+}
+
+impl Ambience {
+    fn select(forced: Option<u32>, room: Option<RoomAmbience>, area: impl FnOnce() -> u32) -> Self {
+        if let Some(kit) = forced {
+            Self::Kit(kit)
+        } else if let Some(room) = room {
+            Self::Room(room)
+        } else {
+            Self::Kit(area())
+        }
+    }
+
+    fn pick(self, kits: &mut SoundKits) -> Option<(String, f32)> {
+        match self {
+            Self::Kit(0) => None,
+            Self::Kit(id) => kits.pick_stream(id),
+            Self::Room(room) => Some((room.path.to_owned(), room.volume)),
+        }
     }
 }
 
@@ -160,8 +189,8 @@ pub(super) struct ZoneAudio {
     unplayable: std::collections::HashSet<String>,
     /// Last frame's [`SoundConfig::music_suppressed`], for its edges.
     music_suppressed: bool,
-    /// The looping ambience kit last asked for (0 = none): the bed playing, or the one opening.
-    ambience_kit: u32,
+    /// The bed playing or opening. Kit 0 means silence.
+    selected_ambience: Ambience,
     /// The bed playing and its base volume.
     ambience: Option<StreamingSoundHandle<FromFileError>>,
     ambience_kit_vol: f32,
@@ -195,7 +224,7 @@ impl Default for ZoneAudio {
             next_track_at: None,
             unplayable: std::collections::HashSet::new(),
             music_suppressed: false,
-            ambience_kit: 0,
+            selected_ambience: Ambience::Kit(0),
             ambience: None,
             ambience_kit_vol: 1.0,
             ambience_fade_in: None,
@@ -282,6 +311,7 @@ fn zone_audio(
     world: wrathplus_world::world_point::WorldPoint,
     interior: Res<super::interior::CurrentInterior>,
     weather: Res<super::weather::WeatherAmbience>,
+    indoors: Option<Res<CustomIndoors>>,
     self_store: Query<
         &crate::app_core::session::ObjectStore,
         With<crate::app_core::session::SelfPlayer>,
@@ -355,27 +385,28 @@ fn zone_audio(
     let ghost = self_store
         .single()
         .is_ok_and(|store| store.0.player_is_ghost());
-    let desired = if let Some(bed) = forced_bed(&kits, ghost, world.submersion().is_water()) {
-        bed
-    } else if weather.0 != 0 && world.area_interior().is_none() {
-        // `0x460bf7`–`0x460c17`: with the zonetext indoor bit `[0xb06d44]` clear, the weather's
-        // SoundEntries is the bed; indoors the selector ignores it, and the swap crossfades.
-        weather.0
-    } else if let Some(kit) = zone
-        .interior
-        .filter(|i| i.ambience != 0)
-        .and_then(|i| areas.0.ambience_row(i.ambience))
-        .map(|a| a.kits[phase])
-        .filter(|k| *k != 0)
-    {
-        kit
-    } else {
-        zone.area
-            .and_then(|id| areas.0.resolve(id))
-            .and_then(|r| r.ambience.map(|a| a.kits[phase]))
-            .unwrap_or(0)
-    };
-    if desired != zone.ambience_kit {
+    let desired = Ambience::select(
+        forced_bed(&kits, ghost, world.submersion().is_water()),
+        indoors.and_then(|i| i.ambience),
+        || {
+            // The outdoor weather bed (0x460bf7) yields to an indoor override.
+            if weather.0 != 0 && world.area_interior().is_none() {
+                return weather.0;
+            }
+            zone.interior
+                .filter(|i| i.ambience != 0)
+                .and_then(|i| areas.0.ambience_row(i.ambience))
+                .map(|a| a.kits[phase])
+                .filter(|k| *k != 0)
+                .or_else(|| {
+                    zone.area
+                        .and_then(|id| areas.0.resolve(id))
+                        .and_then(|r| r.ambience.map(|a| a.kits[phase]))
+                })
+                .unwrap_or(0)
+        },
+    );
+    if desired != zone.selected_ambience {
         // Submerge/emerge takes `0x460b00`'s no-fade branch (`0x458650` → `0x460af0(1)`).
         let fade_ms = if world.submersion().is_water() != zone.was_underwater {
             0
@@ -750,7 +781,7 @@ fn drop_lua_music(zone: &mut ZoneAudio) {
     zone.lua_music_watch.reset();
 }
 
-/// Crossfade the looping ambience bed to a new kit (0 = stop) over `fade_ms`. The new bed opens
+/// Crossfade the looping ambience bed to a new source over `fade_ms`. The new bed opens
 /// on the IO pool ([`open_bed`]) and both legs start the frame it lands ([`land_ambience`]), a
 /// frame or more after the swap, where the reference fades out and opens in the one call
 /// (`0x460b31`, `0x460b54`): a cold open can take far longer than a frame. A newer swap drops an
@@ -760,25 +791,19 @@ fn swap_ambience(
     out: &SoundOutput,
     kits: &mut SoundKits,
     assets: &WorldAssets,
-    kit_id: u32,
+    selected: Ambience,
     fade_ms: u64,
 ) {
-    if kit_id == zone.ambience_kit {
-        return;
-    }
-    zone.ambience_kit = kit_id;
+    zone.selected_ambience = selected;
     zone.ambience_opening = None;
-    if kit_id != 0 && out.mixer.is_none() {
-        // No device: nothing opens, but log the bed the selector chose and the crossfade it would run.
-        if let Some((path, _)) = kits.pick_stream(kit_id) {
+    let pick = selected.pick(kits);
+    if out.mixer.is_none() {
+        if let Some((path, _)) = pick {
             info!("ambience (no device): {path} (crossfade {fade_ms} ms)");
         }
+        fade_out_ambience(zone, fade_ms);
+        return;
     }
-    let pick = if kit_id != 0 && out.mixer.is_some() {
-        kits.pick_stream(kit_id)
-    } else {
-        None
-    };
     let Some((path, kit_vol)) = pick else {
         // Nothing opens, so the old bed goes now: the reference's fade-out precedes its open
         // (`0x460b31`, then `0x460b54`).
@@ -931,14 +956,14 @@ fn reap_stopped_bed(zone: &mut ZoneAudio) -> bool {
         .pop_error()
         .map_or_else(|| "no error reported".to_owned(), |e| e.to_string());
     warn!(
-        "ambience: kit {} stopped mid-play — {error}",
-        zone.ambience_kit
+        "ambience: {:?} stopped mid-play — {error}",
+        zone.selected_ambience
     );
     zone.ambience = None;
     zone.ambience_fade_in = None;
     zone.ambience_watch.reset();
     if zone.ambience_opening.is_none() {
-        zone.ambience_kit = 0;
+        zone.selected_ambience = Ambience::Kit(0);
     }
     true
 }
@@ -1117,7 +1142,7 @@ fn stop_world_soundscape(zone: &mut ZoneAudio, reason: &str) {
     zone.music_kit = 0;
     zone.music_kit_vol = 1.0;
     zone.next_track_at = None;
-    zone.ambience_kit = 0;
+    zone.selected_ambience = Ambience::Kit(0);
     zone.ambience_kit_vol = 1.0;
     zone.ambience_fade_in = None;
     zone.area = None;
@@ -1173,7 +1198,7 @@ mod tests {
     use super::{
         apply_music_suppression, begin_bed_open, begin_zone_music, first_unplayable, forced_bed,
         open_bed, poll_bed_open, pump_zone_music, reap_stopped_bed, slot_holds, start_bed,
-        stop_world_soundscape, take_lua_music_slot, OpenedBed, ZoneAudio,
+        stop_world_soundscape, take_lua_music_slot, Ambience, OpenedBed, RoomAmbience, ZoneAudio,
         CINEMATIC_MUSIC_RESUME_SECS, LUA_MUSIC_SCHEDULE_SECS,
     };
     use crate::sound::kit::SoundKits;
@@ -1459,6 +1484,23 @@ mod tests {
         assert!(!slot_holds(8440, 4123, Some(PlaybackState::Playing)));
     }
 
+    #[test]
+    fn room_ambience_replaces_outdoor_weather_but_yields_to_forced_beds() {
+        let room = RoomAmbience {
+            path: "fire.wav",
+            volume: 0.75,
+        };
+        let indoors = Ambience::select(None, Some(room), || panic!("outdoor selection"));
+        assert_eq!(indoors, Ambience::Room(room));
+        let mut kits = SoundKits::new(SoundKitCatalog::named_for_tests(&[]));
+        assert_eq!(indoors.pick(&mut kits), Some(("fire.wav".into(), 0.75)));
+        assert_eq!(Ambience::Kit(0).pick(&mut kits), None);
+        for id in [0, 5] {
+            assert_eq!(Ambience::select(Some(id), Some(room), || 21), Ambience::Kit(id));
+        }
+        assert_eq!(Ambience::select(None, None, || 21), Ambience::Kit(21));
+    }
+
     /// A ghost hears its own bed whatever the water does, a swimmer the underwater one, and a
     /// living dry listener neither. A row named plain `Ghost` or `UnderWaterLoop`, which the
     /// selector does not look for, is never the bed.
@@ -1603,7 +1645,7 @@ mod tests {
     fn leaving_the_world_drops_an_open_in_flight() {
         io_pool();
         let mut zone = ZoneAudio {
-            ambience_kit: 7,
+            selected_ambience: Ambience::Kit(7),
             ..Default::default()
         };
         let (release, gate) = mpsc::channel();
@@ -1618,7 +1660,7 @@ mod tests {
         let _ = release.send(());
         std::thread::sleep(Duration::from_millis(100));
         assert!(poll_bed_open(&mut zone).is_none());
-        assert_eq!(zone.ambience_kit, 0);
+        assert_eq!(zone.selected_ambience, Ambience::Kit(0));
     }
 
     /// A landed bed: 5 s in under the envelope, or cut in at full; a failed open leaves silence.
@@ -1791,7 +1833,7 @@ mod tests {
         let mut manager = mixer::tests::mock_manager();
         let h = manager.play(bed).expect("play");
         let mut zone = ZoneAudio {
-            ambience_kit: 7,
+            selected_ambience: Ambience::Kit(7),
             ..Default::default()
         };
         zone.ambience = Some(h);
@@ -1802,6 +1844,6 @@ mod tests {
         );
         assert!(reap_stopped_bed(&mut zone));
         assert!(zone.ambience.is_none());
-        assert_eq!(zone.ambience_kit, 0, "the selection reopens it");
+        assert_eq!(zone.selected_ambience, Ambience::Kit(0), "the selection reopens it");
     }
 }
