@@ -460,21 +460,16 @@ fn push_precip(
         );
     }
     if let Some(fx) = &fx {
-        let (mut pud, mut rip) = (Vec::new(), Vec::new());
-        puddle::push_puddles(
+        let start = quads.begin();
+        puddle::push_ripples(
             &puddles,
             puddle::wetness(&precip),
             cam_pos,
             lighting.fog_color,
             time.elapsed_secs(),
-            &mut pud,
-            &mut rip,
+            &mut quads.verts,
         );
-        for (verts, tex) in [(pud, &fx.puddle), (rip, &fx.ring)] {
-            let start = quads.begin();
-            quads.verts.extend(verts);
-            quads.commit_quads(start, spec(tex, EffectBlend::Alpha, EffectFog::Scene));
-        }
+        quads.commit_quads(start, spec(&fx.ring, EffectBlend::Alpha, EffectFog::Scene));
     }
     if let Some(view) = &flake_view {
         let start = quads.begin();
@@ -526,7 +521,8 @@ pub(super) fn register(app: &mut App) {
         )
         .add_systems(
             Update,
-            (puddle::fx_assets, puddle::update_puddles).run_if(|| puddle::knob()),
+            (puddle::fx_assets, puddle::update_puddles.after(simulate_precip))
+                .run_if(puddle::knob),
         )
         // The stream push: PostUpdate after the frame's clear (the sim ran in Update).
         .add_systems(PostUpdate, push_precip.after(begin_effect_frame));

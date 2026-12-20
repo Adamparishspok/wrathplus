@@ -1,6 +1,5 @@
-//! Default on since 2026-12-11 (LAB_RAIN_FX=0 restores the stock streaks): discrete ground puddles (dark water, fresnel sky sheen, crisp edge, ripple rings)
-//! near the camera, plus a contrast-softened streak texture. Everything here is inert when the
-//! knob is off: the resources are never created and the systems never run.
+//! Ground ripple rings and softened rain streaks (LAB_RAIN_FX=0 restores the stock streaks).
+//! Terrain owns the wet surface. An unlit fill here would mask Bevy's light and reflections.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -11,7 +10,7 @@ use avian3d::prelude::SpatialQuery;
 use crate::particles::buffer::EffectVertex;
 use crate::view::WorldCamera;
 
-use super::{PrecipAssets, Precip};
+use super::{Precip, PrecipAssets};
 
 pub(super) fn knob() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -31,7 +30,6 @@ pub(super) fn hf(seed: u32, salt: u32) -> f32 {
 
 #[derive(Resource)]
 pub(super) struct FxAssets {
-    pub(super) puddle: Handle<Image>,
     pub(super) ring: Handle<Image>,
     /// The raindrop texture pulled toward its grey-128 neutral; None until the original loads.
     pub(super) streak_soft: Option<Handle<Image>>,
@@ -42,7 +40,6 @@ pub(super) struct Puddle {
     pub(super) pos: Vec3,
     pub(super) rx: f32,
     pub(super) rz: f32,
-    pub(super) rot: f32,
     pub(super) seed: u32,
 }
 
@@ -75,19 +72,6 @@ fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn puddle_image() -> Image {
-    rgba(128, |u, v| {
-        let (r, th) = (u.hypot(v), v.atan2(u));
-        let edge = 0.80 + 0.10 * (3.0 * th + 1.3).sin() + 0.06 * (5.0 * th + 0.4).sin()
-            + 0.04 * (7.0 * th + 2.0).sin();
-        let d = edge - r;
-        let mottle = 0.5 + 0.25 * (u * 5.0 + (v * 3.0).sin() * 2.0).sin() + 0.25 * (v * 6.5 - u * 2.0).sin();
-        // Darker wet rim just inside the crisp edge, sky-bright mottled interior.
-        let lum = (0.62 + 0.38 * mottle) * (0.55 + 0.45 * smooth(0.0, 0.14, d));
-        [lum, lum, lum, 0.92 * smooth(0.0, 0.035, d)]
-    })
-}
-
 fn ring_image() -> Image {
     rgba(64, |u, v| {
         let r = u.hypot(v);
@@ -96,7 +80,7 @@ fn ring_image() -> Image {
     })
 }
 
-/// Creates the generated textures once, and the softened streak once the original has loaded.
+/// Creates the ring texture once, and the softened streak once the original has loaded.
 pub(super) fn fx_assets(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
@@ -105,7 +89,6 @@ pub(super) fn fx_assets(
 ) {
     let Some(mut fx) = fx else {
         commands.insert_resource(FxAssets {
-            puddle: images.add(puddle_image()),
             ring: images.add(ring_image()),
             streak_soft: None,
         });
@@ -138,9 +121,20 @@ const RANGE: i32 = 9;
 /// Re-pick puddles when the camera has moved 8 yd: hashed cells, kept only on flat ground.
 pub(super) fn update_puddles(
     mut puddles: ResMut<Puddles>,
+    precip: Option<Res<Precip>>,
+    indoors: Res<super::WeatherIndoors>,
     cam: Query<&GlobalTransform, With<WorldCamera>>,
     spatial: SpatialQuery,
 ) {
+    // Dry and interior frames draw no rings. Re-sample the ground on return to rain,
+    // even if the camera hasn't left its cell since the last shower.
+    if indoors.0 || precip.as_deref().is_none_or(|p| p.rain.drops.is_empty()) {
+        if puddles.centre.is_some() {
+            puddles.centre = None;
+            puddles.list.clear();
+        }
+        return;
+    }
     let Ok(cam) = cam.single() else { return };
     let c = cam.translation();
     if puddles.centre.is_some_and(|p| p.distance(c) < 8.0) {
@@ -154,7 +148,8 @@ pub(super) fn update_puddles(
             .map(|h| c.y + 25.0 - h.distance)
     };
     let (ci, cj) = ((c.x / CELL).floor() as i32, (c.z / CELL).floor() as i32);
-    let mut list = Vec::new();
+    let mut list = std::mem::take(&mut puddles.list);
+    list.clear();
     for i in ci - RANGE..=ci + RANGE {
         for j in cj - RANGE..=cj + RANGE {
             let seed = (i.wrapping_mul(73_856_093) ^ j.wrapping_mul(19_349_663)) as u32;
@@ -176,7 +171,6 @@ pub(super) fn update_puddles(
                 pos: Vec3::new(x, y + 0.05, z),
                 rx,
                 rz,
-                rot: hf(seed, 6) * std::f32::consts::TAU,
                 seed,
             });
         }
@@ -184,27 +178,28 @@ pub(super) fn update_puddles(
     puddles.list = list;
 }
 
-fn quad(out: &mut Vec<EffectVertex>, p: Vec3, ax: Vec3, az: Vec3, cols: [[f32; 4]; 4]) {
-    for (k, (s, t)) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].into_iter().enumerate() {
+fn ring_quad(out: &mut Vec<EffectVertex>, p: Vec3, radius: f32, color: [f32; 4]) {
+    for (s, t) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
         out.push(EffectVertex {
-            pos: (p + ax * s + az * t).to_array(),
+            pos: (p + Vec3::new(s, 0.0, t) * radius).to_array(),
             uv: [(s + 1.0) * 0.5, (t + 1.0) * 0.5],
-            color: cols[k],
+            color,
         });
     }
 }
 
-/// Puddle quads, then ripple quads, into two vertex runs. Returns the puddle vertex count.
-pub(super) fn push_puddles(
+/// Draw just the impacts on flat ground, leaving the surface visible between rings.
+pub(super) fn push_ripples(
     puddles: &Puddles,
     wet: f32,
     cam: Vec3,
     sky: [f32; 3],
     now: f32,
-    pud: &mut Vec<EffectVertex>,
     rip: &mut Vec<EffectVertex>,
 ) {
-    let base = Vec3::new(0.03, 0.045, 0.055);
+    if wet <= 0.0 {
+        return;
+    }
     let sky = Vec3::from(sky) * 1.25;
     for p in &puddles.list {
         let dist = cam.distance(p.pos);
@@ -212,19 +207,6 @@ pub(super) fn push_puddles(
             continue;
         }
         let fade = wet * (1.0 - smooth(30.0, 45.0, dist));
-        let (s, c) = p.rot.sin_cos();
-        let ax = Vec3::new(c, 0.0, s) * p.rx;
-        let az = Vec3::new(-s, 0.0, c) * p.rz;
-        let mut cols = [[0.0; 4]; 4];
-        for (k, (sx, sz)) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].into_iter().enumerate() {
-            let q = p.pos + ax * sx + az * sz;
-            // Schlick-ish fresnel: grazing corners mirror the sky, near ones stay dark water.
-            let cos = ((cam.y - q.y) / cam.distance(q)).abs();
-            let f = (0.12 + 0.88 * (1.0 - cos).powf(2.5)).clamp(0.0, 1.0);
-            let col = base + (sky - base) * f;
-            cols[k] = [col.x, col.y, col.z, fade];
-        }
-        quad(pud, p.pos, ax, az, cols);
         // Three staggered rings per puddle, each in a hashed spot; they fade as they widen.
         let rmax = 0.45 * p.rx.min(p.rz);
         for n in 0..3u32 {
@@ -235,13 +217,7 @@ pub(super) fn push_puddles(
             let rad = (0.08 + ph * 0.92) * rmax;
             let a = fade * (1.0 - ph) * 0.55;
             let col = [sky.x, sky.y, sky.z, a];
-            quad(
-                rip,
-                p.pos + off + Vec3::Y * 0.01,
-                Vec3::X * rad,
-                Vec3::Z * rad,
-                [col; 4],
-            );
+            ring_quad(rip, p.pos + off + Vec3::Y * 0.01, rad, col);
         }
     }
 }
